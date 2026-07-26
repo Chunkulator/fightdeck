@@ -118,7 +118,7 @@ async def begin_pre_match_countdown(db: AsyncSession, match: Match, user_id: str
     participants = await _load_participants(db, match.id)
     if not all(p.ready for p in participants):
         return match
-    duration = match.ruleset_snapshot.get("pre_match_countdown_seconds", 3)
+    duration = match.ruleset_snapshot.get("pre_match_countdown_seconds", 4)
     match.state = "countdown"
     match.active_countdown_kind = "pre_match"
     match.active_countdown_started_at = datetime.utcnow()

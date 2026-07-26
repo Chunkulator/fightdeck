@@ -107,7 +107,7 @@
           <form method="post" action="/events/{{ event.id }}/judge/{{ arena.id }}/countdown/ko">
             <input type="hidden" name="robot_id" value="{{ p.robot.id }}">
             {% if countdown_kind == 'ko_countdown' %}
-            <button class="{{ 'btn-danger' if p.being_counted else 'btn-outline' }}" style="width:100%">{{ 'Counting' if p.being_counted else 'Not counting' }}{% if p.being_counted %}<span class="countdown-suffix">{{ countdown_remaining }}</span>{% endif %}</button>
+            <button class="{{ 'btn-danger' if p.being_counted else 'btn-outline' }}" style="width:100%">{% if p.being_counted %}KO in <span class="countdown-suffix">{{ countdown_remaining }}</span>{% else %}Not counting{% endif %}</button>
             {% else %}
             <button class="btn-outline" style="width:100%">KO Count</button>
             {% endif %}
