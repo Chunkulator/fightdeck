@@ -278,12 +278,36 @@ async def cycle_inspection_status(
 # ---------------------------------------------------------------- Judge tab
 
 
-async def _current_match_for_arena(db: AsyncSession, arena_id: str) -> Match | None:
+async def _live_match_for_arena(db: AsyncSession, arena_id: str) -> Match | None:
+    """The match to show full timer/controls for - explicitly excludes awaiting_decision, since
+    the arena is freed for the next match the moment a fight ends (docs/ARCHITECTURE.md #6);
+    a pending decision doesn't block the next match from starting here."""
     result = await db.execute(
         select(Match)
-        .where(Match.arena_id == arena_id, Match.state != "complete")
+        .where(Match.arena_id == arena_id, Match.state.in_(["scheduled", "loading", "active", "paused"]))
         .options(selectinload(Match.participants).selectinload(MatchParticipant.robot))
         .order_by(Match.queue_position)
+    )
+    return result.scalars().first()
+
+
+async def _awaiting_decision_matches_for_arena(db: AsyncSession, arena_id: str) -> list[Match]:
+    result = await db.execute(
+        select(Match)
+        .where(Match.arena_id == arena_id, Match.state == "awaiting_decision")
+        .options(selectinload(Match.participants).selectinload(MatchParticipant.robot))
+        .order_by(Match.queue_position)
+    )
+    return list(result.scalars().all())
+
+
+async def _last_completed_match_for_arena(db: AsyncSession, arena_id: str) -> Match | None:
+    result = await db.execute(
+        select(Match)
+        .where(Match.arena_id == arena_id, Match.state == "complete")
+        .options(selectinload(Match.participants).selectinload(MatchParticipant.robot))
+        .order_by(Match.completed_at.desc())
+        .limit(1)
     )
     return result.scalars().first()
 
@@ -306,7 +330,9 @@ async def judge_console(request: Request, event_id: str, arena_id: str, user: Us
     if not ctx["is_judge"]:
         return RedirectResponse(url=f"/events/{event_id}?error=not_authorized")
     arena = await db.get(Arena, arena_id)
-    match = await _current_match_for_arena(db, arena_id)
+    match = await _live_match_for_arena(db, arena_id)
+    awaiting_matches = await _awaiting_decision_matches_for_arena(db, arena_id)
+    last_match = await _last_completed_match_for_arena(db, arena_id)
     clock = match_state.current_clock_seconds(match) if match else None
     countdown_kind = match.active_countdown_kind if match else None
     countdown_remaining = match_state.countdown_remaining_seconds(match) if match else None
@@ -321,6 +347,8 @@ async def judge_console(request: Request, event_id: str, arena_id: str, user: Us
             "event": event,
             "arena": arena,
             "match": match,
+            "awaiting_matches": awaiting_matches,
+            "last_match": last_match,
             "clock": clock,
             "blocking_countdown": blocking_countdown,
             "countdown_kind": countdown_kind,
@@ -332,7 +360,7 @@ async def judge_console(request: Request, event_id: str, arena_id: str, user: Us
 
 @router.post("/{event_id}/judge/{arena_id}/start")
 async def action_start(event_id: str, arena_id: str, user: User = Depends(require_user), db: AsyncSession = Depends(get_db)):
-    match = await _current_match_for_arena(db, arena_id)
+    match = await _live_match_for_arena(db, arena_id)
     if match:
         await match_state.start_timer(db, match, user.id)
     return RedirectResponse(url=f"/events/{event_id}/judge/{arena_id}", status_code=303)
@@ -340,7 +368,7 @@ async def action_start(event_id: str, arena_id: str, user: User = Depends(requir
 
 @router.post("/{event_id}/judge/{arena_id}/pause")
 async def action_pause(event_id: str, arena_id: str, reason: str = Form(...), user: User = Depends(require_user), db: AsyncSession = Depends(get_db)):
-    match = await _current_match_for_arena(db, arena_id)
+    match = await _live_match_for_arena(db, arena_id)
     if match:
         await match_state.pause_timer(db, match, reason, user.id)
     return RedirectResponse(url=f"/events/{event_id}/judge/{arena_id}", status_code=303)
@@ -348,7 +376,7 @@ async def action_pause(event_id: str, arena_id: str, reason: str = Form(...), us
 
 @router.post("/{event_id}/judge/{arena_id}/resume")
 async def action_resume(event_id: str, arena_id: str, user: User = Depends(require_user), db: AsyncSession = Depends(get_db)):
-    match = await _current_match_for_arena(db, arena_id)
+    match = await _live_match_for_arena(db, arena_id)
     if match:
         await match_state.resume_timer(db, match, user.id)
     return RedirectResponse(url=f"/events/{event_id}/judge/{arena_id}", status_code=303)
@@ -356,7 +384,7 @@ async def action_resume(event_id: str, arena_id: str, user: User = Depends(requi
 
 @router.post("/{event_id}/judge/{arena_id}/countdown")
 async def action_countdown(event_id: str, arena_id: str, kind: str = Form(...), user: User = Depends(require_user), db: AsyncSession = Depends(get_db)):
-    match = await _current_match_for_arena(db, arena_id)
+    match = await _live_match_for_arena(db, arena_id)
     if match:
         await match_state.start_countdown(db, match, kind, user.id)
     return RedirectResponse(url=f"/events/{event_id}/judge/{arena_id}", status_code=303)
@@ -368,7 +396,7 @@ async def action_declare(
     user: User = Depends(require_user), db: AsyncSession = Depends(get_db),
 ):
     """tap_out / forfeit - a single robot's own action, declared directly (not via a countdown)."""
-    match = await _current_match_for_arena(db, arena_id)
+    match = await _live_match_for_arena(db, arena_id)
     if match:
         await match_state.declare_end_condition(db, match, condition, [robot_id] if robot_id else [], user.id)
     return RedirectResponse(url=f"/events/{event_id}/judge/{arena_id}", status_code=303)
@@ -378,7 +406,7 @@ async def action_declare(
 async def action_toggle_count(
     event_id: str, arena_id: str, robot_id: str = Form(...), user: User = Depends(require_user), db: AsyncSession = Depends(get_db)
 ):
-    match = await _current_match_for_arena(db, arena_id)
+    match = await _live_match_for_arena(db, arena_id)
     if match:
         await match_state.toggle_being_counted(db, match, robot_id, user.id)
     return RedirectResponse(url=f"/events/{event_id}/judge/{arena_id}", status_code=303)
@@ -388,7 +416,7 @@ async def action_toggle_count(
 async def action_resolve_countdown(event_id: str, arena_id: str, user: User = Depends(require_user), db: AsyncSession = Depends(get_db)):
     """The KO countdown's own window (client-ticked) ran out - whoever is toggled 'being
     counted' right now is ruled knocked out; nobody toggled means it was a false alarm."""
-    match = await _current_match_for_arena(db, arena_id)
+    match = await _live_match_for_arena(db, arena_id)
     if match and match.active_countdown_kind == "ko_countdown":
         await match_state.resolve_countdown(db, match, user.id)
     return RedirectResponse(url=f"/events/{event_id}/judge/{arena_id}", status_code=303)
@@ -396,7 +424,7 @@ async def action_resolve_countdown(event_id: str, arena_id: str, user: User = De
 
 @router.post("/{event_id}/judge/{arena_id}/time-expire")
 async def action_time_expire(event_id: str, arena_id: str, user: User = Depends(require_user), db: AsyncSession = Depends(get_db)):
-    match = await _current_match_for_arena(db, arena_id)
+    match = await _live_match_for_arena(db, arena_id)
     if match:
         await match_state.time_expire(db, match, user.id)
     return RedirectResponse(url=f"/events/{event_id}/judge/{arena_id}", status_code=303)
@@ -404,11 +432,14 @@ async def action_time_expire(event_id: str, arena_id: str, user: User = Depends(
 
 @router.post("/{event_id}/judge/{arena_id}/decision")
 async def action_decision(
-    event_id: str, arena_id: str, winner_robot_id: str | None = Form(default=None), tie: str | None = Form(default=None),
-    user: User = Depends(require_user), db: AsyncSession = Depends(get_db),
+    event_id: str, arena_id: str, match_id: str = Form(...), winner_robot_id: str | None = Form(default=None),
+    tie: str | None = Form(default=None), user: User = Depends(require_user), db: AsyncSession = Depends(get_db),
 ):
-    match = await _current_match_for_arena(db, arena_id)
-    if match:
+    """Targets a specific match_id rather than 'the live match' - there can be more than one
+    match sitting in awaiting_decision on an arena if the judge starts a new match before
+    resolving an earlier one (that's expected, not a bug - see docs/ARCHITECTURE.md #6)."""
+    match = await db.get(Match, match_id)
+    if match and match.state == "awaiting_decision":
         await match_state.submit_informal_decision(db, match, winner_robot_id, tie == "1", user.id)
     return RedirectResponse(url=f"/events/{event_id}/judge/{arena_id}", status_code=303)
 

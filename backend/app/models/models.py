@@ -241,7 +241,7 @@ class Match(Base):
     pause_reason: Mapped[str | None] = mapped_column(String, nullable=True)  # unstick|safety_inspection
     clock_seconds_remaining: Mapped[int | None] = mapped_column(nullable=True)
     clock_started_at: Mapped[datetime | None] = mapped_column(nullable=True)
-    # a KO/double-KO/release countdown runs concurrently with the main clock (see
+    # a KO countdown or release timer runs concurrently with the main clock (see
     # app.services.match_state) - tracked as a time window rather than an explicit
     # start/stop action, since these are fixed-duration prompts
     active_countdown_kind: Mapped[str | None] = mapped_column(String, nullable=True)
@@ -250,6 +250,9 @@ class Match(Base):
     ruleset_snapshot: Mapped[dict] = mapped_column(JSON, default=dict)
     decided_by: Mapped[str | None] = mapped_column(String, nullable=True)
     # knockout|double_knockout|forfeit|tap_out|judges_decision
+    completed_at: Mapped[datetime | None] = mapped_column(nullable=True)
+    # set when state -> complete; lets the arena page find "the last match" reliably (queue
+    # position reflects scheduled order, not completion order, once matches get reordered)
 
     stage: Mapped["Stage"] = relationship(back_populates="matches")
     participants: Mapped[list["MatchParticipant"]] = relationship(back_populates="match")

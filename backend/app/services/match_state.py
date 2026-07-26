@@ -207,6 +207,7 @@ async def declare_end_condition(
                 p.placement = 1
     match.state = "complete"
     match.decided_by = decided_by
+    match.completed_at = datetime.utcnow()
     match.active_countdown_kind = None
     for p in participants:
         p.being_counted = False
@@ -268,6 +269,7 @@ async def submit_informal_decision(
                 p.placement = 2
     match.state = "complete"
     match.decided_by = "judges_decision"
+    match.completed_at = datetime.utcnow()
     await log_event(db, match, "judges_decision_submitted", robot_id=winner_robot_id, user_id=user_id)
     await db.commit()
     await _broadcast_match(db, match, kind="match_complete")

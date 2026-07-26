@@ -6,17 +6,45 @@
 <p><a href="/events/{{ event.id }}/judge" class="muted">&larr; Change arena</a></p>
 <h1>{{ arena.name }}</h1>
 
+{% if last_match %}
+<div class="card">
+  <h3 style="margin-top:0">Last match</h3>
+  <div class="matchup" style="font-size:1.1rem">
+    {% for p in last_match.participants %}{{ p.robot.name }} <span class="muted">({{ p.result }})</span>{% if not loop.last %} <span class="muted">vs</span> {% endif %}{% endfor %}
+  </div>
+  <p style="text-align:center; margin-bottom:0"><span class="badge badge-complete">{{ last_match.decided_by.replace('_',' ') if last_match.decided_by }}</span></p>
+</div>
+{% endif %}
+
+{% if awaiting_matches %}
+<div class="card">
+  <h3 style="margin-top:0">Awaiting decision</h3>
+  <p class="muted" style="font-size:.85rem">Time expired with no clear finish on {{ 'these matches' if awaiting_matches|length > 1 else 'this match' }} — enter the result whenever you're ready. The arena keeps running in the meantime.</p>
+  {% for m in awaiting_matches %}
+  <div style="border-top:1px solid var(--border); padding-top:1rem; margin-top:1rem;">
+    <div class="matchup">{% for p in m.participants %}{{ p.robot.name }}{% if not loop.last %} <span class="muted">vs</span> {% endif %}{% endfor %}</div>
+    <div class="btn-grid">
+      {% for p in m.participants %}
+      <form method="post" action="/events/{{ event.id }}/judge/{{ arena.id }}/decision"><input type="hidden" name="match_id" value="{{ m.id }}"><input type="hidden" name="winner_robot_id" value="{{ p.robot.id }}"><button class="btn-success" style="width:100%">Winner: {{ p.robot.name }}</button></form>
+      {% endfor %}
+      <form method="post" action="/events/{{ event.id }}/judge/{{ arena.id }}/decision"><input type="hidden" name="match_id" value="{{ m.id }}"><input type="hidden" name="tie" value="1"><button class="btn-outline" style="width:100%">Declare Tie</button></form>
+    </div>
+  </div>
+  {% endfor %}
+</div>
+{% endif %}
+
 {% if not match %}
   <div class="card"><p class="muted">No match currently queued on this arena.</p></div>
 {% else %}
   <div class="card" id="match-card">
+    <h3 style="margin-top:0">Next up</h3>
     <div class="matchup">
       {% for p in match.participants %}{{ p.robot.name }}{% if not loop.last %} <span class="muted">vs</span> {% endif %}{% endfor %}
     </div>
     <p style="text-align:center">
       <span class="badge badge-{{ match.state }}">{{ match.state.replace('_',' ') }}</span>
       {% if match.pause_reason %}<span class="badge badge-paused">{{ match.pause_reason.replace('_',' ') }}</span>{% endif %}
-      {% if match.decided_by %}<span class="badge badge-complete">{{ match.decided_by.replace('_',' ') }}</span>{% endif %}
     </p>
 
     {% if clock is not none %}
@@ -82,27 +110,6 @@
           {% endif %}
         {% endfor %}
       </div>
-    {% endif %}
-
-    {% if match.state == 'awaiting_decision' %}
-      <h3>Informal judges' decision</h3>
-      <p class="muted">Time expired with no clear finish. Enter the result.</p>
-      <div class="btn-grid">
-        {% for p in match.participants %}
-        <form method="post" action="/events/{{ event.id }}/judge/{{ arena.id }}/decision"><input type="hidden" name="winner_robot_id" value="{{ p.robot.id }}"><button class="btn-success" style="width:100%">Winner: {{ p.robot.name }}</button></form>
-        {% endfor %}
-        <form method="post" action="/events/{{ event.id }}/judge/{{ arena.id }}/decision"><input type="hidden" name="tie" value="1"><button class="btn-outline" style="width:100%">Declare Tie</button></form>
-      </div>
-    {% endif %}
-
-    {% if match.state == 'complete' %}
-      <h3>Result</h3>
-      <ul>
-        {% for p in match.participants %}
-        <li>{{ p.robot.name }}: <strong>{{ p.result }}</strong></li>
-        {% endfor %}
-      </ul>
-      <p class="muted">Next match on this arena will appear here once loaded by an admin.</p>
     {% endif %}
   </div>
 {% endif %}
