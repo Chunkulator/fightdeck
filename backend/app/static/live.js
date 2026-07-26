@@ -48,16 +48,19 @@ function connectLive(channel) {
   }, 1000);
 })();
 
-// KO countdown - one shared match-level clock. Every "Counting" button shows the same value,
-// so all .countdown-suffix elements just get updated together each tick, and it auto-resolves
-// (submits the hidden form) when it hits zero.
+// KO countdown - one shared match-level clock, driven off match-elapsed-time server-side (see
+// match_state.py). It only ticks client-side while the match is actually running; if the match
+// is paused, the server-computed remaining value is already frozen, so there's nothing to tick -
+// any pause/resume flips this page via a full reload anyway (see connectLive), which re-renders
+// a fresh value. Every "Counting" button shows the same value, so all .countdown-suffix elements
+// just get updated together each tick, and it auto-resolves (submits the hidden form) at zero.
 (function tickCountdown() {
   const el = document.getElementById("countdown-clock");
   if (!el) return;
   let remaining = parseInt(el.dataset.remaining, 10);
   if (Number.isNaN(remaining)) return; // no countdown active right now
+  if (el.dataset.running !== "1") return; // match is paused - stay frozen until reload
 
-  const kind = el.dataset.kind;
   const resolveForm = document.getElementById("countdown-resolve-form");
   const suffixEls = document.querySelectorAll(".countdown-suffix");
   let submitted = false;
@@ -66,22 +69,25 @@ function connectLive(channel) {
     if (remaining > 0) remaining -= 1;
     suffixEls.forEach((s) => { s.textContent = remaining; });
 
-    if (remaining <= 0) {
+    if (remaining <= 0 && !submitted && resolveForm) {
+      submitted = true;
       clearInterval(interval);
-      if (kind === "ko_countdown" && !submitted && resolveForm) {
-        submitted = true;
-        resolveForm.submit();
-      }
+      resolveForm.submit();
     }
   }, 1000);
 })();
 
 // Release timers run independently per robot (each .release-suffix carries its own starting
-// value). They count down and hold at 0 - no resolve step, no disappearing, just sits at zero
-// until the judge clicks the button again to reset it.
+// value), also driven off match-elapsed-time server-side. They count down and hold at 0 - no
+// resolve step, no disappearing, just sits at zero until the judge clicks the button again to
+// reset it. Reuses the main clock's "running" flag: same reasoning as tickCountdown above -
+// while paused the server-rendered value is already frozen, and any pause/resume reloads the
+// page fresh anyway.
 (function tickReleaseTimers() {
   const els = document.querySelectorAll(".release-suffix");
   if (!els.length) return;
+  const clockEl = document.getElementById("clock");
+  if (clockEl && clockEl.dataset.running !== "1") return;
   setInterval(() => {
     els.forEach((el) => {
       let remaining = parseInt(el.dataset.remaining, 10);

@@ -9,11 +9,20 @@ has actually been finalized. We don't need extra bookkeeping for that here - a m
 longer 'active'/'paused' simply doesn't block the next scheduled match on the same arena from
 being started.
 
-The KO countdown and the release timer run concurrently with the main clock (they don't pause
-it). They're tracked as a time window on the Match row (active_countdown_kind/started_at/
-seconds) rather than just a logged event, because the judge console needs to answer "is a
-countdown live right now" - specifically to decide whether the main clock hitting zero should
-auto-advance to the judges' decision, or wait because a KO call could still land.
+The KO countdown and the release timer are driven off the match clock's own elapsed time
+(match_elapsed_seconds), not wall-clock time - they're stored as "the match-elapsed-second at
+which this started", not a datetime. That's what makes pausing the match freeze them in place
+for free: match_elapsed_seconds is itself derived from current_clock_seconds, which already
+holds steady while paused, so a KO/release countdown's "time elapsed since it started" stops
+advancing right along with the main clock, with no special-case pause/resume handling needed
+for the countdowns themselves. A judge can also start or toggle either one while paused (it
+just starts "frozen" until the match resumes). Each start/cancel/reset is also logged as a
+MatchEvent carrying the match-elapsed-second it happened at, so the whole KO/release timeline
+can be replayed after the match, not just reconstructed from current state.
+
+The pre-match "3, 2, 1, fight" countdown is the exception - it runs before the match clock
+exists at all, so it's still a plain wall-clock time window (active_countdown_kind/started_at/
+seconds).
 
 Each participant gets its own dedicated KO button. Clicking one starts the KO countdown if
 one isn't already running, and either way toggles that robot's "being counted out" flag - so a
@@ -33,10 +42,6 @@ from app.services.ws_hub import hub
 
 END_CONDITIONS = {"knockout", "double_knockout", "forfeit", "tap_out"}
 
-# only the KO countdown blocks the auto-transition to judges' decision - a release timer is a
-# different kind of call (separating entangled robots) and doesn't gate it
-BLOCKING_COUNTDOWN_KINDS = {"ko_countdown"}
-
 
 async def get_event_id_for_match(db: AsyncSession, match: Match) -> str:
     result = await db.execute(
@@ -48,7 +53,8 @@ async def get_event_id_for_match(db: AsyncSession, match: Match) -> str:
 
 
 def countdown_remaining_seconds(match: Match) -> int | None:
-    """None if no countdown has ever run or its window has elapsed."""
+    """The pre-match "3,2,1,fight" beat only - still wall-clock, since it runs before the match
+    clock exists. None if it's never run or its window has elapsed."""
     if not match.active_countdown_kind or not match.active_countdown_started_at:
         return None
     elapsed = (datetime.utcnow() - match.active_countdown_started_at).total_seconds()
@@ -56,8 +62,29 @@ def countdown_remaining_seconds(match: Match) -> int | None:
     return remaining if remaining > 0 else None
 
 
+def match_elapsed_seconds(match: Match) -> float:
+    """How many seconds of actual fight-time have elapsed, accounting for pauses - the
+    match-clock equivalent of wall-clock time. This is what KO/release timers are measured
+    against, so pausing the match (which freezes current_clock_seconds) freezes them too."""
+    duration = match.ruleset_snapshot.get("match_duration_seconds", 180)
+    remaining = current_clock_seconds(match)
+    if remaining is None:
+        return 0.0
+    return float(duration - remaining)
+
+
+def ko_countdown_remaining_seconds(match: Match) -> int | None:
+    """None if no KO countdown is currently running (or its window has elapsed)."""
+    if match.ko_countdown_started_at_elapsed is None:
+        return None
+    duration = match.ruleset_snapshot.get("ko_countdown_seconds", 11)
+    elapsed = match_elapsed_seconds(match) - match.ko_countdown_started_at_elapsed
+    remaining = int(duration - elapsed)
+    return remaining if remaining > 0 else None
+
+
 def is_blocking_countdown_active(match: Match) -> bool:
-    return match.active_countdown_kind in BLOCKING_COUNTDOWN_KINDS and countdown_remaining_seconds(match) is not None
+    return ko_countdown_remaining_seconds(match) is not None
 
 
 async def _broadcast_match(db: AsyncSession, match: Match, kind: str = "match_update") -> None:
@@ -144,13 +171,12 @@ async def start_timer(db: AsyncSession, match: Match, user_id: str | None = None
 
 
 async def pause_timer(db: AsyncSession, match: Match, reason: str, user_id: str | None = None) -> Match:
+    """Freezes the main clock - and, since match_elapsed_seconds is derived from it, freezes any
+    running KO countdown or release timers right along with it (see module docstring). Nothing
+    about them needs to be touched here; they just naturally hold steady until resume_timer."""
     match.clock_seconds_remaining = current_clock_seconds(match)
     match.state = "paused"
     match.pause_reason = reason
-    match.active_countdown_kind = None  # whatever countdown was running is moot once paused
-    for p in await _load_participants(db, match.id):
-        p.being_counted = False
-        p.release_timer_started_at = None
     await log_event(db, match, "match_paused", data={"reason": reason}, user_id=user_id)
     await db.commit()
     await _broadcast_match(db, match)
@@ -167,29 +193,39 @@ async def resume_timer(db: AsyncSession, match: Match, user_id: str | None = Non
     return match
 
 
-def release_timer_remaining(participant: MatchParticipant, duration: int) -> int | None:
+def release_timer_remaining(match: Match, participant: MatchParticipant) -> int | None:
     """None if this robot's release timer was never started (or has been reset). Once started,
     counts down and holds at 0 rather than returning to None - a judge has to click the button
-    again to reset it back to not-counting."""
-    if not participant.release_timer_started_at:
+    again to reset it back to not-counting. Measured against match_elapsed_seconds, so it
+    freezes while the match is paused just like the KO countdown does."""
+    if participant.release_timer_started_at_elapsed is None:
         return None
-    elapsed = (datetime.utcnow() - participant.release_timer_started_at).total_seconds()
+    duration = match.ruleset_snapshot.get("release_timer_seconds", 11)
+    elapsed = match_elapsed_seconds(match) - participant.release_timer_started_at_elapsed
     return max(0, int(duration - elapsed))
 
 
 async def toggle_release_timer(db: AsyncSession, match: Match, robot_id: str, user_id: str | None = None) -> Match:
     """Each robot's release timer runs independently - clicking starts it for that robot,
     clicking again (whether it's still counting or already sitting at 0) resets it back to
-    not-counting. No shared match-level state, unlike the KO countdown."""
+    not-counting. No shared match-level state, unlike the KO countdown. Can be toggled while
+    the match is paused - it'll just start out frozen until the match resumes."""
     participants = await _load_participants(db, match.id)
     participant = next(p for p in participants if p.robot_id == robot_id)
-    if participant.release_timer_started_at is not None:
-        participant.release_timer_started_at = None
-        await log_event(db, match, "release_timer_reset", robot_id=robot_id, user_id=user_id)
+    if participant.release_timer_started_at_elapsed is not None:
+        participant.release_timer_started_at_elapsed = None
+        await log_event(
+            db, match, "release_timer_reset", robot_id=robot_id,
+            data={"match_elapsed_seconds": match_elapsed_seconds(match)}, user_id=user_id,
+        )
     else:
-        participant.release_timer_started_at = datetime.utcnow()
+        participant.release_timer_started_at_elapsed = match_elapsed_seconds(match)
         duration = match.ruleset_snapshot.get("release_timer_seconds", 11)
-        await log_event(db, match, "release_timer_started", robot_id=robot_id, data={"duration_seconds": duration}, user_id=user_id)
+        await log_event(
+            db, match, "release_timer_started", robot_id=robot_id,
+            data={"duration_seconds": duration, "match_elapsed_seconds": participant.release_timer_started_at_elapsed},
+            user_id=user_id,
+        )
     await db.commit()
     await _broadcast_match(db, match)
     return match
@@ -198,26 +234,31 @@ async def toggle_release_timer(db: AsyncSession, match: Match, robot_id: str, us
 async def toggle_ko(db: AsyncSession, match: Match, robot_id: str, user_id: str | None = None) -> Match:
     """The per-robot KO button. First click on any robot starts the countdown (if one isn't
     already running); every click toggles that specific robot's being-counted flag either way,
-    so 1, 2, or more participants can end up marked without restarting the clock."""
-    if not (match.active_countdown_kind == "ko_countdown" and countdown_remaining_seconds(match) is not None):
+    so 1, 2, or more participants can end up marked without restarting the clock. Can be
+    toggled while the match is paused - it'll just start out frozen until the match resumes."""
+    if ko_countdown_remaining_seconds(match) is None:
+        match.ko_countdown_started_at_elapsed = match_elapsed_seconds(match)
         duration = match.ruleset_snapshot.get("ko_countdown_seconds", 11)
-        match.active_countdown_kind = "ko_countdown"
-        match.active_countdown_started_at = datetime.utcnow()
-        match.active_countdown_seconds = duration
-        await log_event(db, match, "ko_countdown_started", data={"duration_seconds": duration}, user_id=user_id)
+        await log_event(
+            db, match, "ko_countdown_started",
+            data={"duration_seconds": duration, "match_elapsed_seconds": match.ko_countdown_started_at_elapsed},
+            user_id=user_id,
+        )
 
     participants = await _load_participants(db, match.id)
     participant = next(p for p in participants if p.robot_id == robot_id)
     participant.being_counted = not participant.being_counted
     await log_event(
-        db, match, "ko_count_toggled", robot_id=robot_id, data={"being_counted": participant.being_counted}, user_id=user_id
+        db, match, "ko_count_toggled", robot_id=robot_id,
+        data={"being_counted": participant.being_counted, "match_elapsed_seconds": match_elapsed_seconds(match)},
+        user_id=user_id,
     )
 
     if not any(p.being_counted for p in participants):
         # nobody's being counted anymore - cancel the countdown right away instead of leaving
         # it visibly ticking down to what would just resolve as a false alarm anyway
-        match.active_countdown_kind = None
-        await log_event(db, match, "ko_countdown_cancelled", user_id=user_id)
+        match.ko_countdown_started_at_elapsed = None
+        await log_event(db, match, "ko_countdown_cancelled", data={"match_elapsed_seconds": match_elapsed_seconds(match)}, user_id=user_id)
 
     await db.commit()
     await _broadcast_match(db, match)
@@ -264,10 +305,10 @@ async def declare_end_condition(
     match.state = "complete"
     match.decided_by = decided_by
     match.completed_at = datetime.utcnow()
-    match.active_countdown_kind = None
+    match.ko_countdown_started_at_elapsed = None
     for p in participants:
         p.being_counted = False
-        p.release_timer_started_at = None
+        p.release_timer_started_at_elapsed = None
     await log_event(db, match, f"declared_{decided_by}", data={"robot_ids": losing_robot_ids}, user_id=user_id)
     await db.commit()
     await _broadcast_match(db, match, kind="match_complete")
@@ -275,7 +316,7 @@ async def declare_end_condition(
 
 
 async def resolve_countdown(db: AsyncSession, match: Match, user_id: str | None = None) -> Match:
-    """Called when the KO countdown's own window (client-ticked, default 10s) runs out.
+    """Called when the KO countdown's own window (client-ticked, default 11s) runs out.
     Whoever is toggled 'being counted' at that moment is knocked out; whoever isn't wins -
     unless more than one robot survives the count, in which case there's no clear single
     winner and it's handed to the judges' decision instead of guessing."""
@@ -284,10 +325,10 @@ async def resolve_countdown(db: AsyncSession, match: Match, user_id: str | None 
     survivor_count = len(participants) - len(counted)
 
     if not counted:
-        match.active_countdown_kind = None
+        match.ko_countdown_started_at_elapsed = None
         for p in participants:
             p.being_counted = False
-        await log_event(db, match, "ko_countdown_cleared", user_id=user_id)
+        await log_event(db, match, "ko_countdown_cleared", data={"match_elapsed_seconds": match_elapsed_seconds(match)}, user_id=user_id)
         await db.commit()
         await _broadcast_match(db, match)
         return match
@@ -306,7 +347,7 @@ async def resolve_countdown(db: AsyncSession, match: Match, user_id: str | None 
             p.eliminated_at = datetime.utcnow()
         p.being_counted = False
     match.state = "awaiting_decision"
-    match.active_countdown_kind = None
+    match.ko_countdown_started_at_elapsed = None
     await log_event(db, match, "ko_countdown_partial", data={"eliminated_robot_ids": counted}, user_id=user_id)
     await db.commit()
     await _broadcast_match(db, match)
@@ -336,6 +377,7 @@ async def cancel_match(db: AsyncSession, match: Match, user_id: str | None = Non
     match.active_countdown_kind = None
     match.active_countdown_started_at = None
     match.active_countdown_seconds = None
+    match.ko_countdown_started_at_elapsed = None
     match.decided_by = None
     match.completed_at = None
 
@@ -345,7 +387,7 @@ async def cancel_match(db: AsyncSession, match: Match, user_id: str | None = Non
         p.eliminated_at = None
         p.elimination_reason = None
         p.being_counted = False
-        p.release_timer_started_at = None
+        p.release_timer_started_at_elapsed = None
         p.ready = False
 
     await log_event(db, match, "match_cancelled", user_id=user_id)
@@ -365,6 +407,7 @@ async def time_expire(db: AsyncSession, match: Match, user_id: str | None = None
     match.state = "awaiting_decision"
     match.clock_seconds_remaining = 0
     match.active_countdown_kind = None
+    match.ko_countdown_started_at_elapsed = None
     await log_event(db, match, "time_expired", user_id=user_id)
     await db.commit()
     await _broadcast_match(db, match)

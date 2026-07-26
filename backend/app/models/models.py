@@ -241,12 +241,15 @@ class Match(Base):
     pause_reason: Mapped[str | None] = mapped_column(String, nullable=True)  # unstick|safety_inspection
     clock_seconds_remaining: Mapped[int | None] = mapped_column(nullable=True)
     clock_started_at: Mapped[datetime | None] = mapped_column(nullable=True)
-    # a KO countdown or release timer runs concurrently with the main clock (see
-    # app.services.match_state) - tracked as a time window rather than an explicit
-    # start/stop action, since these are fixed-duration prompts
+    # the pre-match "3,2,1,fight" beat - the only countdown that still runs on wall-clock time,
+    # since it happens before the match clock exists at all (see app.services.match_state)
     active_countdown_kind: Mapped[str | None] = mapped_column(String, nullable=True)
     active_countdown_started_at: Mapped[datetime | None] = mapped_column(nullable=True)
     active_countdown_seconds: Mapped[int | None] = mapped_column(nullable=True)
+    # the KO countdown is driven off the match clock's own elapsed time (not wall-clock), so
+    # pausing the match freezes it and resuming continues it from where it was - see
+    # match_state.match_elapsed_seconds. None means no KO countdown is currently running.
+    ko_countdown_started_at_elapsed: Mapped[float | None] = mapped_column(nullable=True)
     ruleset_snapshot: Mapped[dict] = mapped_column(JSON, default=dict)
     decided_by: Mapped[str | None] = mapped_column(String, nullable=True)
     # knockout|double_knockout|forfeit|tap_out|judges_decision
@@ -278,10 +281,12 @@ class MatchParticipant(Base):
     being_counted: Mapped[bool] = mapped_column(default=False)
     # toggled live by the judge during an active KO countdown - which robot(s) are currently
     # being counted out. Not persistent result data - reset once the countdown resolves.
-    release_timer_started_at: Mapped[datetime | None] = mapped_column(nullable=True)
+    release_timer_started_at_elapsed: Mapped[float | None] = mapped_column(nullable=True)
     # each robot's release timer runs independently (unlike the KO countdown, which is one
     # shared match-level clock) - None means not counting; once started it counts down and
-    # holds at 0 rather than disappearing, until the judge resets it with another click.
+    # holds at 0 rather than disappearing, until the judge resets it with another click. Like
+    # the KO countdown, this is a match-elapsed-seconds value (see match_state.match_elapsed_seconds)
+    # so pausing the match freezes it in place.
     ready: Mapped[bool] = mapped_column(default=False)
     # confirmed on the pre-match tile - the Start Match Timer button only appears once every
     # participant is ready

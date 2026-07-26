@@ -334,16 +334,18 @@ async def judge_console(request: Request, event_id: str, arena_id: str, user: Us
     awaiting_matches = await _awaiting_decision_matches_for_arena(db, arena_id)
     last_match = await _last_completed_match_for_arena(db, arena_id)
     clock = match_state.current_clock_seconds(match) if match else None
+    # pre-match "3,2,1,fight" beat only - still wall-clock (see match_state module docstring)
     countdown_kind = match.active_countdown_kind if match else None
     countdown_remaining = match_state.countdown_remaining_seconds(match) if match else None
     if countdown_remaining is None:
         countdown_kind = None  # window elapsed (or nothing ever started) - nothing to show
+    # KO countdown is match-clock-driven, tracked separately from the pre-match beat above
+    ko_remaining = match_state.ko_countdown_remaining_seconds(match) if match else None
     blocking_countdown = match_state.is_blocking_countdown_active(match) if match else False
     release_remaining_by_robot = {}
     if match:
-        release_duration = match.ruleset_snapshot.get("release_timer_seconds", 11)
         release_remaining_by_robot = {
-            p.robot_id: match_state.release_timer_remaining(p, release_duration) for p in match.participants
+            p.robot_id: match_state.release_timer_remaining(match, p) for p in match.participants
         }
     return templates.TemplateResponse(
         request,
@@ -359,6 +361,7 @@ async def judge_console(request: Request, event_id: str, arena_id: str, user: Us
             "blocking_countdown": blocking_countdown,
             "countdown_kind": countdown_kind,
             "countdown_remaining": countdown_remaining,
+            "ko_remaining": ko_remaining,
             "release_remaining_by_robot": release_remaining_by_robot,
             **ctx,
         },
@@ -460,7 +463,7 @@ async def action_resolve_countdown(event_id: str, arena_id: str, user: User = De
     """The KO countdown's own window (client-ticked) ran out - whoever is toggled 'being
     counted' right now is ruled knocked out; nobody toggled means it was a false alarm."""
     match = await _live_match_for_arena(db, arena_id)
-    if match and match.active_countdown_kind == "ko_countdown":
+    if match and match.ko_countdown_started_at_elapsed is not None:
         await match_state.resolve_countdown(db, match, user.id)
     return RedirectResponse(url=f"/events/{event_id}/judge/{arena_id}", status_code=303)
 
