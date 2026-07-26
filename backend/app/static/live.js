@@ -78,7 +78,7 @@ function connectLive(channel) {
       let remaining = parseInt(el.dataset.remaining, 10);
       if (remaining > 0) remaining -= 1;
       el.dataset.remaining = remaining;
-      el.textContent = `${remaining}s`;
+      el.textContent = remaining;
     });
   }, 1000);
 })();

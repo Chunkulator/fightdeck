@@ -99,7 +99,7 @@
           {% set release_remaining = release_remaining_by_robot.get(p.robot_id) %}
           <form method="post" action="/events/{{ event.id }}/judge/{{ arena.id }}/countdown/release">
             <input type="hidden" name="robot_id" value="{{ p.robot.id }}">
-            <button class="{{ 'btn-danger' if release_remaining is not none else 'btn-outline' }}" style="width:100%">Release Timer{% if release_remaining is not none %}<span class="release-suffix" data-remaining="{{ release_remaining }}">{{ release_remaining }}s</span>{% endif %}</button>
+            <button class="{{ 'btn-danger' if release_remaining is not none else 'btn-outline' }}" style="width:100%">{% if release_remaining is not none %}Release - <span class="release-suffix" data-remaining="{{ release_remaining }}">{{ release_remaining }}</span>{% else %}Release Timer{% endif %}</button>
           </form>
           {% if 'tap_out' in match.ruleset_snapshot.get('end_conditions', []) %}
           <form method="post" action="/events/{{ event.id }}/judge/{{ arena.id }}/declare"><input type="hidden" name="condition" value="tap_out"><input type="hidden" name="robot_id" value="{{ p.robot.id }}"><button class="btn-danger" style="width:100%">Tap Out</button></form>
