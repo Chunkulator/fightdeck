@@ -164,14 +164,19 @@ async def toggle_ko(db: AsyncSession, match: Match, robot_id: str, user_id: str 
         match.active_countdown_seconds = duration
         await log_event(db, match, "ko_countdown_started", data={"duration_seconds": duration}, user_id=user_id)
 
-    result = await db.execute(
-        select(MatchParticipant).where(MatchParticipant.match_id == match.id, MatchParticipant.robot_id == robot_id)
-    )
-    participant = result.scalar_one()
+    participants = await _load_participants(db, match.id)
+    participant = next(p for p in participants if p.robot_id == robot_id)
     participant.being_counted = not participant.being_counted
     await log_event(
         db, match, "ko_count_toggled", robot_id=robot_id, data={"being_counted": participant.being_counted}, user_id=user_id
     )
+
+    if not any(p.being_counted for p in participants):
+        # nobody's being counted anymore - cancel the countdown right away instead of leaving
+        # it visibly ticking down to what would just resolve as a false alarm anyway
+        match.active_countdown_kind = None
+        await log_event(db, match, "ko_countdown_cancelled", user_id=user_id)
+
     await db.commit()
     await _broadcast_match(db, match)
     return match
