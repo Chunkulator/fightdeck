@@ -39,10 +39,9 @@ function connectLive(channel) {
   }, 1000);
 })();
 
-// KO countdown / release timer. The number lives inline inside the relevant button(s) - every
-// button showing this countdown has the same value, so all .countdown-suffix elements just get
-// updated together each tick. Only the KO countdown auto-resolves when it hits zero - the
-// release timer is just a visible prompt with no resolve step.
+// KO countdown - one shared match-level clock. Every "Counting" button shows the same value,
+// so all .countdown-suffix elements just get updated together each tick, and it auto-resolves
+// (submits the hidden form) when it hits zero.
 (function tickCountdown() {
   const el = document.getElementById("countdown-clock");
   if (!el) return;
@@ -65,5 +64,21 @@ function connectLive(channel) {
         resolveForm.submit();
       }
     }
+  }, 1000);
+})();
+
+// Release timers run independently per robot (each .release-suffix carries its own starting
+// value). They count down and hold at 0 - no resolve step, no disappearing, just sits at zero
+// until the judge clicks the button again to reset it.
+(function tickReleaseTimers() {
+  const els = document.querySelectorAll(".release-suffix");
+  if (!els.length) return;
+  setInterval(() => {
+    els.forEach((el) => {
+      let remaining = parseInt(el.dataset.remaining, 10);
+      if (remaining > 0) remaining -= 1;
+      el.dataset.remaining = remaining;
+      el.textContent = `${remaining}s`;
+    });
   }, 1000);
 })();

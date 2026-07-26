@@ -339,6 +339,12 @@ async def judge_console(request: Request, event_id: str, arena_id: str, user: Us
     if countdown_remaining is None:
         countdown_kind = None  # window elapsed (or nothing ever started) - nothing to show
     blocking_countdown = match_state.is_blocking_countdown_active(match) if match else False
+    release_remaining_by_robot = {}
+    if match:
+        release_duration = match.ruleset_snapshot.get("release_timer_seconds", 10)
+        release_remaining_by_robot = {
+            p.robot_id: match_state.release_timer_remaining(p, release_duration) for p in match.participants
+        }
     return templates.TemplateResponse(
         request,
         "judge_console.html",
@@ -353,6 +359,7 @@ async def judge_console(request: Request, event_id: str, arena_id: str, user: Us
             "blocking_countdown": blocking_countdown,
             "countdown_kind": countdown_kind,
             "countdown_remaining": countdown_remaining,
+            "release_remaining_by_robot": release_remaining_by_robot,
             **ctx,
         },
     )
@@ -383,11 +390,14 @@ async def action_resume(event_id: str, arena_id: str, user: User = Depends(requi
 
 
 @router.post("/{event_id}/judge/{arena_id}/countdown/release")
-async def action_release_timer(event_id: str, arena_id: str, user: User = Depends(require_user), db: AsyncSession = Depends(get_db)):
-    """Single button: starts the release timer, or cancels it if one's already running."""
+async def action_release_timer(
+    event_id: str, arena_id: str, robot_id: str = Form(...), user: User = Depends(require_user), db: AsyncSession = Depends(get_db)
+):
+    """Per-robot: starts that robot's release timer, or resets it if one's already running
+    (whether still counting down or already sitting at 0)."""
     match = await _live_match_for_arena(db, arena_id)
     if match:
-        await match_state.toggle_release_timer(db, match, user.id)
+        await match_state.toggle_release_timer(db, match, robot_id, user.id)
     return RedirectResponse(url=f"/events/{event_id}/judge/{arena_id}", status_code=303)
 
 

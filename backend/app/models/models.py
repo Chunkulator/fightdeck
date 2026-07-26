@@ -278,6 +278,10 @@ class MatchParticipant(Base):
     being_counted: Mapped[bool] = mapped_column(default=False)
     # toggled live by the judge during an active KO countdown - which robot(s) are currently
     # being counted out. Not persistent result data - reset once the countdown resolves.
+    release_timer_started_at: Mapped[datetime | None] = mapped_column(nullable=True)
+    # each robot's release timer runs independently (unlike the KO countdown, which is one
+    # shared match-level clock) - None means not counting; once started it counts down and
+    # holds at 0 rather than disappearing, until the judge resets it with another click.
 
     match: Mapped["Match"] = relationship(back_populates="participants")
     robot: Mapped["Robot"] = relationship()

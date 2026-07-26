@@ -96,8 +96,10 @@
             {% endif %}
           </form>
           {% endif %}
+          {% set release_remaining = release_remaining_by_robot.get(p.robot_id) %}
           <form method="post" action="/events/{{ event.id }}/judge/{{ arena.id }}/countdown/release">
-            <button class="{{ 'btn-danger' if countdown_kind == 'release_timer' else 'btn-outline' }}" style="width:100%">Release Timer{% if countdown_kind == 'release_timer' %}<span class="countdown-suffix">{{ countdown_remaining }}s</span>{% endif %}</button>
+            <input type="hidden" name="robot_id" value="{{ p.robot.id }}">
+            <button class="{{ 'btn-danger' if release_remaining is not none else 'btn-outline' }}" style="width:100%">Release Timer{% if release_remaining is not none %}<span class="release-suffix" data-remaining="{{ release_remaining }}">{{ release_remaining }}s</span>{% endif %}</button>
           </form>
           {% if 'tap_out' in match.ruleset_snapshot.get('end_conditions', []) %}
           <form method="post" action="/events/{{ event.id }}/judge/{{ arena.id }}/declare"><input type="hidden" name="condition" value="tap_out"><input type="hidden" name="robot_id" value="{{ p.robot.id }}"><button class="btn-danger" style="width:100%">Tap Out</button></form>
