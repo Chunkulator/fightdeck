@@ -397,6 +397,7 @@ async def public_view(request: Request, event_id: str, user: User | None = Depen
     from app.models import Stage
 
     event = await db.get(Event, event_id)
+    ctx = await _viewer_context(db, user, event)
     arenas_result = await db.execute(select(Arena).where(Arena.event_id == event_id).order_by(Arena.name))
     arenas = arenas_result.scalars().all()
 
@@ -427,5 +428,5 @@ async def public_view(request: Request, event_id: str, user: User | None = Depen
     return templates.TemplateResponse(
         request,
         "event_view.html",
-        {"user": user, "event": event, "arenas": arenas, "live": live, "weight_classes": weight_classes, "standings": standings},
+        {"user": user, "event": event, "arenas": arenas, "live": live, "weight_classes": weight_classes, "standings": standings, **ctx},
     )
