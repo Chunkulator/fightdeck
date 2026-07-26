@@ -86,6 +86,12 @@ th { color: var(--muted); font-weight: 600; font-size: .85rem; text-transform: u
 .matchup { font-size: 1.5rem; font-weight: 700; text-align: center; margin-bottom: .25rem; }
 .btn-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: .75rem; margin-top: 1rem; }
 .btn-grid button { padding: 1rem; font-size: 1.05rem; }
+
+.robot-columns { display: grid; gap: 1rem; margin-top: 1rem; }
+.robot-column { background: var(--panel2); border: 1px solid var(--border); border-radius: 10px; padding: .75rem; display: flex; flex-direction: column; gap: .6rem; }
+.robot-column h4 { margin: 0 0 .25rem; text-align: center; }
+.robot-column button { padding: .9rem; font-size: 1rem; }
+@media (max-width: 700px) { .robot-columns { grid-template-columns: 1fr !important; } }
 .arena-tabs { display: flex; gap: .5rem; margin-bottom: 1rem; flex-wrap: wrap; }
 .arena-tab { padding: .5rem 1rem; border-radius: 8px; border: 1px solid var(--border); color: var(--text); text-decoration: none; }
 .arena-tab.active { background: var(--blue); border-color: var(--blue); }
