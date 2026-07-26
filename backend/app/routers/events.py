@@ -37,16 +37,19 @@ router = APIRouter(prefix="/events")
 async def _viewer_context(db: AsyncSession, user: User | None, event: Event) -> dict:
     caps = await get_league_capabilities(db, user.id, event.league_id) if user else set()
     can_compete = False
+    has_confirmed_entry = False
     if user:
-        result = await db.execute(
-            select(Entry.id)
+        entries_query = (
+            select(Entry.id, Entry.status)
             .join(Robot, Robot.id == Entry.robot_id)
             .join(TeamMember, TeamMember.team_id == Robot.team_id)
             .join(WeightClass, WeightClass.id == Entry.weight_class_id)
             .where(TeamMember.user_id == user.id, WeightClass.event_id == event.id)
-            .limit(1)
         )
-        can_compete = result.first() is not None
+        result = await db.execute(entries_query)
+        rows = result.all()
+        can_compete = len(rows) > 0
+        has_confirmed_entry = any(status == "confirmed" for _id, status in rows)
     return {
         "is_eo": "eo" in caps,
         "is_admin": "admin" in caps,
@@ -54,6 +57,7 @@ async def _viewer_context(db: AsyncSession, user: User | None, event: Event) -> 
         "is_scrutineer": "scrutineer" in caps,
         "is_judge": "judge" in caps,
         "can_compete": can_compete,
+        "has_confirmed_entry": has_confirmed_entry,
     }
 
 
@@ -69,9 +73,24 @@ async def list_events(request: Request, q: str = "", user: User | None = Depends
 
 @router.get("/{event_id}")
 async def event_hub(request: Request, event_id: str, user: User | None = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
+    """Not a page of its own - redirects to whichever tab is most relevant for this viewer,
+    in priority order: EO/admin > judge > scrutineer > director > compete (if a robot of
+    theirs is confirmed here) > the public view."""
     event = await db.get(Event, event_id)
+    if user is None:
+        return RedirectResponse(url=f"/events/{event_id}/view")
     ctx = await _viewer_context(db, user, event)
-    return templates.TemplateResponse(request, "event_hub.html", {"user": user, "event": event, **ctx})
+    if ctx["is_eo"] or ctx["is_admin"]:
+        return RedirectResponse(url=f"/events/{event_id}/eo")
+    if ctx["is_judge"]:
+        return RedirectResponse(url=f"/events/{event_id}/judge")
+    if ctx["is_scrutineer"]:
+        return RedirectResponse(url=f"/events/{event_id}/scrutineering")
+    if ctx["is_director"]:
+        return RedirectResponse(url=f"/events/{event_id}/direct")
+    if ctx["has_confirmed_entry"]:
+        return RedirectResponse(url=f"/events/{event_id}/compete")
+    return RedirectResponse(url=f"/events/{event_id}/view")
 
 
 # ---------------------------------------------------------------- EO tab (entries + queues)
