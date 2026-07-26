@@ -6,6 +6,8 @@ native DB enums, so we can evolve allowed values without a migration during earl
 """
 from __future__ import annotations
 
+import secrets
+import string
 import uuid
 from datetime import datetime
 
@@ -18,6 +20,16 @@ from app.core.database import Base
 
 def uid() -> str:
     return str(uuid.uuid4())
+
+
+_SHORT_ID_ALPHABET = string.ascii_letters + string.digits
+
+
+def short_id() -> str:
+    """6-char mixed-case alphanumeric ID for the things people actually type/share URLs for
+    (League, Event, Team) - nicer than a UUID in a link. 62^6 ~= 56.8 billion combinations,
+    plenty of headroom for this app's scale without needing collision-retry logic."""
+    return "".join(secrets.choice(_SHORT_ID_ALPHABET) for _ in range(6))
 
 
 class User(Base):
@@ -39,7 +51,7 @@ class User(Base):
 class League(Base):
     __tablename__ = "leagues"
 
-    id: Mapped[str] = mapped_column(UUID(as_uuid=False), primary_key=True, default=uid)
+    id: Mapped[str] = mapped_column(String(6), primary_key=True, default=short_id)
     name: Mapped[str] = mapped_column(String)
     weight_display_unit: Mapped[str] = mapped_column(String, default="g")  # g | kg | lb
     leaderboard_strategy: Mapped[str] = mapped_column(String, default="none")  # none|points|elo|trueskill|bradley_terry
@@ -71,7 +83,7 @@ class LeagueStaff(Base):
 class Team(Base):
     __tablename__ = "teams"
 
-    id: Mapped[str] = mapped_column(UUID(as_uuid=False), primary_key=True, default=uid)
+    id: Mapped[str] = mapped_column(String(6), primary_key=True, default=short_id)
     league_id: Mapped[str] = mapped_column(ForeignKey("leagues.id"))
     name: Mapped[str] = mapped_column(String)
     logo_url: Mapped[str | None] = mapped_column(String, nullable=True)
@@ -108,7 +120,7 @@ class Robot(Base):
 class Event(Base):
     __tablename__ = "events"
 
-    id: Mapped[str] = mapped_column(UUID(as_uuid=False), primary_key=True, default=uid)
+    id: Mapped[str] = mapped_column(String(6), primary_key=True, default=short_id)
     league_id: Mapped[str] = mapped_column(ForeignKey("leagues.id"))
     name: Mapped[str] = mapped_column(String)
     location: Mapped[str | None] = mapped_column(String, nullable=True)  # free-text, e.g. "Sydney, NSW" - simple

@@ -8,6 +8,7 @@ from datetime import datetime, timedelta
 from sqlalchemy import delete
 
 from app.core.database import Base, async_session, engine
+from app.core.ids import generate_unique_short_id
 from app.models import (
     Arena,
     Entry,
@@ -57,7 +58,12 @@ async def main():
         db.add_all([alice, priya, bob, carla, dev_p, sam, jess, tom])
         await db.flush()
 
-        league = League(name="Southern Cross Robot League", weight_display_unit="g", leaderboard_strategy="points")
+        league = League(
+            id=await generate_unique_short_id(db, League),
+            name="Southern Cross Robot League",
+            weight_display_unit="g",
+            leaderboard_strategy="points",
+        )
         db.add(league)
         await db.flush()
 
@@ -73,6 +79,7 @@ async def main():
         )
 
         event = Event(
+            id=await generate_unique_short_id(db, Event),
             league_id=league.id,
             name="Winter Championship 2026",
             location="Sydney, NSW",
@@ -146,7 +153,7 @@ async def main():
 
         robot_ids = []
         for team_name, captain, robot_name, locomotion, desc in teams_and_robots:
-            team = Team(league_id=league.id, name=team_name)
+            team = Team(id=await generate_unique_short_id(db, Team), league_id=league.id, name=team_name)
             db.add(team)
             await db.flush()
             if captain is not None:
