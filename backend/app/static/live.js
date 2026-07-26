@@ -10,6 +10,10 @@ function connectLive(channel) {
   };
 }
 
+// Main match clock. Auto-advances to the judges' decision when it hits zero, unless a KO
+// countdown was blocking at page-load time - if one resolves while this page is open, that
+// happens via a full page reload (the KO countdown's own form submit below), which re-renders
+// this element fresh with an up-to-date "blocking" flag, so a static read here is enough.
 (function tickClock() {
   const el = document.getElementById("clock");
   if (!el) return;
@@ -17,7 +21,7 @@ function connectLive(channel) {
   const running = el.dataset.running === "1";
   if (!running) return;
 
-  let countdownRemaining = el.dataset.countdownRemaining === "" ? null : parseInt(el.dataset.countdownRemaining, 10);
+  const blocking = el.dataset.blocking === "1";
   const timeExpireForm = document.getElementById("time-expire-form");
   let submitted = false;
 
@@ -27,17 +31,34 @@ function connectLive(channel) {
     const s = (remaining % 60).toString().padStart(2, "0");
     el.textContent = `${m}:${s}`;
 
-    if (countdownRemaining !== null) {
-      countdownRemaining -= 1;
-      if (countdownRemaining <= 0) countdownRemaining = null; // KO/double-KO countdown window has cleared
-    }
-
-    // main clock hit zero with no KO countdown in the way - move straight to the judges'
-    // decision instead of making the judge click a "time's up" button
-    if (remaining <= 0 && countdownRemaining === null && !submitted && timeExpireForm) {
+    if (remaining <= 0 && !blocking && !submitted && timeExpireForm) {
       submitted = true;
       clearInterval(interval);
       timeExpireForm.submit();
+    }
+  }, 1000);
+})();
+
+// KO countdown / release timer, ticking down independently of the main clock. Only the KO
+// countdown auto-resolves when it hits zero - the release timer is just a visible prompt.
+(function tickCountdown() {
+  const el = document.getElementById("countdown-clock");
+  if (!el) return;
+  let remaining = parseInt(el.dataset.remaining, 10);
+  const kind = el.dataset.kind;
+  const resolveForm = document.getElementById("countdown-resolve-form");
+  let submitted = false;
+
+  const interval = setInterval(() => {
+    if (remaining > 0) remaining -= 1;
+    el.textContent = `${remaining}s`;
+
+    if (remaining <= 0) {
+      clearInterval(interval);
+      if (kind === "ko_countdown" && !submitted && resolveForm) {
+        submitted = true;
+        resolveForm.submit();
+      }
     }
   }, 1000);
 })();

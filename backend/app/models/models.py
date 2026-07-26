@@ -270,6 +270,9 @@ class MatchParticipant(Base):
     placement: Mapped[int | None] = mapped_column(nullable=True)  # 1st, 2nd... for rumbles/multi-way
     eliminated_at: Mapped[datetime | None] = mapped_column(nullable=True)
     elimination_reason: Mapped[str | None] = mapped_column(String, nullable=True)
+    being_counted: Mapped[bool] = mapped_column(default=False)
+    # toggled live by the judge during an active KO countdown - which robot(s) are currently
+    # being counted out. Not persistent result data - reset once the countdown resolves.
 
     match: Mapped["Match"] = relationship(back_populates="participants")
     robot: Mapped["Robot"] = relationship()

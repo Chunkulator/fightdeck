@@ -9,11 +9,18 @@ has actually been finalized. We don't need extra bookkeeping for that here - a m
 longer 'active'/'paused' simply doesn't block the next scheduled match on the same arena from
 being started.
 
-KO/double-KO countdowns and the release timer run concurrently with the main clock (they don't
-pause it). They're tracked as a time window on the Match row (active_countdown_kind/
-started_at/seconds) rather than just a logged event, because the judge console needs to answer
-"is a countdown live right now" - specifically to decide whether the main clock hitting zero
-should auto-advance to the judges' decision, or wait because a KO call could still land.
+The KO countdown and the release timer run concurrently with the main clock (they don't pause
+it). They're tracked as a time window on the Match row (active_countdown_kind/started_at/
+seconds) rather than just a logged event, because the judge console needs to answer "is a
+countdown live right now" - specifically to decide whether the main clock hitting zero should
+auto-advance to the judges' decision, or wait because a KO call could still land.
+
+The KO countdown doesn't target a single robot up front. A judge starts it generically, then
+toggles which participant(s) are currently "being counted out" as the situation develops -
+could end up being 0 (false alarm), 1 (a normal KO), or all of them (everyone's down - what
+used to be a separate "double knockout" declare button is now just this same mechanism with
+every participant toggled). This also generalizes past 2-way matches for free, since it's
+driven by MatchParticipant rows rather than a fixed pair of robots.
 """
 from datetime import datetime
 
@@ -25,9 +32,9 @@ from app.services.ws_hub import hub
 
 END_CONDITIONS = {"knockout", "double_knockout", "forfeit", "tap_out"}
 
-# only a KO/double-KO countdown blocks the auto-transition to judges' decision - a release
-# timer is a different kind of call (separating entangled robots) and doesn't gate it
-BLOCKING_COUNTDOWN_KINDS = {"ko_countdown", "double_ko_countdown"}
+# only the KO countdown blocks the auto-transition to judges' decision - a release timer is a
+# different kind of call (separating entangled robots) and doesn't gate it
+BLOCKING_COUNTDOWN_KINDS = {"ko_countdown"}
 
 
 async def get_event_id_for_match(db: AsyncSession, match: Match) -> str:
@@ -111,6 +118,8 @@ async def pause_timer(db: AsyncSession, match: Match, reason: str, user_id: str 
     match.state = "paused"
     match.pause_reason = reason
     match.active_countdown_kind = None  # whatever countdown was running is moot once paused
+    for p in await _load_participants(db, match.id):
+        p.being_counted = False
     await log_event(db, match, "match_paused", data={"reason": reason}, user_id=user_id)
     await db.commit()
     await _broadcast_match(db, match)
@@ -128,12 +137,8 @@ async def resume_timer(db: AsyncSession, match: Match, user_id: str | None = Non
 
 
 async def start_countdown(db: AsyncSession, match: Match, kind: str, user_id: str | None = None) -> None:
-    """kind: ko_countdown | double_ko_countdown | release_timer. Concurrent with the main clock."""
-    duration_key = {
-        "ko_countdown": "ko_countdown_seconds",
-        "double_ko_countdown": "ko_countdown_seconds",
-        "release_timer": "release_timer_seconds",
-    }[kind]
+    """kind: ko_countdown | release_timer. Concurrent with the main clock."""
+    duration_key = {"ko_countdown": "ko_countdown_seconds", "release_timer": "release_timer_seconds"}[kind]
     duration = match.ruleset_snapshot.get(duration_key, 10)
     match.active_countdown_kind = kind
     match.active_countdown_started_at = datetime.utcnow()
@@ -147,6 +152,22 @@ async def start_countdown(db: AsyncSession, match: Match, kind: str, user_id: st
     await hub.broadcast(f"event:{event_id}", payload)
 
 
+async def toggle_being_counted(db: AsyncSession, match: Match, robot_id: str, user_id: str | None = None) -> Match:
+    """Judge marks (or unmarks) one participant as currently being counted out, any time during
+    an active KO countdown. Any number of participants can be toggled on at once."""
+    result = await db.execute(
+        select(MatchParticipant).where(MatchParticipant.match_id == match.id, MatchParticipant.robot_id == robot_id)
+    )
+    participant = result.scalar_one()
+    participant.being_counted = not participant.being_counted
+    await log_event(
+        db, match, "ko_count_toggled", robot_id=robot_id, data={"being_counted": participant.being_counted}, user_id=user_id
+    )
+    await db.commit()
+    await _broadcast_match(db, match)
+    return match
+
+
 async def _load_participants(db: AsyncSession, match_id: str) -> list[MatchParticipant]:
     result = await db.execute(select(MatchParticipant).where(MatchParticipant.match_id == match_id))
     return list(result.scalars().all())
@@ -156,20 +177,27 @@ async def declare_end_condition(
     db: AsyncSession,
     match: Match,
     condition: str,
-    losing_robot_id: str | None = None,
+    losing_robot_ids: list[str],
     user_id: str | None = None,
 ) -> Match:
-    """tap_out / knockout / forfeit: whoever triggered it loses, everyone else in the match wins.
-    double_knockout: everyone still active ties. These are clear-cut so we go straight to
-    'complete' - no separate awaiting_decision step needed, unlike a time-expiry judges' decision."""
+    """tap_out / forfeit: a single robot loses, everyone else in the match wins.
+    knockout: whoever is in losing_robot_ids is eliminated, the rest win - unless that's
+    *everyone* in the match, in which case it's a full-house KO and they all tie instead
+    (this is what used to be a separate 'double_knockout' declare button; now it just falls
+    out of how many participants were being counted when the KO countdown resolved).
+    These are clear-cut so we go straight to 'complete' - no separate awaiting_decision step
+    needed, unlike a time-expiry judges' decision."""
     participants = await _load_participants(db, match.id)
-    if condition == "double_knockout":
+    losing_set = set(losing_robot_ids)
+    decided_by = condition
+    if condition == "knockout" and len(participants) > 1 and losing_set == {p.robot_id for p in participants}:
         for p in participants:
             p.result = "tie"
             p.placement = 1
+        decided_by = "double_knockout"
     else:
         for p in participants:
-            if p.robot_id == losing_robot_id:
+            if p.robot_id in losing_set:
                 p.result = "eliminated" if condition != "forfeit" else "loss"
                 p.placement = 2
                 p.eliminated_at = datetime.utcnow()
@@ -178,20 +206,39 @@ async def declare_end_condition(
                 p.result = "win"
                 p.placement = 1
     match.state = "complete"
-    match.decided_by = condition
+    match.decided_by = decided_by
     match.active_countdown_kind = None
-    await log_event(db, match, f"declared_{condition}", robot_id=losing_robot_id, user_id=user_id)
+    for p in participants:
+        p.being_counted = False
+    await log_event(db, match, f"declared_{decided_by}", data={"robot_ids": losing_robot_ids}, user_id=user_id)
     await db.commit()
     await _broadcast_match(db, match, kind="match_complete")
     return match
 
 
+async def resolve_countdown(db: AsyncSession, match: Match, user_id: str | None = None) -> Match:
+    """Called when the KO countdown's own window (client-ticked, default 10s) runs out.
+    Whoever is currently toggled 'being counted' at that moment is ruled knocked out - if
+    nobody is, it was a false alarm and the fight just continues."""
+    participants = await _load_participants(db, match.id)
+    counted = [p.robot_id for p in participants if p.being_counted]
+    if not counted:
+        match.active_countdown_kind = None
+        for p in participants:
+            p.being_counted = False
+        await log_event(db, match, "ko_countdown_cleared", user_id=user_id)
+        await db.commit()
+        await _broadcast_match(db, match)
+        return match
+    return await declare_end_condition(db, match, "knockout", counted, user_id)
+
+
 async def time_expire(db: AsyncSession, match: Match, user_id: str | None = None) -> Match:
     """Main clock hit zero with no clear finish - frees the arena for the next match while the
-    informal judges' decision is pending. No-ops if a KO/double-KO countdown is still live: a
-    call could still land, so we don't want to yank the match into 'awaiting_decision' out from
-    under it (server-side guard - the judge console's auto-trigger already checks this
-    client-side, this is defense against timing drift between the two)."""
+    informal judges' decision is pending. No-ops if a KO countdown is still live: a call could
+    still land, so we don't want to yank the match into 'awaiting_decision' out from under it
+    (server-side guard - the judge console's auto-trigger already checks this client-side, this
+    is defense against timing drift between the two)."""
     if is_blocking_countdown_active(match):
         return match
     match.state = "awaiting_decision"

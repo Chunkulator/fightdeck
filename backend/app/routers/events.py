@@ -308,8 +308,11 @@ async def judge_console(request: Request, event_id: str, arena_id: str, user: Us
     arena = await db.get(Arena, arena_id)
     match = await _current_match_for_arena(db, arena_id)
     clock = match_state.current_clock_seconds(match) if match else None
+    countdown_kind = match.active_countdown_kind if match else None
+    countdown_remaining = match_state.countdown_remaining_seconds(match) if match else None
+    if countdown_remaining is None:
+        countdown_kind = None  # window elapsed (or nothing ever started) - nothing to show
     blocking_countdown = match_state.is_blocking_countdown_active(match) if match else False
-    countdown_remaining = match_state.countdown_remaining_seconds(match) if (match and blocking_countdown) else None
     return templates.TemplateResponse(
         request,
         "judge_console.html",
@@ -320,6 +323,7 @@ async def judge_console(request: Request, event_id: str, arena_id: str, user: Us
             "match": match,
             "clock": clock,
             "blocking_countdown": blocking_countdown,
+            "countdown_kind": countdown_kind,
             "countdown_remaining": countdown_remaining,
             **ctx,
         },
@@ -363,9 +367,30 @@ async def action_declare(
     event_id: str, arena_id: str, condition: str = Form(...), robot_id: str | None = Form(default=None),
     user: User = Depends(require_user), db: AsyncSession = Depends(get_db),
 ):
+    """tap_out / forfeit - a single robot's own action, declared directly (not via a countdown)."""
     match = await _current_match_for_arena(db, arena_id)
     if match:
-        await match_state.declare_end_condition(db, match, condition, robot_id, user.id)
+        await match_state.declare_end_condition(db, match, condition, [robot_id] if robot_id else [], user.id)
+    return RedirectResponse(url=f"/events/{event_id}/judge/{arena_id}", status_code=303)
+
+
+@router.post("/{event_id}/judge/{arena_id}/countdown/toggle")
+async def action_toggle_count(
+    event_id: str, arena_id: str, robot_id: str = Form(...), user: User = Depends(require_user), db: AsyncSession = Depends(get_db)
+):
+    match = await _current_match_for_arena(db, arena_id)
+    if match:
+        await match_state.toggle_being_counted(db, match, robot_id, user.id)
+    return RedirectResponse(url=f"/events/{event_id}/judge/{arena_id}", status_code=303)
+
+
+@router.post("/{event_id}/judge/{arena_id}/countdown/resolve")
+async def action_resolve_countdown(event_id: str, arena_id: str, user: User = Depends(require_user), db: AsyncSession = Depends(get_db)):
+    """The KO countdown's own window (client-ticked) ran out - whoever is toggled 'being
+    counted' right now is ruled knocked out; nobody toggled means it was a false alarm."""
+    match = await _current_match_for_arena(db, arena_id)
+    if match and match.active_countdown_kind == "ko_countdown":
+        await match_state.resolve_countdown(db, match, user.id)
     return RedirectResponse(url=f"/events/{event_id}/judge/{arena_id}", status_code=303)
 
 

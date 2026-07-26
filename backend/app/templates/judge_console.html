@@ -20,7 +20,7 @@
     </p>
 
     {% if clock is not none %}
-    <div class="clock" id="clock" data-remaining="{{ clock }}" data-running="{{ '1' if match.state == 'active' else '0' }}" data-countdown-remaining="{{ countdown_remaining if countdown_remaining is not none else '' }}">{{ '%02d:%02d' % (clock // 60, clock % 60) }}</div>
+    <div class="clock" id="clock" data-remaining="{{ clock }}" data-running="{{ '1' if match.state == 'active' else '0' }}" data-blocking="{{ '1' if blocking_countdown else '0' }}">{{ '%02d:%02d' % (clock // 60, clock % 60) }}</div>
     {% if match.state == 'active' %}
       <p class="muted" style="text-align:center; font-size:.85rem;">
         {% if blocking_countdown %}A KO countdown is running — time running out won't auto-advance to a decision until it clears.
@@ -28,6 +28,28 @@
       </p>
     {% endif %}
     <form id="time-expire-form" method="post" action="/events/{{ event.id }}/judge/{{ arena.id }}/time-expire" style="display:none"></form>
+    {% endif %}
+
+    {% if countdown_kind %}
+    <div class="card" style="background:var(--panel2); margin-top:1rem;">
+      <p style="text-align:center; margin:0 0 .25rem;" class="muted">{{ 'KO countdown' if countdown_kind == 'ko_countdown' else 'Release timer' }}</p>
+      <div class="clock" id="countdown-clock" data-remaining="{{ countdown_remaining }}" data-kind="{{ countdown_kind }}" style="font-size:2.5rem;">{{ countdown_remaining }}s</div>
+      <form id="countdown-resolve-form" method="post" action="/events/{{ event.id }}/judge/{{ arena.id }}/countdown/resolve" style="display:none"></form>
+
+      {% if countdown_kind == 'ko_countdown' %}
+      <p class="muted" style="text-align:center; font-size:.85rem;">Toggle whoever's currently being counted out — any number, including all of them.</p>
+      <div class="btn-grid">
+        {% for p in match.participants %}
+        <form method="post" action="/events/{{ event.id }}/judge/{{ arena.id }}/countdown/toggle">
+          <input type="hidden" name="robot_id" value="{{ p.robot.id }}">
+          <button class="{{ 'btn-danger' if p.being_counted else 'btn-outline' }}" style="width:100%">
+            {{ p.robot.name }}: {{ 'Counting' if p.being_counted else 'Not counting' }}
+          </button>
+        </form>
+        {% endfor %}
+      </div>
+      {% endif %}
+    </div>
     {% endif %}
 
     {% if match.state in ['scheduled', 'loading'] %}
@@ -42,31 +64,23 @@
         {% else %}
           <form method="post" action="/events/{{ event.id }}/judge/{{ arena.id }}/resume"><button class="btn-success" style="width:100%">Resume</button></form>
         {% endif %}
-        {% if 'ko_countdown' in match.ruleset_snapshot.get('end_conditions', []) or 'knockout' in match.ruleset_snapshot.get('end_conditions', []) %}
+        {% if 'ko_countdown' in match.ruleset_snapshot.get('end_conditions', []) or 'knockout' in match.ruleset_snapshot.get('end_conditions', []) or 'double_knockout' in match.ruleset_snapshot.get('end_conditions', []) %}
         <form method="post" action="/events/{{ event.id }}/judge/{{ arena.id }}/countdown"><input type="hidden" name="kind" value="ko_countdown"><button class="btn-outline" style="width:100%">Start KO Countdown</button></form>
-        {% endif %}
-        {% if 'double_knockout' in match.ruleset_snapshot.get('end_conditions', []) %}
-        <form method="post" action="/events/{{ event.id }}/judge/{{ arena.id }}/countdown"><input type="hidden" name="kind" value="double_ko_countdown"><button class="btn-outline" style="width:100%">Start Double-KO Countdown</button></form>
         {% endif %}
         <form method="post" action="/events/{{ event.id }}/judge/{{ arena.id }}/countdown"><input type="hidden" name="kind" value="release_timer"><button class="btn-outline" style="width:100%">Start Release Timer</button></form>
       </div>
 
       <h3 style="margin-top:1.5rem">Declare result</h3>
+      <p class="muted" style="font-size:.85rem">Knockouts are called via the KO countdown above — tap-out and forfeit are still declared directly, since they're a robot's own action rather than a call the countdown resolves.</p>
       <div class="btn-grid">
         {% for p in match.participants %}
           {% if 'tap_out' in match.ruleset_snapshot.get('end_conditions', []) %}
           <form method="post" action="/events/{{ event.id }}/judge/{{ arena.id }}/declare"><input type="hidden" name="condition" value="tap_out"><input type="hidden" name="robot_id" value="{{ p.robot.id }}"><button class="btn-danger" style="width:100%">Tap Out: {{ p.robot.name }}</button></form>
           {% endif %}
-          {% if 'knockout' in match.ruleset_snapshot.get('end_conditions', []) %}
-          <form method="post" action="/events/{{ event.id }}/judge/{{ arena.id }}/declare"><input type="hidden" name="condition" value="knockout"><input type="hidden" name="robot_id" value="{{ p.robot.id }}"><button class="btn-danger" style="width:100%">Knockout: {{ p.robot.name }}</button></form>
-          {% endif %}
           {% if 'forfeit' in match.ruleset_snapshot.get('end_conditions', []) %}
           <form method="post" action="/events/{{ event.id }}/judge/{{ arena.id }}/declare"><input type="hidden" name="condition" value="forfeit"><input type="hidden" name="robot_id" value="{{ p.robot.id }}"><button class="btn-outline" style="width:100%">Forfeit: {{ p.robot.name }}</button></form>
           {% endif %}
         {% endfor %}
-        {% if 'double_knockout' in match.ruleset_snapshot.get('end_conditions', []) %}
-        <form method="post" action="/events/{{ event.id }}/judge/{{ arena.id }}/declare"><input type="hidden" name="condition" value="double_knockout"><button class="btn-danger" style="width:100%">Double Knockout (tie)</button></form>
-        {% endif %}
       </div>
     {% endif %}
 
