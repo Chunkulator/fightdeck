@@ -99,6 +99,9 @@
           {% if match.state == 'active' %}
           <form method="post" action="/events/{{ event.id }}/judge/{{ arena.id }}/pause"><input type="hidden" name="reason" value="unstick"><button class="btn-warn" style="width:100%">Unstick</button></form>
           {% endif %}
+          {% if 'tap_out' in match.ruleset_snapshot.get('end_conditions', []) %}
+          <form method="post" action="/events/{{ event.id }}/judge/{{ arena.id }}/declare"><input type="hidden" name="condition" value="tap_out"><input type="hidden" name="robot_id" value="{{ p.robot.id }}"><button class="btn-danger" style="width:100%">Tap Out</button></form>
+          {% endif %}
         </div>
         {% endfor %}
       </div>
@@ -107,16 +110,6 @@
       <form method="post" action="/events/{{ event.id }}/judge/{{ arena.id }}/pause" style="margin-top:1rem;"><input type="hidden" name="reason" value="safety_inspection"><button class="btn-warn" style="width:100%">Pause — Safety</button></form>
       {% else %}
       <form method="post" action="/events/{{ event.id }}/judge/{{ arena.id }}/resume" style="margin-top:1rem;"><button class="btn-success" style="width:100%">Resume</button></form>
-      {% endif %}
-
-      {% if 'tap_out' in match.ruleset_snapshot.get('end_conditions', []) %}
-      <h3 style="margin-top:1.5rem">Declare result</h3>
-      <p class="muted" style="font-size:.85rem">Tap-out is a robot's own action, declared directly.</p>
-      <div class="btn-grid">
-        {% for p in match.participants %}
-        <form method="post" action="/events/{{ event.id }}/judge/{{ arena.id }}/declare"><input type="hidden" name="condition" value="tap_out"><input type="hidden" name="robot_id" value="{{ p.robot.id }}"><button class="btn-danger" style="width:100%">Tap Out: {{ p.robot.name }}</button></form>
-        {% endfor %}
-      </div>
       {% endif %}
     {% endif %}
   </div>
