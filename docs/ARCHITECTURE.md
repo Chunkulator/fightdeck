@@ -1,0 +1,319 @@
+# FightDeck Architecture
+
+Event management system for robot combat events: league/event/team/robot registration,
+matchmaking, live scoring and judging, public live results, an OBS-compatible broadcast
+overlay, and camera-node footage capture for post-match review.
+
+This document is the canonical architecture reference. Update it as decisions change.
+
+## 1. Guiding principle
+
+Combat robotics events are stressful to run. Where the system can either **hard-block** an
+action or **warn prominently and let staff override**, default to the warning — help EOs,
+judges, admins, and scrutineers, don't get in their way. (Established for robot-eligibility
+checks; apply the same judgment elsewhere unless a specific case clearly needs a hard stop.)
+
+## 2. Technology stack
+
+| Concern | Choice | Why |
+|---|---|---|
+| Backend | FastAPI (Python, async) | Fast local dev loop, native WebSocket support |
+| Hosting | Railway / Fly.io / Render | Long-lived process — needed for WebSockets, background jobs. **Not Vercel** (serverless, no persistent connections) |
+| Auth (humans) | Clerk | Organizations map to Leagues/Teams; hosted UI; webhooks sync to our DB |
+| Auth (machines) | Long-lived device tokens | For OBS overlay browser sources and fixed/mounted camera nodes — no human present to log in |
+| Database | PostgreSQL + SQLAlchemy (async) + Alembic | Relational domain, JSONB for evolving config (rulesets, inspection checklists) |
+| Object storage | Cloudflare R2 (S3-compatible) | Zero egress fees — matters for public logo/photo traffic and match footage. Presigned PUT for all uploads; public CDN URLs for public assets (logos, robot photos); presigned GET only for private match footage |
+| Real-time | WebSockets (FastAPI native) | Single event stream underlies match state, arena queues, overlay, camera triggers, audience views |
+| Payments (future) | Stripe (not built yet) | Deferred, but data model designed so `Entry`/ticket/merch records can gain a nullable `Order`/`Payment` reference later without a rewrite |
+
+## 3. Domain hierarchy
+
+```mermaid
+graph TD
+    League --> Event
+    League --> Team
+    League -.owns.-> Ruleset[Ruleset library]
+    League -.owns.-> Leaderboard[Leaderboard config]
+    Team --> Robot
+    Event --> Session
+    Event --> WeightClass
+    Event --> Arena
+    WeightClass --> Stage
+    Stage -.source_stage.-> Stage
+    Stage --> Match
+    Match -.scheduled into.-> Session
+    Match -.assigned to.-> Arena
+    Robot -.Entry.-> Event
+```
+
+- **League** — persistent top-level entity (the actual Clerk Organization). Has multiple
+  **EOs** as members. Any EO can create/schedule Events and Sessions within the league, and
+  delegate event-scoped capabilities to others. Owns the reusable **Ruleset library** and the
+  league's **Leaderboard** configuration.
+- **Event** — belongs to a League. Multi-day. Has Sessions, Weight Classes, and Arenas.
+- **Session** — a real, ticketed time-block (e.g. "Day 1 Morning"). What the public buys
+  tickets for (ticketing itself is a future feature — see §9). Has an ordered running list of
+  matches, interleaved across weight classes.
+- **WeightClass** — e.g. Antweight, Beetleweight, Featherweight, Sportsman. Belongs to Event.
+- **Stage** — a competition phase for one weight class (e.g. "Antweight Round Robin",
+  "Antweight Finals"). Carries a **Ruleset**. Not tied to one Session — "Round Robin" might
+  span Sessions 1–3. Can **chain**: a Stage may draw its entrants from another Stage's output
+  (`source_stage` + advancement cutoff, e.g. "top 16 advance") instead of the full roster.
+- **Match** — belongs to a Stage (ruleset + tournament semantics). Separately scheduled into a
+  **Session** (ticketing block) and an **Arena** (physical location + queue position) — these
+  are orthogonal axes and change independently and live.
+- **Arena** — a physical fighting space. Persists across the event, has its own live queue and
+  match state machine, independent of other arenas (multiple arenas run concurrently). Dynamic:
+  can be added or retired mid-event (e.g. damage) — status field, matches on a retired arena get
+  manually reassigned by whoever holds `schedule_admin`.
+- **Team** — League-level. Name + optional logo/photo. Has a roster of members.
+- **Robot** — belongs to a Team. Name, weight class, `locomotion_type`
+  (`wheeled`/`shuffler`/`walker`), optional photo, short description.
+- **Entry** — a Team/Robot opting into a specific Event + WeightClass. See §9 for
+  capacity/waitlist rules.
+
+## 4. Permission model
+
+**Capability-based, not a role hierarchy** — one person commonly holds several capabilities at
+once (at most events, judges/admins/scrutineers are the same handful of people; at larger
+events they can be dedicated staff).
+
+- **EO** — League-level. Create/manage Events and Sessions. Delegate event-scoped capabilities
+  below to anyone (who need not be a League member — e.g. a one-off volunteer judge).
+- **`schedule_admin`** — reorder running order, bump matches between sessions/arenas, manage
+  registration/entry confirmation.
+- **`judge`** — match control: start timer, pause, countdowns, declare result. Any judge on
+  duty can control any currently-live match (multiple arenas can be live concurrently).
+- **`director`** — assign streams to arenas, cut broadcast feeds, control overlay content mode.
+- **`scrutineer`** — perform weigh-in and safety inspection, reset inspection items to force
+  re-check.
+
+Stored as `event_staff (user_id, event_id, capabilities[])` in our own DB — Clerk handles
+identity, not event-scoped authorization, since a single Clerk org-role field doesn't cleanly
+represent "this person holds three combinable capabilities on this specific event."
+
+## 5. Ruleset system
+
+A **Ruleset** is a reusable, named entity (League-level library, e.g. "Standard Round Robin",
+"Finals — No Time Limit"). Assigned at the **Stage** level; Event/WeightClass can set a default
+that new Stages inherit, overridable per Stage. When a **Match** is created it **snapshots**
+the active ruleset config — later edits to the Ruleset template never retroactively change a
+match that already happened.
+
+**End conditions** (each individually toggleable): `knockout`, `double_knockout` (scored as a
+tie), `forfeit`, `tap_out`, `judges_decision`.
+
+**Judges' decision** — v1 ships **informal mode only** (single judge, or judges confer and one
+enters the result). **Panel mode** (N judges, each independently scoring per-criteria —
+damage/aggression/control, BattleBots-style — aggregated to a result) is designed for but
+deferred.
+
+**Crowd vote** (see §12) can optionally feed the judges' decision — configurable per
+event/ruleset as `crowd_vote_authoritative`: true feeds/decides the result, false is a
+display-only engagement stat.
+
+**Timers**, all judge-triggered from a mobile browser UI:
+- **Match clock** — main fight duration, default 3:00, configurable.
+- **Pause** (reason: `unstick` or `safety_inspection`) — **always** stops the main clock (not a
+  per-ruleset flag).
+- **KO / double-KO countdown** — 10s default, configurable. Runs **concurrently** with the main
+  clock (does not pause it).
+- **Release/separation timer** — 10s default, configurable. Also concurrent with the main clock.
+
+## 6. Match state machine
+
+```
+scheduled → loading → [countdown] → active ⇄ paused(unstick|safety) → awaiting_decision → complete
+```
+
+The critical design point: **the physical fight ending and the result being finalized are
+separate states.** A judges' decision can be delayed while judges review damage/footage,
+potentially across one or two subsequent matches. The **arena is freed to load the next match
+as soon as `awaiting_decision` is reached** — regardless of whether the decision has resolved.
+An admin can be loading Arena A's next match while the previous match's judges are still
+conferring.
+
+**Bracket dependency** falls out of how elimination formats already work: a next-round match
+already references its feeder matches, so it simply stays unschedulable until those resolve to
+`complete`. **Round robin has no such dependency** — a pending decision only delays when its
+points post to the standings table; nothing else waits on it.
+
+## 7. Matchmaking & simulation engine
+
+Pluggable **Stage formats**, v1 scope: `round_robin`, `single_elimination`,
+`double_elimination`. **Swiss** (seeding + pool logic) designed for, deferred.
+
+- **Round robin** carries a scoring method: `trueskill` | `elo` | `bradley_terry` |
+  `simple_points` — the same pluggable-strategy concept reused at League level for
+  cross-event leaderboards (§8).
+- **Single/double elimination** — standard bracket seeding, feeder-match dependencies as above.
+
+**Engine is a pure, stateless function**:
+`(format, config, entrants, results_so_far) → (next_matches, standings, advancement)`.
+This is reused identically for:
+- **Live operation** — output persists as real `Match` rows.
+- **Simulation** — output renders to a scratch/preview view, nothing persisted. Supports both
+  **auto-play** (random or rating-weighted fast-forward through an entire stage, for EOs to
+  eyeball match counts/bracket shape across many hypothetical runs) and **manual step-through**
+  (EO picks each winner to explore a specific path — "what if X beats Y").
+
+Building both modes on one engine avoids maintaining two divergent implementations of each
+bracket algorithm.
+
+## 8. Leaderboard system
+
+Configurable **per League**:
+- `none` — publish individual event results only, no cross-event aggregate.
+- `points` — placement-based (needs Stage placement resolution), summed across events.
+- `elo` / `trueskill` / `bradley_terry` — rating systems keyed off the raw match-result stream
+  (winner/loser/tie), updated match-by-match, independent of event/bracket structure.
+
+Every completed Match always produces a canonical result record (winner/loser/tie + weight
+class + timestamp) regardless of which strategy a league uses — keeps the leaderboard layer
+swappable and rating-engine-agnostic, and requires League-level persistent Team/Robot identity
+(§3) since points need something stable to accumulate against across events.
+
+## 9. Registration & compliance
+
+**Registration flow**: Team/Robot register once at the League level, then create an **Entry**
+opting into a specific Event + WeightClass.
+
+- Each Event has an EO-configurable **max entrants**.
+- Admission mode, **configurable per weight class per event**: auto-confirm first N (rest →
+  waitlist) vs. waitlist-all with manual EO confirmation.
+- **Waitlist auto-promotion is also configurable per weight class per event** — either the next
+  waitlisted entry auto-promotes when a confirmed entry withdraws, or an EO must do it manually.
+
+**Payments/ticketing/merch** — out of scope for v1, but designed for: `Entry` and future
+ticket/merch models should carry a nullable future `Order`/`Payment` reference rather than
+assuming registration is free. Stripe is the likely eventual processor (webhook-driven sync,
+consistent with the Clerk integration pattern).
+
+**Weigh-in**:
+- `WeightClass.base_max_weight` — canonical grams internally, display unit (g/kg/lb)
+  configurable per league.
+- Optional locomotion bonus multipliers: `shuffler_multiplier` (default 1.5×),
+  `walker_multiplier` (default 2×) — both configurable, not hardcoded.
+- `Robot.locomotion_type` (`wheeled`/`shuffler`/`walker`) determines which threshold applies.
+- Compliance auto-computed from a scrutineer-entered `measured_weight`, with manual override
+  available for disputed measurements.
+
+**Safety inspection** — configurable checklist per league/weight class
+(`InspectionItemDefinition`): e.g. `weapon_locks`, `battery_safety`, `rc_failsafe`,
+`power_light`, `no_wedges` (class-specific), `max_weapon_rpm` (class-specific, a
+measured-value check like weigh-in, not a boolean). `RobotEventInspectionStatus` tracks each
+item independently per robot per event. A **scrutineer** can reset any single item back to
+"not checked" at any time (e.g. after spotting a repair) — this immediately drops the robot's
+overall eligibility.
+
+**Eligibility** = weigh-in compliant AND all applicable safety items passed. Live-computed,
+surfaced as a **prominent warning** (not a hard block — see §1) to judges/schedule_admins when
+a robot isn't currently eligible.
+
+**Competitor readiness** — competitors confirm their own robot is ready to fight via the
+Competitor view (`readiness_status`: `unconfirmed`/`ready`/`not_ready`), visible live to
+`schedule_admin`s so they know whether to proceed or bump a match — this is what makes
+"bump instead of forfeit" actually workable in practice. Forfeit remains a real end-state for
+when a robot never becomes ready by event end.
+
+## 10. Real-time architecture
+
+A single WebSocket-driven event stream underlies match state, arena running-order queues,
+camera-node recording triggers, overlay content, and audience/public views. Each UI surface
+subscribes to whichever slice it needs and, where permitted, writes back through the same
+channel.
+
+**Running order** is a live, reorderable queue **per Arena** (not per Session) — matches from
+multiple weight classes interleaved, editable in real time (drag to reorder, bump to later in
+the arena's queue, or move to a different arena/session entirely). The matchmaking engine
+auto-suggests an initial order; any `schedule_admin` can modify it before or during a session.
+
+## 11. Broadcast & overlay
+
+- **Stream** — an OBS browser-source instance, decoupled from Arena. A **director** can rebind
+  any stream to any arena live, or cut one stream between multiple arenas as needed. Multiple
+  simultaneous streams are supported (one per physical OBS screen).
+- **Live mode** — driven by the bound arena's active match state (competitors, timer, score,
+  ruleset-specific state like paused/unstick, tap-out declared).
+- **Idle/"between fights" mode** — when the bound arena has no active match: rotates through
+  standings/leaderboard, upcoming fights queue, robot intro cards. Auto-cycles, with manual
+  override by the director.
+- **QR code + short URL** to the mobile-friendly public results site, shown persistently or
+  during idle mode.
+- **Director Console** — UI surface for stream↔arena bindings and overlay content-mode control.
+
+## 12. Camera nodes & footage
+
+Browser-based capture clients (`getUserMedia`/`MediaRecorder`), **one-to-one** camera-to-client
+mapping — works for a phone/tablet's onboard camera or a GoPro/webcam plugged into a laptop (a
+station with 3 GoPros runs 3 separate browser clients).
+
+- **`CameraNode.target`** — a specific `arena_id`, or `ambient` (crowd/judges/pits, for
+  between-match filler content).
+- **Auth, dual-mode**:
+  - **Operator-driven** — Clerk session + `camera_operator` capability, for a cameraman
+    actively repointing/reassigning the camera.
+  - **Fixed/unattended** — long-lived device token (same pattern as the overlay's auth),
+    generated once via a setup URL opened on the device before the event, so a camera bolted to
+    an arena keeps working through reloads/network drops without anyone re-authenticating
+    mid-event.
+- **Recording granularity**:
+  - **Arena-targeted cameras** — discrete recordings, auto-segmented off match-state events: a
+    **match recording** starts at match-start and stops at match-end, then a **B-roll
+    recording** covers the gap until the next match starts.
+  - **Ambient cameras** — one continuous recording for the entire event, no segmentation.
+- **Footage** entity — references the CameraNode, start/end timestamps, R2 storage path, linked
+  Match(es). Since the match event log already timestamps every milestone (start, pause,
+  tap-out, decision, etc.), review can jump straight to a moment within the recording once its
+  start time is known.
+- **YouTube auto-upload** — deferred; the Footage/R2 model already carries everything a later
+  upload pipeline would need (file, match/event association, timestamps), so deferring it
+  doesn't block anything designed here.
+
+## 13. Audience engagement
+
+Two distinct voting mechanics, both **configurable per event/weight class**:
+
+- **Per-match crowd vote** ("who won this fight") — `crowd_vote_authoritative` toggle: feeds/
+  decides the informal judges' decision when true, or is purely a displayed engagement stat
+  when false.
+- **Crowd Favorite** — a popularity vote for a favorite robot **within a weight class**,
+  aggregated across the whole event (not tied to any single match), resulting in an award. One
+  upsertable vote per voter per weight class — changeable as many times as they like — until a
+  `schedule_admin` locks voting (`crowd_favorite_locked_at`), after which the tally is final and
+  the award is computed. In-venue-only vs. open-to-remote-viewers is configurable per weight
+  class/event.
+
+**In-venue vs. remote** is enforced only by **controlled link/QR distribution** — in-venue
+screens/overlay show a voting-enabled URL, the stream shown to remote viewers shows a view-only
+URL — not by geofencing or identity verification (impractical to do reliably). Lightweight
+per-device vote throttling (one vote per browser session/local-storage token) prevents casual
+spamming; a remote viewer who obtains the in-venue link regardless is an accepted limitation.
+
+## 14. UI surfaces
+
+Four surfaces, sharing the real-time infrastructure but differing in realtime/non-realtime mix
+and write permissions:
+
+1. **Judge** — mobile, heavily realtime: live match control.
+2. **Event Admin / Director** — realtime for anything live-operational (running-order queue,
+   arena status, stream↔arena bindings — Director Console lives here), non-realtime for
+   registration approval, ruleset/stage configuration, staff capability grants.
+3. **Competitor** — mostly read-only (own match schedule, upcoming opponent, live queue
+   position), with write access limited to robot-readiness confirmation and own team/robot
+   registration management.
+4. **Audience** (in-venue or remote, no auth) — realtime current-match/queue state per arena,
+   non-realtime standings/history, plus the voting features in §13.
+
+## 15. MVP scope & phasing
+
+- **v1 — core event ops**: League/Team/Robot registration & Entry, weigh-in/safety compliance,
+  matchmaking (round robin, single elimination, double elimination) with simulation, live
+  scoring/judging (informal decision mode), capability-based permissions, running-order
+  scheduling.
+- **v2**: public live results site, leaderboards.
+- **v3**: OBS overlay, broadcast/Director Console, audience voting.
+- **v4**: camera nodes, footage review.
+- **Deferred / designed-for-but-not-built**: panel judging (multi-judge per-criteria scoring),
+  Swiss format, YouTube auto-upload, payments/ticketing/merch, geofencing or stronger
+  anti-spoofing for voting.
