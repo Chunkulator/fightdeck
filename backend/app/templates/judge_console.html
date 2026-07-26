@@ -22,9 +22,10 @@
   <p class="muted" style="font-size:.85rem">Time expired with no clear finish on {{ 'these matches' if awaiting_matches|length > 1 else 'this match' }} — enter the result whenever you're ready. The arena keeps running in the meantime.</p>
   {% for m in awaiting_matches %}
   <div style="border-top:1px solid var(--border); padding-top:1rem; margin-top:1rem;">
-    <div class="matchup">{% for p in m.participants %}{{ p.robot.name }}{% if not loop.last %} <span class="muted">vs</span> {% endif %}{% endfor %}</div>
+    <div class="matchup">{% for p in m.participants %}{{ p.robot.name }}{% if p.result == 'eliminated' %} <span class="muted">(counted out)</span>{% endif %}{% if not loop.last %} <span class="muted">vs</span> {% endif %}{% endfor %}</div>
+    {% set survivors = m.participants|selectattr('result', 'equalto', 'unknown')|list %}
     <div class="btn-grid">
-      {% for p in m.participants %}
+      {% for p in survivors %}
       <form method="post" action="/events/{{ event.id }}/judge/{{ arena.id }}/decision"><input type="hidden" name="match_id" value="{{ m.id }}"><input type="hidden" name="winner_robot_id" value="{{ p.robot.id }}"><button class="btn-success" style="width:100%">Winner: {{ p.robot.name }}</button></form>
       {% endfor %}
       <form method="post" action="/events/{{ event.id }}/judge/{{ arena.id }}/decision"><input type="hidden" name="match_id" value="{{ m.id }}"><input type="hidden" name="tie" value="1"><button class="btn-outline" style="width:100%">Declare Tie</button></form>
@@ -63,20 +64,6 @@
       <p style="text-align:center; margin:0 0 .25rem;" class="muted">{{ 'KO countdown' if countdown_kind == 'ko_countdown' else 'Release timer' }}</p>
       <div class="clock" id="countdown-clock" data-remaining="{{ countdown_remaining }}" data-kind="{{ countdown_kind }}" style="font-size:2.5rem;">{{ countdown_remaining }}s</div>
       <form id="countdown-resolve-form" method="post" action="/events/{{ event.id }}/judge/{{ arena.id }}/countdown/resolve" style="display:none"></form>
-
-      {% if countdown_kind == 'ko_countdown' %}
-      <p class="muted" style="text-align:center; font-size:.85rem;">Toggle whoever's currently being counted out — any number, including all of them.</p>
-      <div class="btn-grid">
-        {% for p in match.participants %}
-        <form method="post" action="/events/{{ event.id }}/judge/{{ arena.id }}/countdown/toggle">
-          <input type="hidden" name="robot_id" value="{{ p.robot.id }}">
-          <button class="{{ 'btn-danger' if p.being_counted else 'btn-outline' }}" style="width:100%">
-            {{ p.robot.name }}: {{ 'Counting' if p.being_counted else 'Not counting' }}
-          </button>
-        </form>
-        {% endfor %}
-      </div>
-      {% endif %}
     </div>
     {% endif %}
 
@@ -92,11 +79,29 @@
         {% else %}
           <form method="post" action="/events/{{ event.id }}/judge/{{ arena.id }}/resume"><button class="btn-success" style="width:100%">Resume</button></form>
         {% endif %}
-        {% if 'ko_countdown' in match.ruleset_snapshot.get('end_conditions', []) or 'knockout' in match.ruleset_snapshot.get('end_conditions', []) or 'double_knockout' in match.ruleset_snapshot.get('end_conditions', []) %}
-        <form method="post" action="/events/{{ event.id }}/judge/{{ arena.id }}/countdown"><input type="hidden" name="kind" value="ko_countdown"><button class="btn-outline" style="width:100%">Start KO Countdown</button></form>
-        {% endif %}
         <form method="post" action="/events/{{ event.id }}/judge/{{ arena.id }}/countdown"><input type="hidden" name="kind" value="release_timer"><button class="btn-outline" style="width:100%">Start Release Timer</button></form>
       </div>
+
+      {% set ko_enabled = 'ko_countdown' in match.ruleset_snapshot.get('end_conditions', []) or 'knockout' in match.ruleset_snapshot.get('end_conditions', []) or 'double_knockout' in match.ruleset_snapshot.get('end_conditions', []) %}
+      {% if ko_enabled %}
+      <h3 style="margin-top:1.5rem">KO countdown</h3>
+      <p class="muted" style="font-size:.85rem">
+        {% if countdown_kind == 'ko_countdown' %}Toggle whoever's currently being counted out — any number, including all of them.
+        {% else %}Click a robot to start a KO countdown targeting it — you can add others once it's running.{% endif %}
+      </p>
+      <div class="btn-grid">
+        {% for p in match.participants %}
+        <form method="post" action="/events/{{ event.id }}/judge/{{ arena.id }}/countdown/ko">
+          <input type="hidden" name="robot_id" value="{{ p.robot.id }}">
+          {% if countdown_kind == 'ko_countdown' %}
+          <button class="{{ 'btn-danger' if p.being_counted else 'btn-outline' }}" style="width:100%">{{ p.robot.name }}: {{ 'Counting' if p.being_counted else 'Not counting' }}</button>
+          {% else %}
+          <button class="btn-outline" style="width:100%">KO Countdown: {{ p.robot.name }}</button>
+          {% endif %}
+        </form>
+        {% endfor %}
+      </div>
+      {% endif %}
 
       <h3 style="margin-top:1.5rem">Declare result</h3>
       <p class="muted" style="font-size:.85rem">Knockouts are called via the KO countdown above — tap-out and forfeit are still declared directly, since they're a robot's own action rather than a call the countdown resolves.</p>

@@ -402,13 +402,15 @@ async def action_declare(
     return RedirectResponse(url=f"/events/{event_id}/judge/{arena_id}", status_code=303)
 
 
-@router.post("/{event_id}/judge/{arena_id}/countdown/toggle")
-async def action_toggle_count(
+@router.post("/{event_id}/judge/{arena_id}/countdown/ko")
+async def action_ko_toggle(
     event_id: str, arena_id: str, robot_id: str = Form(...), user: User = Depends(require_user), db: AsyncSession = Depends(get_db)
 ):
+    """The dedicated per-robot KO button - starts the KO countdown if none is running yet,
+    and either way toggles that robot's being-counted flag."""
     match = await _live_match_for_arena(db, arena_id)
     if match:
-        await match_state.toggle_being_counted(db, match, robot_id, user.id)
+        await match_state.toggle_ko(db, match, robot_id, user.id)
     return RedirectResponse(url=f"/events/{event_id}/judge/{arena_id}", status_code=303)
 
 

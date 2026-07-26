@@ -15,12 +15,13 @@ seconds) rather than just a logged event, because the judge console needs to ans
 countdown live right now" - specifically to decide whether the main clock hitting zero should
 auto-advance to the judges' decision, or wait because a KO call could still land.
 
-The KO countdown doesn't target a single robot up front. A judge starts it generically, then
-toggles which participant(s) are currently "being counted out" as the situation develops -
-could end up being 0 (false alarm), 1 (a normal KO), or all of them (everyone's down - what
-used to be a separate "double knockout" declare button is now just this same mechanism with
-every participant toggled). This also generalizes past 2-way matches for free, since it's
-driven by MatchParticipant rows rather than a fixed pair of robots.
+Each participant gets its own dedicated KO button. Clicking one starts the KO countdown if
+one isn't already running, and either way toggles that robot's "being counted out" flag - so a
+judge can count 1, add a 2nd while the clock is still going, etc. When the countdown's window
+elapses (see resolve_countdown): whoever's still toggled is knocked out, whoever isn't wins -
+unless more than one survives, in which case it's genuinely unclear who won and it goes to the
+judges' decision instead of auto-picking a winner. This generalizes past 2-way matches for
+free, since it's driven by MatchParticipant rows rather than a fixed pair of robots.
 """
 from datetime import datetime
 
@@ -152,9 +153,17 @@ async def start_countdown(db: AsyncSession, match: Match, kind: str, user_id: st
     await hub.broadcast(f"event:{event_id}", payload)
 
 
-async def toggle_being_counted(db: AsyncSession, match: Match, robot_id: str, user_id: str | None = None) -> Match:
-    """Judge marks (or unmarks) one participant as currently being counted out, any time during
-    an active KO countdown. Any number of participants can be toggled on at once."""
+async def toggle_ko(db: AsyncSession, match: Match, robot_id: str, user_id: str | None = None) -> Match:
+    """The per-robot KO button. First click on any robot starts the countdown (if one isn't
+    already running); every click toggles that specific robot's being-counted flag either way,
+    so 1, 2, or more participants can end up marked without restarting the clock."""
+    if not (match.active_countdown_kind == "ko_countdown" and countdown_remaining_seconds(match) is not None):
+        duration = match.ruleset_snapshot.get("ko_countdown_seconds", 10)
+        match.active_countdown_kind = "ko_countdown"
+        match.active_countdown_started_at = datetime.utcnow()
+        match.active_countdown_seconds = duration
+        await log_event(db, match, "ko_countdown_started", data={"duration_seconds": duration}, user_id=user_id)
+
     result = await db.execute(
         select(MatchParticipant).where(MatchParticipant.match_id == match.id, MatchParticipant.robot_id == robot_id)
     )
@@ -219,10 +228,13 @@ async def declare_end_condition(
 
 async def resolve_countdown(db: AsyncSession, match: Match, user_id: str | None = None) -> Match:
     """Called when the KO countdown's own window (client-ticked, default 10s) runs out.
-    Whoever is currently toggled 'being counted' at that moment is ruled knocked out - if
-    nobody is, it was a false alarm and the fight just continues."""
+    Whoever is toggled 'being counted' at that moment is knocked out; whoever isn't wins -
+    unless more than one robot survives the count, in which case there's no clear single
+    winner and it's handed to the judges' decision instead of guessing."""
     participants = await _load_participants(db, match.id)
     counted = [p.robot_id for p in participants if p.being_counted]
+    survivor_count = len(participants) - len(counted)
+
     if not counted:
         match.active_countdown_kind = None
         for p in participants:
@@ -231,7 +243,26 @@ async def resolve_countdown(db: AsyncSession, match: Match, user_id: str | None 
         await db.commit()
         await _broadcast_match(db, match)
         return match
-    return await declare_end_condition(db, match, "knockout", counted, user_id)
+
+    if survivor_count <= 1:
+        return await declare_end_condition(db, match, "knockout", counted, user_id)
+
+    # 2+ survivors: the counted robots are definitely out, but who wins among the rest isn't
+    # decidable by the count alone - eliminate the counted ones now and hand the remainder to
+    # the judges' decision (submit_informal_decision only touches still-pending participants)
+    counted_set = set(counted)
+    for p in participants:
+        if p.robot_id in counted_set:
+            p.result = "eliminated"
+            p.elimination_reason = "knockout"
+            p.eliminated_at = datetime.utcnow()
+        p.being_counted = False
+    match.state = "awaiting_decision"
+    match.active_countdown_kind = None
+    await log_event(db, match, "ko_countdown_partial", data={"eliminated_robot_ids": counted}, user_id=user_id)
+    await db.commit()
+    await _broadcast_match(db, match)
+    return match
 
 
 async def time_expire(db: AsyncSession, match: Match, user_id: str | None = None) -> Match:
@@ -254,13 +285,17 @@ async def time_expire(db: AsyncSession, match: Match, user_id: str | None = None
 async def submit_informal_decision(
     db: AsyncSession, match: Match, winner_robot_id: str | None, tie: bool, user_id: str | None = None
 ) -> Match:
+    """Only touches participants still pending (result == 'unknown') - if a KO countdown already
+    eliminated some robots before handing off here (resolve_countdown, 2+ survivors), those
+    stay eliminated and the judges only decide among whoever's left."""
     participants = await _load_participants(db, match.id)
+    pending = [p for p in participants if p.result == "unknown"]
     if tie or winner_robot_id is None:
-        for p in participants:
+        for p in pending:
             p.result = "tie"
             p.placement = 1
     else:
-        for p in participants:
+        for p in pending:
             if p.robot_id == winner_robot_id:
                 p.result = "win"
                 p.placement = 1
