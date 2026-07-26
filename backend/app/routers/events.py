@@ -308,8 +308,21 @@ async def judge_console(request: Request, event_id: str, arena_id: str, user: Us
     arena = await db.get(Arena, arena_id)
     match = await _current_match_for_arena(db, arena_id)
     clock = match_state.current_clock_seconds(match) if match else None
+    blocking_countdown = match_state.is_blocking_countdown_active(match) if match else False
+    countdown_remaining = match_state.countdown_remaining_seconds(match) if (match and blocking_countdown) else None
     return templates.TemplateResponse(
-        request, "judge_console.html", {"user": user, "event": event, "arena": arena, "match": match, "clock": clock, **ctx}
+        request,
+        "judge_console.html",
+        {
+            "user": user,
+            "event": event,
+            "arena": arena,
+            "match": match,
+            "clock": clock,
+            "blocking_countdown": blocking_countdown,
+            "countdown_remaining": countdown_remaining,
+            **ctx,
+        },
     )
 
 

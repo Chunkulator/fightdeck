@@ -158,7 +158,7 @@ class WeightClass(Base):
 class Arena(Base):
     __tablename__ = "arenas"
 
-    id: Mapped[str] = mapped_column(UUID(as_uuid=False), primary_key=True, default=uid)
+    id: Mapped[str] = mapped_column(String(6), primary_key=True, default=short_id)
     event_id: Mapped[str] = mapped_column(ForeignKey("events.id"))
     name: Mapped[str] = mapped_column(String)
     status: Mapped[str] = mapped_column(default="active")  # active|retired
@@ -241,6 +241,12 @@ class Match(Base):
     pause_reason: Mapped[str | None] = mapped_column(String, nullable=True)  # unstick|safety_inspection
     clock_seconds_remaining: Mapped[int | None] = mapped_column(nullable=True)
     clock_started_at: Mapped[datetime | None] = mapped_column(nullable=True)
+    # a KO/double-KO/release countdown runs concurrently with the main clock (see
+    # app.services.match_state) - tracked as a time window rather than an explicit
+    # start/stop action, since these are fixed-duration prompts
+    active_countdown_kind: Mapped[str | None] = mapped_column(String, nullable=True)
+    active_countdown_started_at: Mapped[datetime | None] = mapped_column(nullable=True)
+    active_countdown_seconds: Mapped[int | None] = mapped_column(nullable=True)
     ruleset_snapshot: Mapped[dict] = mapped_column(JSON, default=dict)
     decided_by: Mapped[str | None] = mapped_column(String, nullable=True)
     # knockout|double_knockout|forfeit|tap_out|judges_decision

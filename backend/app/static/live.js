@@ -16,10 +16,28 @@ function connectLive(channel) {
   let remaining = parseInt(el.dataset.remaining, 10);
   const running = el.dataset.running === "1";
   if (!running) return;
-  setInterval(() => {
+
+  let countdownRemaining = el.dataset.countdownRemaining === "" ? null : parseInt(el.dataset.countdownRemaining, 10);
+  const timeExpireForm = document.getElementById("time-expire-form");
+  let submitted = false;
+
+  const interval = setInterval(() => {
     if (remaining > 0) remaining -= 1;
     const m = Math.floor(remaining / 60).toString().padStart(2, "0");
     const s = (remaining % 60).toString().padStart(2, "0");
     el.textContent = `${m}:${s}`;
+
+    if (countdownRemaining !== null) {
+      countdownRemaining -= 1;
+      if (countdownRemaining <= 0) countdownRemaining = null; // KO/double-KO countdown window has cleared
+    }
+
+    // main clock hit zero with no KO countdown in the way - move straight to the judges'
+    // decision instead of making the judge click a "time's up" button
+    if (remaining <= 0 && countdownRemaining === null && !submitted && timeExpireForm) {
+      submitted = true;
+      clearInterval(interval);
+      timeExpireForm.submit();
+    }
   }, 1000);
 })();

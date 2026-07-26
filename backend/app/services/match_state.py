@@ -10,19 +10,24 @@ longer 'active'/'paused' simply doesn't block the next scheduled match on the sa
 being started.
 
 KO/double-KO countdowns and the release timer run concurrently with the main clock (they don't
-pause it) - v1 keeps them as logged MatchEvents broadcast live, rather than persistent Match
-columns, since they're transient prompts for the judge UI rather than authoritative state.
+pause it). They're tracked as a time window on the Match row (active_countdown_kind/
+started_at/seconds) rather than just a logged event, because the judge console needs to answer
+"is a countdown live right now" - specifically to decide whether the main clock hitting zero
+should auto-advance to the judges' decision, or wait because a KO call could still land.
 """
-from datetime import datetime, timedelta
+from datetime import datetime
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import selectinload
 
 from app.models import Match, MatchEvent, MatchParticipant, Stage, WeightClass
 from app.services.ws_hub import hub
 
 END_CONDITIONS = {"knockout", "double_knockout", "forfeit", "tap_out"}
+
+# only a KO/double-KO countdown blocks the auto-transition to judges' decision - a release
+# timer is a different kind of call (separating entangled robots) and doesn't gate it
+BLOCKING_COUNTDOWN_KINDS = {"ko_countdown", "double_ko_countdown"}
 
 
 async def get_event_id_for_match(db: AsyncSession, match: Match) -> str:
@@ -32,6 +37,19 @@ async def get_event_id_for_match(db: AsyncSession, match: Match) -> str:
         .where(Stage.id == match.stage_id)
     )
     return result.scalar_one()
+
+
+def countdown_remaining_seconds(match: Match) -> int | None:
+    """None if no countdown has ever run or its window has elapsed."""
+    if not match.active_countdown_kind or not match.active_countdown_started_at:
+        return None
+    elapsed = (datetime.utcnow() - match.active_countdown_started_at).total_seconds()
+    remaining = int(match.active_countdown_seconds - elapsed)
+    return remaining if remaining > 0 else None
+
+
+def is_blocking_countdown_active(match: Match) -> bool:
+    return match.active_countdown_kind in BLOCKING_COUNTDOWN_KINDS and countdown_remaining_seconds(match) is not None
 
 
 async def _broadcast_match(db: AsyncSession, match: Match, kind: str = "match_update") -> None:
@@ -92,6 +110,7 @@ async def pause_timer(db: AsyncSession, match: Match, reason: str, user_id: str 
     match.clock_seconds_remaining = current_clock_seconds(match)
     match.state = "paused"
     match.pause_reason = reason
+    match.active_countdown_kind = None  # whatever countdown was running is moot once paused
     await log_event(db, match, "match_paused", data={"reason": reason}, user_id=user_id)
     await db.commit()
     await _broadcast_match(db, match)
@@ -116,6 +135,9 @@ async def start_countdown(db: AsyncSession, match: Match, kind: str, user_id: st
         "release_timer": "release_timer_seconds",
     }[kind]
     duration = match.ruleset_snapshot.get(duration_key, 10)
+    match.active_countdown_kind = kind
+    match.active_countdown_started_at = datetime.utcnow()
+    match.active_countdown_seconds = duration
     await log_event(db, match, f"{kind}_started", data={"duration_seconds": duration}, user_id=user_id)
     await db.commit()
     event_id = await get_event_id_for_match(db, match)
@@ -157,6 +179,7 @@ async def declare_end_condition(
                 p.placement = 1
     match.state = "complete"
     match.decided_by = condition
+    match.active_countdown_kind = None
     await log_event(db, match, f"declared_{condition}", robot_id=losing_robot_id, user_id=user_id)
     await db.commit()
     await _broadcast_match(db, match, kind="match_complete")
@@ -165,9 +188,15 @@ async def declare_end_condition(
 
 async def time_expire(db: AsyncSession, match: Match, user_id: str | None = None) -> Match:
     """Main clock hit zero with no clear finish - frees the arena for the next match while the
-    informal judges' decision is pending."""
+    informal judges' decision is pending. No-ops if a KO/double-KO countdown is still live: a
+    call could still land, so we don't want to yank the match into 'awaiting_decision' out from
+    under it (server-side guard - the judge console's auto-trigger already checks this
+    client-side, this is defense against timing drift between the two)."""
+    if is_blocking_countdown_active(match):
+        return match
     match.state = "awaiting_decision"
     match.clock_seconds_remaining = 0
+    match.active_countdown_kind = None
     await log_event(db, match, "time_expired", user_id=user_id)
     await db.commit()
     await _broadcast_match(db, match)

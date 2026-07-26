@@ -89,9 +89,12 @@ async def main():
         db.add(event)
         await db.flush()
 
-        arena_a = Arena(event_id=event.id, name="Arena A", status="active")
-        arena_b = Arena(event_id=event.id, name="Arena B", status="active")
-        db.add_all([arena_a, arena_b])
+        arena_a = Arena(id=await generate_unique_short_id(db, Arena), event_id=event.id, name="Arena A", status="active")
+        db.add(arena_a)
+        await db.flush()
+        arena_b = Arena(id=await generate_unique_short_id(db, Arena), event_id=event.id, name="Arena B", status="active")
+        db.add(arena_b)
+        await db.flush()
 
         session1 = EventSession(
             event_id=event.id,
