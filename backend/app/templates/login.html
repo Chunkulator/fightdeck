@@ -1,0 +1,16 @@
+{% extends "base.html" %}
+{% block title %}Who are you? · FightDeck{% endblock %}
+{% block content %}
+<h1>Act as...</h1>
+<p class="muted">Placeholder login until Clerk is wired up. Pick any person in the system to see exactly what they see.</p>
+<div class="persona-grid">
+  {% for u in users %}
+  <form method="post" action="/dev-login/{{ u.id }}" class="persona-card">
+    <div class="persona-name">{{ u.display_name }}</div>
+    {% if u.persona_note %}<div class="persona-note">{{ u.persona_note }}</div>{% endif %}
+    <button type="submit">Act as {{ u.display_name.split(' ')[0] }}</button>
+  </form>
+  {% endfor %}
+</div>
+<p><a href="/audience">Or view the public audience screen (no login needed) →</a></p>
+{% endblock %}

@@ -1,0 +1,90 @@
+{% extends "base.html" %}
+{% block title %}Judge · {{ arena.name }}{% endblock %}
+{% block content %}
+<p><a href="/judge" class="muted">&larr; Change arena</a></p>
+<h1>{{ arena.name }}</h1>
+
+{% if not match %}
+  <div class="card"><p class="muted">No match currently queued on this arena.</p></div>
+{% else %}
+  <div class="card" id="match-card">
+    <div class="matchup">
+      {% for p in match.participants %}{{ p.robot.name }}{% if not loop.last %} <span class="muted">vs</span> {% endif %}{% endfor %}
+    </div>
+    <p style="text-align:center">
+      <span class="badge badge-{{ match.state }}">{{ match.state.replace('_',' ') }}</span>
+      {% if match.pause_reason %}<span class="badge badge-paused">{{ match.pause_reason.replace('_',' ') }}</span>{% endif %}
+      {% if match.decided_by %}<span class="badge badge-complete">{{ match.decided_by.replace('_',' ') }}</span>{% endif %}
+    </p>
+
+    {% if clock is not none %}
+    <div class="clock" id="clock" data-remaining="{{ clock }}" data-running="{{ '1' if match.state == 'active' else '0' }}">{{ '%02d:%02d' % (clock // 60, clock % 60) }}</div>
+    {% endif %}
+
+    {% if match.state in ['scheduled', 'loading'] %}
+      <form method="post" action="/judge/{{ arena.id }}/start"><button class="btn-success" style="width:100%">Start Match Timer</button></form>
+    {% endif %}
+
+    {% if match.state in ['active', 'paused'] %}
+      <div class="btn-grid">
+        {% if match.state == 'active' %}
+          <form method="post" action="/judge/{{ arena.id }}/pause"><input type="hidden" name="reason" value="unstick"><button class="btn-warn" style="width:100%">Pause — Unstick</button></form>
+          <form method="post" action="/judge/{{ arena.id }}/pause"><input type="hidden" name="reason" value="safety_inspection"><button class="btn-warn" style="width:100%">Pause — Safety</button></form>
+        {% else %}
+          <form method="post" action="/judge/{{ arena.id }}/resume"><button class="btn-success" style="width:100%">Resume</button></form>
+        {% endif %}
+        {% if 'ko_countdown' in match.ruleset_snapshot.get('end_conditions', []) or 'knockout' in match.ruleset_snapshot.get('end_conditions', []) %}
+        <form method="post" action="/judge/{{ arena.id }}/countdown"><input type="hidden" name="kind" value="ko_countdown"><button class="btn-outline" style="width:100%">Start KO Countdown</button></form>
+        {% endif %}
+        {% if 'double_knockout' in match.ruleset_snapshot.get('end_conditions', []) %}
+        <form method="post" action="/judge/{{ arena.id }}/countdown"><input type="hidden" name="kind" value="double_ko_countdown"><button class="btn-outline" style="width:100%">Start Double-KO Countdown</button></form>
+        {% endif %}
+        <form method="post" action="/judge/{{ arena.id }}/countdown"><input type="hidden" name="kind" value="release_timer"><button class="btn-outline" style="width:100%">Start Release Timer</button></form>
+        <form method="post" action="/judge/{{ arena.id }}/time-expire"><button class="btn-outline" style="width:100%">Time's Up</button></form>
+      </div>
+
+      <h3 style="margin-top:1.5rem">Declare result</h3>
+      <div class="btn-grid">
+        {% for p in match.participants %}
+          {% if 'tap_out' in match.ruleset_snapshot.get('end_conditions', []) %}
+          <form method="post" action="/judge/{{ arena.id }}/declare"><input type="hidden" name="condition" value="tap_out"><input type="hidden" name="robot_id" value="{{ p.robot.id }}"><button class="btn-danger" style="width:100%">Tap Out: {{ p.robot.name }}</button></form>
+          {% endif %}
+          {% if 'knockout' in match.ruleset_snapshot.get('end_conditions', []) %}
+          <form method="post" action="/judge/{{ arena.id }}/declare"><input type="hidden" name="condition" value="knockout"><input type="hidden" name="robot_id" value="{{ p.robot.id }}"><button class="btn-danger" style="width:100%">Knockout: {{ p.robot.name }}</button></form>
+          {% endif %}
+          {% if 'forfeit' in match.ruleset_snapshot.get('end_conditions', []) %}
+          <form method="post" action="/judge/{{ arena.id }}/declare"><input type="hidden" name="condition" value="forfeit"><input type="hidden" name="robot_id" value="{{ p.robot.id }}"><button class="btn-outline" style="width:100%">Forfeit: {{ p.robot.name }}</button></form>
+          {% endif %}
+        {% endfor %}
+        {% if 'double_knockout' in match.ruleset_snapshot.get('end_conditions', []) %}
+        <form method="post" action="/judge/{{ arena.id }}/declare"><input type="hidden" name="condition" value="double_knockout"><button class="btn-danger" style="width:100%">Double Knockout (tie)</button></form>
+        {% endif %}
+      </div>
+    {% endif %}
+
+    {% if match.state == 'awaiting_decision' %}
+      <h3>Informal judges' decision</h3>
+      <p class="muted">Time expired with no clear finish. Enter the result.</p>
+      <div class="btn-grid">
+        {% for p in match.participants %}
+        <form method="post" action="/judge/{{ arena.id }}/decision"><input type="hidden" name="winner_robot_id" value="{{ p.robot.id }}"><button class="btn-success" style="width:100%">Winner: {{ p.robot.name }}</button></form>
+        {% endfor %}
+        <form method="post" action="/judge/{{ arena.id }}/decision"><input type="hidden" name="tie" value="1"><button class="btn-outline" style="width:100%">Declare Tie</button></form>
+      </div>
+    {% endif %}
+
+    {% if match.state == 'complete' %}
+      <h3>Result</h3>
+      <ul>
+        {% for p in match.participants %}
+        <li>{{ p.robot.name }}: <strong>{{ p.result }}</strong></li>
+        {% endfor %}
+      </ul>
+      <p class="muted">Next match on this arena will appear here once loaded by an admin.</p>
+    {% endif %}
+  </div>
+{% endif %}
+
+<script src="/static/live.js"></script>
+<script>connectLive("arena:{{ arena.id }}");</script>
+{% endblock %}

@@ -1,0 +1,39 @@
+{% extends "base.html" %}
+{% block title %}{{ event.name }} · Live{% endblock %}
+{% block content %}
+<h1>{{ event.name }}</h1>
+<p class="muted">Public live view — no login needed.</p>
+
+<h2>Arenas</h2>
+<div class="grid-2">
+  {% for arena in arenas %}
+  <div class="card">
+    <h3>{{ arena.name }}</h3>
+    {% for m in live[arena.id] %}
+      <p>
+        {% for p in m.participants %}{{ p.robot.name }}{% if not loop.last %} <span class="muted">vs</span> {% endif %}{% endfor %}
+        <span class="badge badge-{{ m.state }}">{{ m.state.replace('_',' ') }}</span>
+      </p>
+    {% endfor %}
+    {% if not live[arena.id] %}<p class="muted">Nothing queued</p>{% endif %}
+  </div>
+  {% endfor %}
+</div>
+
+<h2 style="margin-top:2rem">Results</h2>
+{% for wc in weight_classes %}
+<div class="card">
+  <h3>{{ wc.name }}</h3>
+  {% for m in standings[wc.id] %}
+    <p>
+      {% for p in m.participants %}{{ p.robot.name }} <span class="muted">({{ p.result }})</span>{% if not loop.last %} vs {% endif %}{% endfor %}
+      <span class="muted">· {{ m.decided_by.replace('_',' ') if m.decided_by }}</span>
+    </p>
+  {% endfor %}
+  {% if not standings[wc.id] %}<p class="muted">No results yet</p>{% endif %}
+</div>
+{% endfor %}
+
+<script src="/static/live.js"></script>
+<script>connectLive("event:{{ event.id }}");</script>
+{% endblock %}

@@ -1,0 +1,10 @@
+{% extends "base.html" %}
+{% block title %}Competitor · Pick Team{% endblock %}
+{% block content %}
+<h1>Which team?</h1>
+<div class="nav-grid">
+  {% for t in teams %}
+  <a class="nav-card" href="/competitor/{{ t.id }}">{{ t.name }}</a>
+  {% endfor %}
+</div>
+{% endblock %}

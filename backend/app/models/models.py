@@ -1,0 +1,306 @@
+"""
+Core domain models. See docs/ARCHITECTURE.md for the full design rationale.
+
+Status/enum-like fields are plain strings (validated in the service layer) rather than
+native DB enums, so we can evolve allowed values without a migration during early build-out.
+"""
+from __future__ import annotations
+
+import uuid
+from datetime import datetime
+
+from sqlalchemy import ARRAY, ForeignKey, JSON, String, UniqueConstraint
+from sqlalchemy.dialects.postgresql import UUID
+from sqlalchemy.orm import Mapped, mapped_column, relationship
+
+from app.core.database import Base
+
+
+def uid() -> str:
+    return str(uuid.uuid4())
+
+
+class User(Base):
+    """Stands in for a Clerk identity until real Clerk integration lands.
+
+    A dev/demo login lets you "act as" any User row so every role's view can be
+    exercised without wiring up real auth yet.
+    """
+
+    __tablename__ = "users"
+
+    id: Mapped[str] = mapped_column(UUID(as_uuid=False), primary_key=True, default=uid)
+    display_name: Mapped[str] = mapped_column(String)
+    persona_note: Mapped[str | None] = mapped_column(String, nullable=True)  # e.g. "Captain of Team Widowmaker"
+
+
+class League(Base):
+    __tablename__ = "leagues"
+
+    id: Mapped[str] = mapped_column(UUID(as_uuid=False), primary_key=True, default=uid)
+    name: Mapped[str] = mapped_column(String)
+    weight_display_unit: Mapped[str] = mapped_column(String, default="g")  # g | kg | lb
+    leaderboard_strategy: Mapped[str] = mapped_column(String, default="none")  # none|points|elo|trueskill|bradley_terry
+
+    events: Mapped[list["Event"]] = relationship(back_populates="league")
+    teams: Mapped[list["Team"]] = relationship(back_populates="league")
+    rulesets: Mapped[list["Ruleset"]] = relationship(back_populates="league")
+
+
+class LeagueEO(Base):
+    """League-level EO membership: can create/manage events & sessions, delegate event capabilities."""
+
+    __tablename__ = "league_eos"
+
+    id: Mapped[str] = mapped_column(UUID(as_uuid=False), primary_key=True, default=uid)
+    league_id: Mapped[str] = mapped_column(ForeignKey("leagues.id"))
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id"))
+
+
+class Team(Base):
+    __tablename__ = "teams"
+
+    id: Mapped[str] = mapped_column(UUID(as_uuid=False), primary_key=True, default=uid)
+    league_id: Mapped[str] = mapped_column(ForeignKey("leagues.id"))
+    name: Mapped[str] = mapped_column(String)
+    logo_url: Mapped[str | None] = mapped_column(String, nullable=True)
+
+    league: Mapped["League"] = relationship(back_populates="teams")
+    robots: Mapped[list["Robot"]] = relationship(back_populates="team")
+    members: Mapped[list["TeamMember"]] = relationship(back_populates="team")
+
+
+class TeamMember(Base):
+    __tablename__ = "team_members"
+
+    id: Mapped[str] = mapped_column(UUID(as_uuid=False), primary_key=True, default=uid)
+    team_id: Mapped[str] = mapped_column(ForeignKey("teams.id"))
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id"))
+
+    team: Mapped["Team"] = relationship(back_populates="members")
+
+
+class Robot(Base):
+    __tablename__ = "robots"
+
+    id: Mapped[str] = mapped_column(UUID(as_uuid=False), primary_key=True, default=uid)
+    team_id: Mapped[str] = mapped_column(ForeignKey("teams.id"))
+    name: Mapped[str] = mapped_column(String)
+    weight_class_label: Mapped[str] = mapped_column(String)  # e.g. "Antweight" - descriptive, not FK
+    locomotion_type: Mapped[str] = mapped_column(String, default="wheeled")  # wheeled|shuffler|walker
+    photo_url: Mapped[str | None] = mapped_column(String, nullable=True)
+    description: Mapped[str | None] = mapped_column(String, nullable=True)
+
+    team: Mapped["Team"] = relationship(back_populates="robots")
+
+
+class Event(Base):
+    __tablename__ = "events"
+
+    id: Mapped[str] = mapped_column(UUID(as_uuid=False), primary_key=True, default=uid)
+    league_id: Mapped[str] = mapped_column(ForeignKey("leagues.id"))
+    name: Mapped[str] = mapped_column(String)
+    start_date: Mapped[datetime] = mapped_column()
+    end_date: Mapped[datetime] = mapped_column()
+
+    league: Mapped["League"] = relationship(back_populates="events")
+    weight_classes: Mapped[list["WeightClass"]] = relationship(back_populates="event")
+    arenas: Mapped[list["Arena"]] = relationship(back_populates="event")
+    sessions: Mapped[list["EventSession"]] = relationship(back_populates="event")
+
+
+class EventStaff(Base):
+    """Capability grants, scoped per event. Combinable: schedule_admin, judge, director, scrutineer."""
+
+    __tablename__ = "event_staff"
+
+    id: Mapped[str] = mapped_column(UUID(as_uuid=False), primary_key=True, default=uid)
+    event_id: Mapped[str] = mapped_column(ForeignKey("events.id"))
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id"))
+    capabilities: Mapped[list[str]] = mapped_column(ARRAY(String), default=list)
+
+
+class WeightClass(Base):
+    __tablename__ = "weight_classes"
+
+    id: Mapped[str] = mapped_column(UUID(as_uuid=False), primary_key=True, default=uid)
+    event_id: Mapped[str] = mapped_column(ForeignKey("events.id"))
+    name: Mapped[str] = mapped_column(String)
+    base_max_weight_g: Mapped[int] = mapped_column()
+    shuffler_multiplier: Mapped[float] = mapped_column(default=1.5)
+    walker_multiplier: Mapped[float] = mapped_column(default=2.0)
+    max_entrants: Mapped[int | None] = mapped_column(nullable=True)
+    admission_mode: Mapped[str] = mapped_column(default="auto_confirm")  # auto_confirm|waitlist_all
+    waitlist_auto_promote: Mapped[bool] = mapped_column(default=True)
+    crowd_favorite_enabled: Mapped[bool] = mapped_column(default=False)
+    crowd_favorite_venue_restricted: Mapped[bool] = mapped_column(default=True)
+    crowd_favorite_locked_at: Mapped[datetime | None] = mapped_column(nullable=True)
+
+    event: Mapped["Event"] = relationship(back_populates="weight_classes")
+    stages: Mapped[list["Stage"]] = relationship(back_populates="weight_class")
+    entries: Mapped[list["Entry"]] = relationship(back_populates="weight_class")
+
+
+class Arena(Base):
+    __tablename__ = "arenas"
+
+    id: Mapped[str] = mapped_column(UUID(as_uuid=False), primary_key=True, default=uid)
+    event_id: Mapped[str] = mapped_column(ForeignKey("events.id"))
+    name: Mapped[str] = mapped_column(String)
+    status: Mapped[str] = mapped_column(default="active")  # active|retired
+
+    event: Mapped["Event"] = relationship(back_populates="arenas")
+
+
+class EventSession(Base):
+    """A real, ticketed time-block. Named EventSession to avoid clashing with the DB session."""
+
+    __tablename__ = "event_sessions"
+
+    id: Mapped[str] = mapped_column(UUID(as_uuid=False), primary_key=True, default=uid)
+    event_id: Mapped[str] = mapped_column(ForeignKey("events.id"))
+    name: Mapped[str] = mapped_column(String)
+    starts_at: Mapped[datetime] = mapped_column()
+    ends_at: Mapped[datetime] = mapped_column()
+
+    event: Mapped["Event"] = relationship(back_populates="sessions")
+
+
+class Ruleset(Base):
+    """Reusable, named ruleset template. Config holds end-conditions/timers/decision-mode/crowd-vote flags."""
+
+    __tablename__ = "rulesets"
+
+    id: Mapped[str] = mapped_column(UUID(as_uuid=False), primary_key=True, default=uid)
+    league_id: Mapped[str] = mapped_column(ForeignKey("leagues.id"))
+    name: Mapped[str] = mapped_column(String)
+    config: Mapped[dict] = mapped_column(JSON, default=dict)
+
+    league: Mapped["League"] = relationship(back_populates="rulesets")
+
+
+class Stage(Base):
+    __tablename__ = "stages"
+
+    id: Mapped[str] = mapped_column(UUID(as_uuid=False), primary_key=True, default=uid)
+    weight_class_id: Mapped[str] = mapped_column(ForeignKey("weight_classes.id"))
+    ruleset_id: Mapped[str] = mapped_column(ForeignKey("rulesets.id"))
+    name: Mapped[str] = mapped_column(String)
+    format: Mapped[str] = mapped_column(String)  # round_robin|single_elimination|double_elimination|swiss
+    format_config: Mapped[dict] = mapped_column(JSON, default=dict)
+    participants_per_match: Mapped[int] = mapped_column(default=2)  # supports 3/4-way + rumble later
+    source_stage_id: Mapped[str | None] = mapped_column(ForeignKey("stages.id"), nullable=True)
+    advancement_count: Mapped[int | None] = mapped_column(nullable=True)
+
+    weight_class: Mapped["WeightClass"] = relationship(back_populates="stages")
+    ruleset: Mapped["Ruleset"] = relationship()
+    matches: Mapped[list["Match"]] = relationship(back_populates="stage")
+
+
+class Entry(Base):
+    """A Robot opting into a specific Event + WeightClass."""
+
+    __tablename__ = "entries"
+    __table_args__ = (UniqueConstraint("robot_id", "weight_class_id", name="uq_entry_robot_weightclass"),)
+
+    id: Mapped[str] = mapped_column(UUID(as_uuid=False), primary_key=True, default=uid)
+    robot_id: Mapped[str] = mapped_column(ForeignKey("robots.id"))
+    weight_class_id: Mapped[str] = mapped_column(ForeignKey("weight_classes.id"))
+    status: Mapped[str] = mapped_column(default="waitlisted")  # waitlisted|confirmed|withdrawn
+    readiness_status: Mapped[str] = mapped_column(default="unconfirmed")  # unconfirmed|ready|not_ready
+
+    robot: Mapped["Robot"] = relationship()
+    weight_class: Mapped["WeightClass"] = relationship(back_populates="entries")
+
+
+class Match(Base):
+    __tablename__ = "matches"
+
+    id: Mapped[str] = mapped_column(UUID(as_uuid=False), primary_key=True, default=uid)
+    stage_id: Mapped[str] = mapped_column(ForeignKey("stages.id"))
+    event_session_id: Mapped[str | None] = mapped_column(ForeignKey("event_sessions.id"), nullable=True)
+    arena_id: Mapped[str | None] = mapped_column(ForeignKey("arenas.id"), nullable=True)
+    queue_position: Mapped[int] = mapped_column(default=0)
+    round_label: Mapped[str | None] = mapped_column(String, nullable=True)  # e.g. "Round 2", "Quarter Final"
+    state: Mapped[str] = mapped_column(default="scheduled")
+    # scheduled|loading|countdown|active|paused|awaiting_decision|complete
+    pause_reason: Mapped[str | None] = mapped_column(String, nullable=True)  # unstick|safety_inspection
+    clock_seconds_remaining: Mapped[int | None] = mapped_column(nullable=True)
+    clock_started_at: Mapped[datetime | None] = mapped_column(nullable=True)
+    ruleset_snapshot: Mapped[dict] = mapped_column(JSON, default=dict)
+    decided_by: Mapped[str | None] = mapped_column(String, nullable=True)
+    # knockout|double_knockout|forfeit|tap_out|judges_decision
+
+    stage: Mapped["Stage"] = relationship(back_populates="matches")
+    participants: Mapped[list["MatchParticipant"]] = relationship(back_populates="match")
+    events: Mapped[list["MatchEvent"]] = relationship(back_populates="match")
+
+
+class MatchParticipant(Base):
+    """One robot's slot in a match. A join table (not robot_a/robot_b columns) so matches can
+    have 2, 3, 4+ participants (rumbles) without a schema change."""
+
+    __tablename__ = "match_participants"
+
+    id: Mapped[str] = mapped_column(UUID(as_uuid=False), primary_key=True, default=uid)
+    match_id: Mapped[str] = mapped_column(ForeignKey("matches.id"))
+    robot_id: Mapped[str] = mapped_column(ForeignKey("robots.id"))
+    slot: Mapped[int] = mapped_column(default=0)
+    result: Mapped[str] = mapped_column(default="unknown")  # unknown|win|loss|tie|eliminated
+    placement: Mapped[int | None] = mapped_column(nullable=True)  # 1st, 2nd... for rumbles/multi-way
+    eliminated_at: Mapped[datetime | None] = mapped_column(nullable=True)
+    elimination_reason: Mapped[str | None] = mapped_column(String, nullable=True)
+
+    match: Mapped["Match"] = relationship(back_populates="participants")
+    robot: Mapped["Robot"] = relationship()
+
+
+class MatchEvent(Base):
+    """Timestamped audit log entry. Match-level (pause, countdown) or per-robot (tap_out, KO)."""
+
+    __tablename__ = "match_events"
+
+    id: Mapped[str] = mapped_column(UUID(as_uuid=False), primary_key=True, default=uid)
+    match_id: Mapped[str] = mapped_column(ForeignKey("matches.id"))
+    robot_id: Mapped[str | None] = mapped_column(ForeignKey("robots.id"), nullable=True)
+    event_type: Mapped[str] = mapped_column(String)
+    data: Mapped[dict] = mapped_column(JSON, default=dict)
+    created_at: Mapped[datetime] = mapped_column(default=datetime.utcnow)
+    created_by: Mapped[str | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+
+    match: Mapped["Match"] = relationship(back_populates="events")
+
+
+class InspectionItemDefinition(Base):
+    __tablename__ = "inspection_item_definitions"
+
+    id: Mapped[str] = mapped_column(UUID(as_uuid=False), primary_key=True, default=uid)
+    weight_class_id: Mapped[str] = mapped_column(ForeignKey("weight_classes.id"))
+    key: Mapped[str] = mapped_column(String)  # weapon_locks|battery_safety|rc_failsafe|power_light|no_wedges|max_weapon_rpm
+    label: Mapped[str] = mapped_column(String)
+    requires_measurement: Mapped[bool] = mapped_column(default=False)
+    max_value: Mapped[float | None] = mapped_column(nullable=True)  # e.g. max RPM
+
+
+class RobotEventInspectionStatus(Base):
+    __tablename__ = "robot_event_inspection_status"
+
+    id: Mapped[str] = mapped_column(UUID(as_uuid=False), primary_key=True, default=uid)
+    robot_id: Mapped[str] = mapped_column(ForeignKey("robots.id"))
+    item_id: Mapped[str] = mapped_column(ForeignKey("inspection_item_definitions.id"))
+    status: Mapped[str] = mapped_column(default="not_checked")  # not_checked|passed|failed
+    measured_value: Mapped[float | None] = mapped_column(nullable=True)
+    checked_by: Mapped[str | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    checked_at: Mapped[datetime | None] = mapped_column(nullable=True)
+
+
+class RobotEventWeighIn(Base):
+    __tablename__ = "robot_event_weigh_ins"
+
+    id: Mapped[str] = mapped_column(UUID(as_uuid=False), primary_key=True, default=uid)
+    robot_id: Mapped[str] = mapped_column(ForeignKey("robots.id"))
+    weight_class_id: Mapped[str] = mapped_column(ForeignKey("weight_classes.id"))
+    measured_weight_g: Mapped[float | None] = mapped_column(nullable=True)
+    status: Mapped[str] = mapped_column(default="pending")  # pending|compliant|overweight
+    checked_by: Mapped[str | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    checked_at: Mapped[datetime | None] = mapped_column(nullable=True)
