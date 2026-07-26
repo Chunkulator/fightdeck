@@ -33,8 +33,8 @@ from app.services.matchmaking import generate_round_robin
 
 RULESET_CONFIG = {
     "match_duration_seconds": 180,
-    "ko_countdown_seconds": 10,
-    "release_timer_seconds": 10,
+    "ko_countdown_seconds": 11,
+    "release_timer_seconds": 11,
     "end_conditions": ["knockout", "double_knockout", "forfeit", "tap_out", "judges_decision"],
     "judges_decision_mode": "informal",
     "crowd_vote_authoritative": False,

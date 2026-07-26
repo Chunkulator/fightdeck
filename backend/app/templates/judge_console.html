@@ -39,7 +39,7 @@
   <div class="card"><p class="muted">No match currently queued on this arena.</p></div>
 {% else %}
   <div class="card" id="match-card">
-    <h3 style="margin-top:0">Next up</h3>
+    <h3 style="margin-top:0">{{ 'On now' if match.state in ['countdown', 'active', 'paused'] else 'Next up' }}</h3>
     <div class="matchup">
       {% for p in match.participants %}{{ p.robot.name }}{% if not loop.last %} <span class="muted">vs</span> {% endif %}{% endfor %}
     </div>
@@ -55,7 +55,10 @@
       {% elif match.state == 'paused' %}
       <form method="post" action="/events/{{ event.id }}/judge/{{ arena.id }}/resume"><button class="btn-success">Resume</button></form>
       {% endif %}
-      <form method="post" action="/events/{{ event.id }}/judge/{{ arena.id }}/cancel"><button class="btn-danger">Cancel Fight</button></form>
+      <button type="button" class="btn-outline" onclick="toggleCancelConfirm()">Cancel Fight</button>
+      <form method="post" action="/events/{{ event.id }}/judge/{{ arena.id }}/cancel" style="display:inline;">
+        <button type="submit" id="cancel-confirm-btn" class="btn-danger" style="display:none;">Confirm</button>
+      </form>
     </div>
     {% if match.state == 'active' %}
       <p class="muted" style="text-align:center; font-size:.85rem;">
@@ -116,7 +119,7 @@
           {% set release_remaining = release_remaining_by_robot.get(p.robot_id) %}
           <form method="post" action="/events/{{ event.id }}/judge/{{ arena.id }}/countdown/release">
             <input type="hidden" name="robot_id" value="{{ p.robot.id }}">
-            <button class="{{ 'btn-danger' if release_remaining is not none else 'btn-outline' }}" style="width:100%">{% if release_remaining is not none %}Release - <span class="release-suffix" data-remaining="{{ release_remaining }}">{{ release_remaining }}</span>{% else %}Release Timer{% endif %}</button>
+            <button class="{{ 'btn-danger' if release_remaining is not none else 'btn-outline' }}" style="width:100%">{% if release_remaining is not none %}Release in <span class="release-suffix" data-remaining="{{ release_remaining }}">{{ release_remaining }}</span>{% else %}Release Timer{% endif %}</button>
           </form>
           {% if 'tap_out' in match.ruleset_snapshot.get('end_conditions', []) %}
           <form method="post" action="/events/{{ event.id }}/judge/{{ arena.id }}/declare"><input type="hidden" name="condition" value="tap_out"><input type="hidden" name="robot_id" value="{{ p.robot.id }}"><button class="btn-danger" style="width:100%">Tap Out</button></form>

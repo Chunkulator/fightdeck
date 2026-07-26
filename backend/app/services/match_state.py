@@ -188,7 +188,7 @@ async def toggle_release_timer(db: AsyncSession, match: Match, robot_id: str, us
         await log_event(db, match, "release_timer_reset", robot_id=robot_id, user_id=user_id)
     else:
         participant.release_timer_started_at = datetime.utcnow()
-        duration = match.ruleset_snapshot.get("release_timer_seconds", 10)
+        duration = match.ruleset_snapshot.get("release_timer_seconds", 11)
         await log_event(db, match, "release_timer_started", robot_id=robot_id, data={"duration_seconds": duration}, user_id=user_id)
     await db.commit()
     await _broadcast_match(db, match)
@@ -200,7 +200,7 @@ async def toggle_ko(db: AsyncSession, match: Match, robot_id: str, user_id: str 
     already running); every click toggles that specific robot's being-counted flag either way,
     so 1, 2, or more participants can end up marked without restarting the clock."""
     if not (match.active_countdown_kind == "ko_countdown" and countdown_remaining_seconds(match) is not None):
-        duration = match.ruleset_snapshot.get("ko_countdown_seconds", 10)
+        duration = match.ruleset_snapshot.get("ko_countdown_seconds", 11)
         match.active_countdown_kind = "ko_countdown"
         match.active_countdown_started_at = datetime.utcnow()
         match.active_countdown_seconds = duration

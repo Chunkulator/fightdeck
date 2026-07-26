@@ -341,7 +341,7 @@ async def judge_console(request: Request, event_id: str, arena_id: str, user: Us
     blocking_countdown = match_state.is_blocking_countdown_active(match) if match else False
     release_remaining_by_robot = {}
     if match:
-        release_duration = match.ruleset_snapshot.get("release_timer_seconds", 10)
+        release_duration = match.ruleset_snapshot.get("release_timer_seconds", 11)
         release_remaining_by_robot = {
             p.robot_id: match_state.release_timer_remaining(p, release_duration) for p in match.participants
         }

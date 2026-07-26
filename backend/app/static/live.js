@@ -1,3 +1,12 @@
+// "Cancel Fight" is a two-step confirm, entirely client-side - the button itself never submits
+// anything. First click reveals the real "Confirm" submit button; clicking "Cancel Fight" again
+// (instead of Confirm) just hides it again - "cancels the cancellation".
+function toggleCancelConfirm() {
+  const btn = document.getElementById("cancel-confirm-btn");
+  if (!btn) return;
+  btn.style.display = btn.style.display === "none" ? "inline-block" : "none";
+}
+
 function connectLive(channel) {
   const proto = location.protocol === "https:" ? "wss:" : "ws:";
   const ws = new WebSocket(`${proto}//${location.host}/ws/${channel}`);
