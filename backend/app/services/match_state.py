@@ -25,7 +25,7 @@ free, since it's driven by MatchParticipant rows rather than a fixed pair of rob
 """
 from datetime import datetime
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import Match, MatchEvent, MatchParticipant, Stage, WeightClass
@@ -308,6 +308,47 @@ async def resolve_countdown(db: AsyncSession, match: Match, user_id: str | None 
     match.state = "awaiting_decision"
     match.active_countdown_kind = None
     await log_event(db, match, "ko_countdown_partial", data={"eliminated_robot_ids": counted}, user_id=user_id)
+    await db.commit()
+    await _broadcast_match(db, match)
+    return match
+
+
+async def cancel_match(db: AsyncSession, match: Match, user_id: str | None = None) -> Match:
+    """Aborts the fight entirely - no result recorded, no decided_by. The match goes back to
+    'scheduled' with all in-progress state wiped (clock, countdowns, readiness, any partial
+    participant results), and is repositioned to the front of its arena's queue so it's the
+    next match up rather than wherever it happened to be originally."""
+    participants = await _load_participants(db, match.id)
+
+    min_position_result = await db.execute(
+        select(func.min(Match.queue_position)).where(
+            Match.arena_id == match.arena_id, Match.id != match.id, Match.state != "complete"
+        )
+    )
+    min_position = min_position_result.scalar_one_or_none()
+    if min_position is not None:
+        match.queue_position = min_position - 1
+
+    match.state = "scheduled"
+    match.pause_reason = None
+    match.clock_seconds_remaining = None
+    match.clock_started_at = None
+    match.active_countdown_kind = None
+    match.active_countdown_started_at = None
+    match.active_countdown_seconds = None
+    match.decided_by = None
+    match.completed_at = None
+
+    for p in participants:
+        p.result = "unknown"
+        p.placement = None
+        p.eliminated_at = None
+        p.elimination_reason = None
+        p.being_counted = False
+        p.release_timer_started_at = None
+        p.ready = False
+
+    await log_event(db, match, "match_cancelled", user_id=user_id)
     await db.commit()
     await _broadcast_match(db, match)
     return match

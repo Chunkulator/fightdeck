@@ -410,6 +410,15 @@ async def action_resume(event_id: str, arena_id: str, user: User = Depends(requi
     return RedirectResponse(url=f"/events/{event_id}/judge/{arena_id}", status_code=303)
 
 
+@router.post("/{event_id}/judge/{arena_id}/cancel")
+async def action_cancel(event_id: str, arena_id: str, user: User = Depends(require_user), db: AsyncSession = Depends(get_db)):
+    """Aborts the fight with no result recorded - back to scheduled, next up in the queue."""
+    match = await _live_match_for_arena(db, arena_id)
+    if match:
+        await match_state.cancel_match(db, match, user.id)
+    return RedirectResponse(url=f"/events/{event_id}/judge/{arena_id}", status_code=303)
+
+
 @router.post("/{event_id}/judge/{arena_id}/countdown/release")
 async def action_release_timer(
     event_id: str, arena_id: str, robot_id: str = Form(...), user: User = Depends(require_user), db: AsyncSession = Depends(get_db)

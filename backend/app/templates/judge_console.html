@@ -55,6 +55,7 @@
       {% elif match.state == 'paused' %}
       <form method="post" action="/events/{{ event.id }}/judge/{{ arena.id }}/resume"><button class="btn-success">Resume</button></form>
       {% endif %}
+      <form method="post" action="/events/{{ event.id }}/judge/{{ arena.id }}/cancel"><button class="btn-danger">Cancel Fight</button></form>
     </div>
     {% if match.state == 'active' %}
       <p class="muted" style="text-align:center; font-size:.85rem;">
