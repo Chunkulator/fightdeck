@@ -255,7 +255,9 @@ class Match(Base):
     # position reflects scheduled order, not completion order, once matches get reordered)
 
     stage: Mapped["Stage"] = relationship(back_populates="matches")
-    participants: Mapped[list["MatchParticipant"]] = relationship(back_populates="match")
+    participants: Mapped[list["MatchParticipant"]] = relationship(back_populates="match", order_by="MatchParticipant.slot")
+    # ordered by slot (not insertion order) so a robot's position - e.g. in the KO countdown
+    # toggle buttons - stays stable across reloads instead of shuffling on every request
     events: Mapped[list["MatchEvent"]] = relationship(back_populates="match")
 
 
