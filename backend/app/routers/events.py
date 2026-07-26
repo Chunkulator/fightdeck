@@ -184,11 +184,20 @@ async def scrutineering(request: Request, event_id: str, user: User = Depends(re
     wc_result = await db.execute(select(WeightClass).where(WeightClass.event_id == event_id))
     weight_classes = wc_result.scalars().all()
 
-    rows = []
+    # one table per weight class, since the checklist columns (InspectionItemDefinition) are
+    # defined per weight class and can differ - e.g. "no_wedges"/"max_weapon_rpm" only apply
+    # to some classes
+    tables = []
     for wc in weight_classes:
+        items_result = await db.execute(
+            select(InspectionItemDefinition).where(InspectionItemDefinition.weight_class_id == wc.id)
+        )
+        items = items_result.scalars().all()
+
         entries_result = await db.execute(
             select(Entry).where(Entry.weight_class_id == wc.id).options(selectinload(Entry.robot))
         )
+        table_rows = []
         for entry in entries_result.scalars().all():
             robot = entry.robot
             weighin_result = await db.execute(
@@ -200,9 +209,7 @@ async def scrutineering(request: Request, event_id: str, user: User = Depends(re
                 db.add(weighin)
                 await db.flush()
 
-            items_result = await db.execute(select(InspectionItemDefinition).where(InspectionItemDefinition.weight_class_id == wc.id))
-            items = items_result.scalars().all()
-            item_statuses = []
+            item_cells = []
             for item in items:
                 st_result = await db.execute(
                     select(RobotEventInspectionStatus).where(
@@ -214,22 +221,22 @@ async def scrutineering(request: Request, event_id: str, user: User = Depends(re
                     status_row = RobotEventInspectionStatus(robot_id=robot.id, item_id=item.id, status="not_checked")
                     db.add(status_row)
                     await db.flush()
-                item_statuses.append({"item": item, "status": status_row})
+                item_cells.append(status_row)
 
-            eligible = weighin.status == "compliant" and all(s["status"].status == "passed" for s in item_statuses)
-            rows.append(
+            eligible = weighin.status == "compliant" and all(c.status == "passed" for c in item_cells)
+            table_rows.append(
                 {
                     "robot": robot,
-                    "weight_class": wc,
                     "threshold_g": _weight_threshold_g(wc, robot.locomotion_type),
                     "weighin": weighin,
-                    "item_statuses": item_statuses,
+                    "item_cells": item_cells,
                     "eligible": eligible,
                 }
             )
+        tables.append({"weight_class": wc, "checklist_items": items, "rows": table_rows})
     await db.commit()
 
-    return templates.TemplateResponse(request, "event_scrutineering.html", {"user": user, "event": event, "rows": rows, **ctx})
+    return templates.TemplateResponse(request, "event_scrutineering.html", {"user": user, "event": event, "tables": tables, **ctx})
 
 
 @router.post("/{event_id}/scrutineering/weighin/{weighin_id}")
@@ -250,15 +257,16 @@ async def set_weighin(
     return RedirectResponse(url=f"/events/{event_id}/scrutineering", status_code=303)
 
 
-@router.post("/{event_id}/scrutineering/inspection/{status_id}/set")
-async def set_inspection_status(
-    event_id: str, status_id: str, status: str = Form(...), measured_value: float | None = Form(default=None),
-    user: User = Depends(require_user), db: AsyncSession = Depends(get_db),
+_NEXT_INSPECTION_STATUS = {"not_checked": "passed", "passed": "failed", "failed": "not_checked"}
+
+
+@router.post("/{event_id}/scrutineering/inspection/{status_id}/cycle")
+async def cycle_inspection_status(
+    event_id: str, status_id: str, user: User = Depends(require_user), db: AsyncSession = Depends(get_db)
 ):
+    """One click steps a checklist item through not_checked -> passed -> failed -> not_checked."""
     row = await db.get(RobotEventInspectionStatus, status_id)
-    row.status = status
-    if measured_value is not None:
-        row.measured_value = measured_value
+    row.status = _NEXT_INSPECTION_STATUS[row.status]
     row.checked_by = user.id
     from datetime import datetime
 

@@ -31,6 +31,9 @@ body { background: var(--bg); color: var(--text); margin: 0; }
 .role-toggle-on:hover { background: rgba(224,57,46,.2); color: #f28b83; border-color: var(--accent); }
 .role-toggle-off { background: transparent; color: var(--muted); }
 .role-toggle-off:hover { background: rgba(46,160,67,.2); color: #5fd679; border-color: #5fd679; }
+.role-toggle-fail { background: rgba(224,57,46,.2); color: #f28b83; border-color: var(--accent); }
+.role-toggle-fail:hover { background: transparent; color: var(--muted); }
+.weight-over { color: #f28b83; font-weight: 700; }
 .whoami { color: var(--muted); }
 .switch-link { color: var(--blue); text-decoration: none; }
 .content { padding: 1.25rem; max-width: 1100px; margin: 0 auto; }
