@@ -13,12 +13,18 @@ the DB layer since they depend on cross-row state (has another EO ever logged in
   - an EO may only resign if at least one OTHER EO in the league has logged in at least once
     (prevents a league being orphaned with zero verified-active EOs)
 """
-from fastapi import Cookie, Depends, HTTPException
+from fastapi import Cookie, Depends
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_db
 from app.models import LeagueStaff, User
+
+
+class NotLoggedInError(Exception):
+    """Raised by require_user when there's no session. Caught by a FastAPI exception handler
+    (see app.main) that redirects to /login, rather than surfacing a raw JSON 401 - this is a
+    browser app, not an API client, so a redirect is the right UX."""
 
 
 async def get_current_user(
@@ -33,7 +39,7 @@ async def get_current_user(
 
 async def require_user(user: User | None = Depends(get_current_user)) -> User:
     if user is None:
-        raise HTTPException(status_code=401, detail="Not logged in (use the persona picker at /login)")
+        raise NotLoggedInError()
     return user
 
 
