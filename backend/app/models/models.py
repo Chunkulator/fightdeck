@@ -282,6 +282,9 @@ class MatchParticipant(Base):
     # each robot's release timer runs independently (unlike the KO countdown, which is one
     # shared match-level clock) - None means not counting; once started it counts down and
     # holds at 0 rather than disappearing, until the judge resets it with another click.
+    ready: Mapped[bool] = mapped_column(default=False)
+    # confirmed on the pre-match tile - the Start Match Timer button only appears once every
+    # participant is ready
 
     match: Mapped["Match"] = relationship(back_populates="participants")
     robot: Mapped["Robot"] = relationship()

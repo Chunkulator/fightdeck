@@ -82,3 +82,26 @@ function connectLive(channel) {
     });
   }, 1000);
 })();
+
+// Pre-match "3, 2, 1, fight" beat. Counts down the seconds, shows "FIGHT!" for one more beat,
+// then auto-submits to actually start the match clock.
+(function tickPrematch() {
+  const el = document.getElementById("prematch-countdown");
+  if (!el) return;
+  let remaining = parseInt(el.dataset.remaining, 10);
+  const form = document.getElementById("prematch-confirm-form");
+  let submitted = false;
+
+  const interval = setInterval(() => {
+    remaining -= 1;
+    if (remaining > 0) {
+      el.textContent = remaining;
+    } else if (remaining === 0) {
+      el.textContent = "FIGHT!";
+    } else if (!submitted && form) {
+      submitted = true;
+      clearInterval(interval);
+      form.submit();
+    }
+  }, 1000);
+})();

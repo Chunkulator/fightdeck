@@ -69,7 +69,18 @@
     <form id="countdown-resolve-form" method="post" action="/events/{{ event.id }}/judge/{{ arena.id }}/countdown/resolve" style="display:none"></form>
 
     {% if match.state in ['scheduled', 'loading'] %}
-      <form method="post" action="/events/{{ event.id }}/judge/{{ arena.id }}/start"><button class="btn-success" style="width:100%">Start Match Timer</button></form>
+      {% set all_ready = match.participants|selectattr('ready')|list|length == match.participants|length %}
+      <p class="muted" style="text-align:center; font-size:.85rem;">Each robot confirms ready before the timer can start.</p>
+      <div class="btn-grid">
+        {% for p in match.participants %}
+        <form method="post" action="/events/{{ event.id }}/judge/{{ arena.id }}/ready"><input type="hidden" name="robot_id" value="{{ p.robot.id }}"><button class="{{ 'btn-success' if p.ready else 'btn-outline' }}" style="width:100%">{{ p.robot.name }}: {{ 'Ready' if p.ready else 'Not Ready' }}</button></form>
+        {% endfor %}
+      </div>
+      {% if all_ready %}
+      <form method="post" action="/events/{{ event.id }}/judge/{{ arena.id }}/start" style="margin-top:1rem;"><button class="btn-success" style="width:100%">Start Match Timer</button></form>
+      {% else %}
+      <p class="muted" style="text-align:center; margin-top:1rem;">Waiting for all robots to confirm ready.</p>
+      {% endif %}
       {% if 'forfeit' in match.ruleset_snapshot.get('end_conditions', []) %}
       <p class="muted" style="font-size:.85rem; margin-top:1rem;">A robot that can't start at all forfeits here, before the clock ever runs.</p>
       <div class="btn-grid">
@@ -78,6 +89,11 @@
         {% endfor %}
       </div>
       {% endif %}
+    {% endif %}
+
+    {% if match.state == 'countdown' %}
+      <div id="prematch-countdown" class="clock" data-remaining="{{ countdown_remaining }}" style="text-align:center; font-size:6rem;">{{ countdown_remaining }}</div>
+      <form id="prematch-confirm-form" method="post" action="/events/{{ event.id }}/judge/{{ arena.id }}/start/confirm" style="display:none"></form>
     {% endif %}
 
     {% if match.state in ['active', 'paused'] %}

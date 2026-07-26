@@ -101,6 +101,34 @@ async def log_event(
     return ev
 
 
+async def toggle_ready(db: AsyncSession, match: Match, robot_id: str, user_id: str | None = None) -> Match:
+    """Pre-match tile: each robot confirms ready before Start Match Timer appears."""
+    participants = await _load_participants(db, match.id)
+    participant = next(p for p in participants if p.robot_id == robot_id)
+    participant.ready = not participant.ready
+    await log_event(db, match, "robot_ready_toggled", robot_id=robot_id, data={"ready": participant.ready}, user_id=user_id)
+    await db.commit()
+    await _broadcast_match(db, match)
+    return match
+
+
+async def begin_pre_match_countdown(db: AsyncSession, match: Match, user_id: str | None = None) -> Match:
+    """The "3, 2, 1, fight" beat before the match clock actually starts. No-ops unless every
+    participant has confirmed ready."""
+    participants = await _load_participants(db, match.id)
+    if not all(p.ready for p in participants):
+        return match
+    duration = match.ruleset_snapshot.get("pre_match_countdown_seconds", 3)
+    match.state = "countdown"
+    match.active_countdown_kind = "pre_match"
+    match.active_countdown_started_at = datetime.utcnow()
+    match.active_countdown_seconds = duration
+    await log_event(db, match, "pre_match_countdown_started", data={"duration_seconds": duration}, user_id=user_id)
+    await db.commit()
+    await _broadcast_match(db, match)
+    return match
+
+
 async def start_timer(db: AsyncSession, match: Match, user_id: str | None = None) -> Match:
     duration = match.ruleset_snapshot.get("match_duration_seconds", 180)
     if match.clock_seconds_remaining is None:
@@ -108,6 +136,7 @@ async def start_timer(db: AsyncSession, match: Match, user_id: str | None = None
     match.state = "active"
     match.clock_started_at = datetime.utcnow()
     match.pause_reason = None
+    match.active_countdown_kind = None  # clears the pre-match "3,2,1,fight" beat, if any
     await log_event(db, match, "match_timer_started", user_id=user_id)
     await db.commit()
     await _broadcast_match(db, match)

@@ -284,7 +284,7 @@ async def _live_match_for_arena(db: AsyncSession, arena_id: str) -> Match | None
     a pending decision doesn't block the next match from starting here."""
     result = await db.execute(
         select(Match)
-        .where(Match.arena_id == arena_id, Match.state.in_(["scheduled", "loading", "active", "paused"]))
+        .where(Match.arena_id == arena_id, Match.state.in_(["scheduled", "loading", "countdown", "active", "paused"]))
         .options(selectinload(Match.participants).selectinload(MatchParticipant.robot))
         .order_by(Match.queue_position)
     )
@@ -367,9 +367,30 @@ async def judge_console(request: Request, event_id: str, arena_id: str, user: Us
 
 @router.post("/{event_id}/judge/{arena_id}/start")
 async def action_start(event_id: str, arena_id: str, user: User = Depends(require_user), db: AsyncSession = Depends(get_db)):
+    """Begins the "3, 2, 1, fight" beat - the match clock itself starts once that resolves
+    (see action_start_confirm)."""
     match = await _live_match_for_arena(db, arena_id)
     if match:
+        await match_state.begin_pre_match_countdown(db, match, user.id)
+    return RedirectResponse(url=f"/events/{event_id}/judge/{arena_id}", status_code=303)
+
+
+@router.post("/{event_id}/judge/{arena_id}/start/confirm")
+async def action_start_confirm(event_id: str, arena_id: str, user: User = Depends(require_user), db: AsyncSession = Depends(get_db)):
+    """The pre-match countdown's own window (client-ticked) ran out - start the real clock."""
+    match = await _live_match_for_arena(db, arena_id)
+    if match and match.state == "countdown":
         await match_state.start_timer(db, match, user.id)
+    return RedirectResponse(url=f"/events/{event_id}/judge/{arena_id}", status_code=303)
+
+
+@router.post("/{event_id}/judge/{arena_id}/ready")
+async def action_ready(
+    event_id: str, arena_id: str, robot_id: str = Form(...), user: User = Depends(require_user), db: AsyncSession = Depends(get_db)
+):
+    match = await _live_match_for_arena(db, arena_id)
+    if match:
+        await match_state.toggle_ready(db, match, robot_id, user.id)
     return RedirectResponse(url=f"/events/{event_id}/judge/{arena_id}", status_code=303)
 
 
