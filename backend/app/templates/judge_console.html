@@ -45,14 +45,13 @@
     </div>
     <p style="text-align:center">
       <span class="badge badge-{{ match.state }}">{{ match.state.replace('_',' ') }}</span>
-      {% if match.pause_reason %}<span class="badge badge-paused">{{ match.pause_reason.replace('_',' ') }}</span>{% endif %}
     </p>
 
     {% if clock is not none %}
     <div style="display:flex; align-items:center; justify-content:center; gap:1rem; flex-wrap:wrap;">
       <div class="clock" id="clock" data-remaining="{{ clock }}" data-running="{{ '1' if match.state == 'active' else '0' }}" data-blocking="{{ '1' if blocking_countdown else '0' }}">{{ '%02d:%02d' % (clock // 60, clock % 60) }}</div>
       {% if match.state == 'active' %}
-      <form method="post" action="/events/{{ event.id }}/judge/{{ arena.id }}/pause"><input type="hidden" name="reason" value="safety_inspection"><button class="btn-warn">Pause</button></form>
+      <form method="post" action="/events/{{ event.id }}/judge/{{ arena.id }}/pause"><input type="hidden" name="reason" value="paused"><button class="btn-warn">Pause</button></form>
       {% elif match.state == 'paused' %}
       <form method="post" action="/events/{{ event.id }}/judge/{{ arena.id }}/resume"><button class="btn-success">Resume</button></form>
       {% endif %}
@@ -98,9 +97,6 @@
           </form>
           {% endif %}
           <form method="post" action="/events/{{ event.id }}/judge/{{ arena.id }}/countdown"><input type="hidden" name="kind" value="release_timer"><button class="btn-outline" style="width:100%">Release Timer{% if countdown_kind == 'release_timer' %}<span class="countdown-suffix"> · {{ countdown_remaining }}s</span>{% endif %}</button></form>
-          {% if match.state == 'active' %}
-          <form method="post" action="/events/{{ event.id }}/judge/{{ arena.id }}/pause"><input type="hidden" name="reason" value="unstick"><button class="btn-warn" style="width:100%">Unstick</button></form>
-          {% endif %}
           {% if 'tap_out' in match.ruleset_snapshot.get('end_conditions', []) %}
           <form method="post" action="/events/{{ event.id }}/judge/{{ arena.id }}/declare"><input type="hidden" name="condition" value="tap_out"><input type="hidden" name="robot_id" value="{{ p.robot.id }}"><button class="btn-danger" style="width:100%">Tap Out</button></form>
           {% endif %}

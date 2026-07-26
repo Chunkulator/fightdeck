@@ -123,8 +123,9 @@ display-only engagement stat.
 
 **Timers**, all judge-triggered from a mobile browser UI:
 - **Match clock** — main fight duration, default 3:00, configurable.
-- **Pause** (reason: `unstick` or `safety_inspection`) — **always** stops the main clock (not a
-  per-ruleset flag).
+- **Pause** — a single generic pause (covers unstick, safety inspection, or anything else -
+  there's no value in the UI distinguishing reasons a judge might stop the clock) — **always**
+  stops the main clock (not a per-ruleset flag).
 - **KO / double-KO countdown** — 10s default, configurable. Runs **concurrently** with the main
   clock (does not pause it).
 - **Release/separation timer** — 10s default, configurable. Also concurrent with the main clock.
@@ -132,7 +133,7 @@ display-only engagement stat.
 ## 6. Match state machine
 
 ```
-scheduled → loading → [countdown] → active ⇄ paused(unstick|safety) → awaiting_decision → complete
+scheduled → loading → [countdown] → active ⇄ paused → awaiting_decision → complete
 ```
 
 The critical design point: **the physical fight ending and the result being finalized are
@@ -243,7 +244,7 @@ auto-suggests an initial order; any `admin` can modify it before or during a ses
   any stream to any arena live, or cut one stream between multiple arenas as needed. Multiple
   simultaneous streams are supported (one per physical OBS screen).
 - **Live mode** — driven by the bound arena's active match state (competitors, timer, score,
-  ruleset-specific state like paused/unstick, tap-out declared).
+  ruleset-specific state like paused, tap-out declared).
 - **Idle/"between fights" mode** — when the bound arena has no active match: rotates through
   standings/leaderboard, upcoming fights queue, robot intro cards. Auto-cycles, with manual
   override by the director.
