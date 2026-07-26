@@ -39,19 +39,24 @@ function connectLive(channel) {
   }, 1000);
 })();
 
-// KO countdown / release timer, ticking down independently of the main clock. Only the KO
-// countdown auto-resolves when it hits zero - the release timer is just a visible prompt.
+// KO countdown / release timer. The number lives inline inside the relevant button(s) - every
+// button showing this countdown has the same value, so all .countdown-suffix elements just get
+// updated together each tick. Only the KO countdown auto-resolves when it hits zero - the
+// release timer is just a visible prompt with no resolve step.
 (function tickCountdown() {
   const el = document.getElementById("countdown-clock");
   if (!el) return;
   let remaining = parseInt(el.dataset.remaining, 10);
+  if (Number.isNaN(remaining)) return; // no countdown active right now
+
   const kind = el.dataset.kind;
   const resolveForm = document.getElementById("countdown-resolve-form");
+  const suffixEls = document.querySelectorAll(".countdown-suffix");
   let submitted = false;
 
   const interval = setInterval(() => {
     if (remaining > 0) remaining -= 1;
-    el.textContent = `${remaining}s`;
+    suffixEls.forEach((s) => { s.textContent = ` · ${remaining}s`; });
 
     if (remaining <= 0) {
       clearInterval(interval);
