@@ -3,15 +3,22 @@ Placeholder "act as any person" auth, standing in for Clerk until real integrati
 
 A dev session cookie just stores a user_id. /dev-login/{user_id} sets it, /api/auth/me
 reads it back. No passwords, no tokens - this only exists so every role's view (EO,
-schedule_admin, judge, director, scrutineer, competitor, public) can be exercised locally.
+judge, director, admin, scrutineer, competitor, public) can be exercised locally.
+
+Capabilities (eo/judge/director/admin/scrutineer) are granted league-wide via LeagueStaff -
+see docs/ARCHITECTURE.md #4. 'eo' carries two special rules, enforced here rather than in
+the DB layer since they depend on cross-row state (has another EO ever logged in):
+
+  - an EO can't revoke another EO's eo capability (only self-resign)
+  - an EO may only resign if at least one OTHER EO in the league has logged in at least once
+    (prevents a league being orphaned with zero verified-active EOs)
 """
 from fastapi import Cookie, Depends, HTTPException
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.config import settings
 from app.core.database import get_db
-from app.models import EventStaff, LeagueEO, User
+from app.models import LeagueStaff, User
 
 
 async def get_current_user(
@@ -30,16 +37,32 @@ async def require_user(user: User | None = Depends(get_current_user)) -> User:
     return user
 
 
-async def get_event_capabilities(db: AsyncSession, user_id: str, event_id: str) -> set[str]:
+async def get_league_capabilities(db: AsyncSession, user_id: str, league_id: str) -> set[str]:
     result = await db.execute(
-        select(EventStaff).where(EventStaff.event_id == event_id, EventStaff.user_id == user_id)
+        select(LeagueStaff).where(LeagueStaff.league_id == league_id, LeagueStaff.user_id == user_id)
     )
     staff = result.scalar_one_or_none()
     return set(staff.capabilities) if staff else set()
 
 
-async def is_league_eo(db: AsyncSession, user_id: str, league_id: str) -> bool:
+async def get_my_leagues(db: AsyncSession, user_id: str) -> list[LeagueStaff]:
+    """LeagueStaff rows (with any capability) for this user, used to populate the League nav."""
+    result = await db.execute(select(LeagueStaff).where(LeagueStaff.user_id == user_id))
+    return list(result.scalars().all())
+
+
+async def can_resign_eo(db: AsyncSession, league_id: str, resigning_user_id: str) -> bool:
+    """True if at least one OTHER EO in this league has logged in at least once."""
     result = await db.execute(
-        select(LeagueEO).where(LeagueEO.league_id == league_id, LeagueEO.user_id == user_id)
+        select(LeagueStaff)
+        .join(User, User.id == LeagueStaff.user_id)
+        .where(
+            LeagueStaff.league_id == league_id,
+            LeagueStaff.user_id != resigning_user_id,
+            User.last_login_at.is_not(None),
+        )
     )
-    return result.scalar_one_or_none() is not None
+    for staff in result.scalars().all():
+        if "eo" in staff.capabilities:
+            return True
+    return False

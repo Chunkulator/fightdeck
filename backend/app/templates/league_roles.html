@@ -1,0 +1,52 @@
+{% extends "base.html" %}
+{% block title %}{{ league.name }} · Roles{% endblock %}
+{% block content %}
+<p><a href="/league/{{ league.id }}" class="muted">&larr; {{ league.name }}</a></p>
+<h1>Roles</h1>
+
+{% set err = request.query_params.get('error') %}
+{% if err == 'cant_revoke_other_eo' %}
+<div class="error-banner">EOs can't revoke another EO's status — they can only resign it themselves.</div>
+{% elif err == 'no_other_eo' %}
+<div class="error-banner">You can't resign as EO yet — no other EO in this league has logged in. Get another EO to log in at least once first.</div>
+{% endif %}
+
+<table>
+  <thead><tr><th>Person</th>{% for cap in capabilities %}<th>{{ cap }}</th>{% endfor %}</tr></thead>
+  <tbody>
+    {% for s in staff %}
+    <tr>
+      <td>{{ s.user.display_name }}{% if not s.user.last_login_at %} <span class="muted">(never logged in)</span>{% endif %}</td>
+      {% for cap in capabilities %}
+      <td>
+        {% if cap in s.capabilities %}
+          <form class="inline" method="post" action="/league/{{ league.id }}/roles/revoke">
+            <input type="hidden" name="target_user_id" value="{{ s.user.id }}">
+            <input type="hidden" name="capability" value="{{ cap }}">
+            <button class="btn-danger">Revoke</button>
+          </form>
+        {% else %}
+          <form class="inline" method="post" action="/league/{{ league.id }}/roles/grant">
+            <input type="hidden" name="target_user_id" value="{{ s.user.id }}">
+            <input type="hidden" name="capability" value="{{ cap }}">
+            <button class="btn-outline">Grant</button>
+          </form>
+        {% endif %}
+      </td>
+      {% endfor %}
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+
+<h2 style="margin-top:2rem">Grant a role to someone new</h2>
+<form method="post" action="/league/{{ league.id }}/roles/grant" style="display:flex; gap:.5rem;">
+  <select name="target_user_id">
+    {% for u in all_users %}<option value="{{ u.id }}">{{ u.display_name }}</option>{% endfor %}
+  </select>
+  <select name="capability">
+    {% for cap in capabilities %}<option value="{{ cap }}">{{ cap }}</option>{% endfor %}
+  </select>
+  <button class="btn-success">Grant</button>
+</form>
+{% endblock %}

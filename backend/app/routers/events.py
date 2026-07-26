@@ -1,0 +1,431 @@
+"""
+Event discovery + the event hub. Each event has a unique URL; anyone can view it (the public
+View tab), but which other tabs are visible depends on the viewer's league-wide capabilities
+(EO/admin -> EO tab, director -> Direct, scrutineer -> Scrutineering, judge -> Judge) plus
+whether any of their teams have a robot entered here (-> Compete). See
+docs/ARCHITECTURE.md #4 and #14.
+"""
+from fastapi import APIRouter, Depends, Form, Request
+from fastapi.responses import RedirectResponse
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
+
+from app.core.auth import get_current_user, get_league_capabilities, require_user
+from app.core.database import get_db
+from app.core.templating import templates
+from app.models import (
+    Arena,
+    Entry,
+    Event,
+    InspectionItemDefinition,
+    Match,
+    MatchParticipant,
+    Robot,
+    RobotEventInspectionStatus,
+    RobotEventWeighIn,
+    Team,
+    TeamMember,
+    User,
+    WeightClass,
+)
+from app.services import match_state
+
+router = APIRouter(prefix="/events")
+
+
+async def _viewer_context(db: AsyncSession, user: User | None, event: Event) -> dict:
+    caps = await get_league_capabilities(db, user.id, event.league_id) if user else set()
+    can_compete = False
+    if user:
+        result = await db.execute(
+            select(Entry.id)
+            .join(Robot, Robot.id == Entry.robot_id)
+            .join(TeamMember, TeamMember.team_id == Robot.team_id)
+            .join(WeightClass, WeightClass.id == Entry.weight_class_id)
+            .where(TeamMember.user_id == user.id, WeightClass.event_id == event.id)
+            .limit(1)
+        )
+        can_compete = result.first() is not None
+    return {
+        "is_eo": "eo" in caps,
+        "is_admin": "admin" in caps,
+        "is_director": "director" in caps,
+        "is_scrutineer": "scrutineer" in caps,
+        "is_judge": "judge" in caps,
+        "can_compete": can_compete,
+    }
+
+
+@router.get("")
+async def list_events(request: Request, q: str = "", user: User | None = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
+    stmt = select(Event).order_by(Event.start_date)
+    if q:
+        stmt = stmt.where(Event.location.ilike(f"%{q}%"))
+    result = await db.execute(stmt)
+    events = result.scalars().all()
+    return templates.TemplateResponse(request, "events_list.html", {"user": user, "events": events, "q": q})
+
+
+@router.get("/{event_id}")
+async def event_hub(request: Request, event_id: str, user: User | None = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
+    event = await db.get(Event, event_id)
+    ctx = await _viewer_context(db, user, event)
+    return templates.TemplateResponse(request, "event_hub.html", {"user": user, "event": event, **ctx})
+
+
+# ---------------------------------------------------------------- EO tab (entries + queues)
+
+
+@router.get("/{event_id}/eo")
+async def eo_dashboard(request: Request, event_id: str, user: User = Depends(require_user), db: AsyncSession = Depends(get_db)):
+    event = await db.get(Event, event_id)
+    ctx = await _viewer_context(db, user, event)
+    if not (ctx["is_eo"] or ctx["is_admin"]):
+        return RedirectResponse(url=f"/events/{event_id}?error=not_authorized")
+
+    arenas_result = await db.execute(select(Arena).where(Arena.event_id == event_id).order_by(Arena.name))
+    arenas = arenas_result.scalars().all()
+    queues = {}
+    for arena in arenas:
+        m_result = await db.execute(
+            select(Match)
+            .where(Match.arena_id == arena.id, Match.state != "complete")
+            .options(selectinload(Match.participants).selectinload(MatchParticipant.robot))
+            .order_by(Match.queue_position)
+        )
+        queues[arena.id] = m_result.scalars().all()
+
+    wc_result = await db.execute(
+        select(WeightClass).where(WeightClass.event_id == event_id).options(selectinload(WeightClass.entries).selectinload(Entry.robot))
+    )
+    weight_classes = wc_result.scalars().all()
+
+    return templates.TemplateResponse(
+        request,
+        "event_eo.html",
+        {"user": user, "event": event, "arenas": arenas, "queues": queues, "weight_classes": weight_classes, **ctx},
+    )
+
+
+@router.post("/{event_id}/eo/match/{match_id}/move")
+async def move_match(event_id: str, match_id: str, direction: str = Form(...), user: User = Depends(require_user), db: AsyncSession = Depends(get_db)):
+    match = await db.get(Match, match_id)
+    result = await db.execute(select(Match).where(Match.arena_id == match.arena_id, Match.state != "complete").order_by(Match.queue_position))
+    queue = result.scalars().all()
+    idx = next(i for i, m in enumerate(queue) if m.id == match.id)
+    swap_idx = idx - 1 if direction == "up" else idx + 1
+    if 0 <= swap_idx < len(queue):
+        other = queue[swap_idx]
+        match.queue_position, other.queue_position = other.queue_position, match.queue_position
+        await db.commit()
+    return RedirectResponse(url=f"/events/{event_id}/eo", status_code=303)
+
+
+@router.post("/{event_id}/eo/entry/{entry_id}/status")
+async def set_entry_status(event_id: str, entry_id: str, status: str = Form(...), user: User = Depends(require_user), db: AsyncSession = Depends(get_db)):
+    entry = await db.get(Entry, entry_id)
+    entry.status = status
+    await db.commit()
+    return RedirectResponse(url=f"/events/{event_id}/eo", status_code=303)
+
+
+# ---------------------------------------------------------------- Direct tab (placeholder)
+
+
+@router.get("/{event_id}/direct")
+async def direct_console(request: Request, event_id: str, user: User = Depends(require_user), db: AsyncSession = Depends(get_db)):
+    event = await db.get(Event, event_id)
+    ctx = await _viewer_context(db, user, event)
+    if not ctx["is_director"]:
+        return RedirectResponse(url=f"/events/{event_id}?error=not_authorized")
+    arenas_result = await db.execute(select(Arena).where(Arena.event_id == event_id).order_by(Arena.name))
+    arenas = arenas_result.scalars().all()
+    return templates.TemplateResponse(request, "event_direct.html", {"user": user, "event": event, "arenas": arenas, **ctx})
+
+
+# ---------------------------------------------------------------- Scrutineering tab
+
+
+def _weight_threshold_g(wc: WeightClass, locomotion_type: str) -> float:
+    if locomotion_type == "walker":
+        return wc.base_max_weight_g * wc.walker_multiplier
+    if locomotion_type == "shuffler":
+        return wc.base_max_weight_g * wc.shuffler_multiplier
+    return wc.base_max_weight_g
+
+
+@router.get("/{event_id}/scrutineering")
+async def scrutineering(request: Request, event_id: str, user: User = Depends(require_user), db: AsyncSession = Depends(get_db)):
+    event = await db.get(Event, event_id)
+    ctx = await _viewer_context(db, user, event)
+    if not ctx["is_scrutineer"]:
+        return RedirectResponse(url=f"/events/{event_id}?error=not_authorized")
+
+    wc_result = await db.execute(select(WeightClass).where(WeightClass.event_id == event_id))
+    weight_classes = wc_result.scalars().all()
+
+    rows = []
+    for wc in weight_classes:
+        entries_result = await db.execute(
+            select(Entry).where(Entry.weight_class_id == wc.id).options(selectinload(Entry.robot))
+        )
+        for entry in entries_result.scalars().all():
+            robot = entry.robot
+            weighin_result = await db.execute(
+                select(RobotEventWeighIn).where(RobotEventWeighIn.robot_id == robot.id, RobotEventWeighIn.weight_class_id == wc.id)
+            )
+            weighin = weighin_result.scalar_one_or_none()
+            if weighin is None:
+                weighin = RobotEventWeighIn(robot_id=robot.id, weight_class_id=wc.id, status="pending")
+                db.add(weighin)
+                await db.flush()
+
+            items_result = await db.execute(select(InspectionItemDefinition).where(InspectionItemDefinition.weight_class_id == wc.id))
+            items = items_result.scalars().all()
+            item_statuses = []
+            for item in items:
+                st_result = await db.execute(
+                    select(RobotEventInspectionStatus).where(
+                        RobotEventInspectionStatus.robot_id == robot.id, RobotEventInspectionStatus.item_id == item.id
+                    )
+                )
+                status_row = st_result.scalar_one_or_none()
+                if status_row is None:
+                    status_row = RobotEventInspectionStatus(robot_id=robot.id, item_id=item.id, status="not_checked")
+                    db.add(status_row)
+                    await db.flush()
+                item_statuses.append({"item": item, "status": status_row})
+
+            eligible = weighin.status == "compliant" and all(s["status"].status == "passed" for s in item_statuses)
+            rows.append(
+                {
+                    "robot": robot,
+                    "weight_class": wc,
+                    "threshold_g": _weight_threshold_g(wc, robot.locomotion_type),
+                    "weighin": weighin,
+                    "item_statuses": item_statuses,
+                    "eligible": eligible,
+                }
+            )
+    await db.commit()
+
+    return templates.TemplateResponse(request, "event_scrutineering.html", {"user": user, "event": event, "rows": rows, **ctx})
+
+
+@router.post("/{event_id}/scrutineering/weighin/{weighin_id}")
+async def set_weighin(
+    event_id: str, weighin_id: str, measured_weight_g: float = Form(...), user: User = Depends(require_user), db: AsyncSession = Depends(get_db)
+):
+    weighin = await db.get(RobotEventWeighIn, weighin_id)
+    robot = await db.get(Robot, weighin.robot_id)
+    wc = await db.get(WeightClass, weighin.weight_class_id)
+    threshold = _weight_threshold_g(wc, robot.locomotion_type)
+    weighin.measured_weight_g = measured_weight_g
+    weighin.status = "compliant" if measured_weight_g <= threshold else "overweight"
+    weighin.checked_by = user.id
+    from datetime import datetime
+
+    weighin.checked_at = datetime.utcnow()
+    await db.commit()
+    return RedirectResponse(url=f"/events/{event_id}/scrutineering", status_code=303)
+
+
+@router.post("/{event_id}/scrutineering/inspection/{status_id}/set")
+async def set_inspection_status(
+    event_id: str, status_id: str, status: str = Form(...), measured_value: float | None = Form(default=None),
+    user: User = Depends(require_user), db: AsyncSession = Depends(get_db),
+):
+    row = await db.get(RobotEventInspectionStatus, status_id)
+    row.status = status
+    if measured_value is not None:
+        row.measured_value = measured_value
+    row.checked_by = user.id
+    from datetime import datetime
+
+    row.checked_at = datetime.utcnow()
+    await db.commit()
+    return RedirectResponse(url=f"/events/{event_id}/scrutineering", status_code=303)
+
+
+# ---------------------------------------------------------------- Judge tab
+
+
+async def _current_match_for_arena(db: AsyncSession, arena_id: str) -> Match | None:
+    result = await db.execute(
+        select(Match)
+        .where(Match.arena_id == arena_id, Match.state != "complete")
+        .options(selectinload(Match.participants).selectinload(MatchParticipant.robot))
+        .order_by(Match.queue_position)
+    )
+    return result.scalars().first()
+
+
+@router.get("/{event_id}/judge")
+async def judge_arena_picker(request: Request, event_id: str, user: User = Depends(require_user), db: AsyncSession = Depends(get_db)):
+    event = await db.get(Event, event_id)
+    ctx = await _viewer_context(db, user, event)
+    if not ctx["is_judge"]:
+        return RedirectResponse(url=f"/events/{event_id}?error=not_authorized")
+    result = await db.execute(select(Arena).where(Arena.event_id == event_id, Arena.status == "active").order_by(Arena.name))
+    arenas = result.scalars().all()
+    return templates.TemplateResponse(request, "judge_pick_arena.html", {"user": user, "event": event, "arenas": arenas, **ctx})
+
+
+@router.get("/{event_id}/judge/{arena_id}")
+async def judge_console(request: Request, event_id: str, arena_id: str, user: User = Depends(require_user), db: AsyncSession = Depends(get_db)):
+    event = await db.get(Event, event_id)
+    ctx = await _viewer_context(db, user, event)
+    if not ctx["is_judge"]:
+        return RedirectResponse(url=f"/events/{event_id}?error=not_authorized")
+    arena = await db.get(Arena, arena_id)
+    match = await _current_match_for_arena(db, arena_id)
+    clock = match_state.current_clock_seconds(match) if match else None
+    return templates.TemplateResponse(
+        request, "judge_console.html", {"user": user, "event": event, "arena": arena, "match": match, "clock": clock, **ctx}
+    )
+
+
+@router.post("/{event_id}/judge/{arena_id}/start")
+async def action_start(event_id: str, arena_id: str, user: User = Depends(require_user), db: AsyncSession = Depends(get_db)):
+    match = await _current_match_for_arena(db, arena_id)
+    if match:
+        await match_state.start_timer(db, match, user.id)
+    return RedirectResponse(url=f"/events/{event_id}/judge/{arena_id}", status_code=303)
+
+
+@router.post("/{event_id}/judge/{arena_id}/pause")
+async def action_pause(event_id: str, arena_id: str, reason: str = Form(...), user: User = Depends(require_user), db: AsyncSession = Depends(get_db)):
+    match = await _current_match_for_arena(db, arena_id)
+    if match:
+        await match_state.pause_timer(db, match, reason, user.id)
+    return RedirectResponse(url=f"/events/{event_id}/judge/{arena_id}", status_code=303)
+
+
+@router.post("/{event_id}/judge/{arena_id}/resume")
+async def action_resume(event_id: str, arena_id: str, user: User = Depends(require_user), db: AsyncSession = Depends(get_db)):
+    match = await _current_match_for_arena(db, arena_id)
+    if match:
+        await match_state.resume_timer(db, match, user.id)
+    return RedirectResponse(url=f"/events/{event_id}/judge/{arena_id}", status_code=303)
+
+
+@router.post("/{event_id}/judge/{arena_id}/countdown")
+async def action_countdown(event_id: str, arena_id: str, kind: str = Form(...), user: User = Depends(require_user), db: AsyncSession = Depends(get_db)):
+    match = await _current_match_for_arena(db, arena_id)
+    if match:
+        await match_state.start_countdown(db, match, kind, user.id)
+    return RedirectResponse(url=f"/events/{event_id}/judge/{arena_id}", status_code=303)
+
+
+@router.post("/{event_id}/judge/{arena_id}/declare")
+async def action_declare(
+    event_id: str, arena_id: str, condition: str = Form(...), robot_id: str | None = Form(default=None),
+    user: User = Depends(require_user), db: AsyncSession = Depends(get_db),
+):
+    match = await _current_match_for_arena(db, arena_id)
+    if match:
+        await match_state.declare_end_condition(db, match, condition, robot_id, user.id)
+    return RedirectResponse(url=f"/events/{event_id}/judge/{arena_id}", status_code=303)
+
+
+@router.post("/{event_id}/judge/{arena_id}/time-expire")
+async def action_time_expire(event_id: str, arena_id: str, user: User = Depends(require_user), db: AsyncSession = Depends(get_db)):
+    match = await _current_match_for_arena(db, arena_id)
+    if match:
+        await match_state.time_expire(db, match, user.id)
+    return RedirectResponse(url=f"/events/{event_id}/judge/{arena_id}", status_code=303)
+
+
+@router.post("/{event_id}/judge/{arena_id}/decision")
+async def action_decision(
+    event_id: str, arena_id: str, winner_robot_id: str | None = Form(default=None), tie: str | None = Form(default=None),
+    user: User = Depends(require_user), db: AsyncSession = Depends(get_db),
+):
+    match = await _current_match_for_arena(db, arena_id)
+    if match:
+        await match_state.submit_informal_decision(db, match, winner_robot_id, tie == "1", user.id)
+    return RedirectResponse(url=f"/events/{event_id}/judge/{arena_id}", status_code=303)
+
+
+# ---------------------------------------------------------------- Compete tab
+
+
+@router.get("/{event_id}/compete")
+async def compete(request: Request, event_id: str, user: User = Depends(require_user), db: AsyncSession = Depends(get_db)):
+    event = await db.get(Event, event_id)
+    ctx = await _viewer_context(db, user, event)
+    if not ctx["can_compete"]:
+        return RedirectResponse(url=f"/events/{event_id}?error=not_authorized")
+
+    result = await db.execute(
+        select(Entry)
+        .join(Robot, Robot.id == Entry.robot_id)
+        .join(TeamMember, TeamMember.team_id == Robot.team_id)
+        .join(WeightClass, WeightClass.id == Entry.weight_class_id)
+        .where(TeamMember.user_id == user.id, WeightClass.event_id == event.id)
+        .options(selectinload(Entry.robot), selectinload(Entry.weight_class))
+    )
+    entries = result.scalars().unique().all()
+
+    rows = []
+    for entry in entries:
+        m_result = await db.execute(
+            select(Match)
+            .join(MatchParticipant, MatchParticipant.match_id == Match.id)
+            .where(MatchParticipant.robot_id == entry.robot_id, Match.state != "complete")
+            .order_by(Match.queue_position)
+        )
+        rows.append({"entry": entry, "robot": entry.robot, "next_match": m_result.scalars().first()})
+
+    return templates.TemplateResponse(request, "event_compete.html", {"user": user, "event": event, "rows": rows, **ctx})
+
+
+@router.post("/{event_id}/compete/entry/{entry_id}/readiness")
+async def set_readiness(event_id: str, entry_id: str, readiness: str = Form(...), user: User = Depends(require_user), db: AsyncSession = Depends(get_db)):
+    entry = await db.get(Entry, entry_id)
+    entry.readiness_status = readiness
+    await db.commit()
+    return RedirectResponse(url=f"/events/{event_id}/compete", status_code=303)
+
+
+# ---------------------------------------------------------------- View tab (public)
+
+
+@router.get("/{event_id}/view")
+async def public_view(request: Request, event_id: str, user: User | None = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
+    from app.models import Stage
+
+    event = await db.get(Event, event_id)
+    arenas_result = await db.execute(select(Arena).where(Arena.event_id == event_id).order_by(Arena.name))
+    arenas = arenas_result.scalars().all()
+
+    live = {}
+    for arena in arenas:
+        m_result = await db.execute(
+            select(Match)
+            .where(Match.arena_id == arena.id, Match.state != "complete")
+            .options(selectinload(Match.participants).selectinload(MatchParticipant.robot))
+            .order_by(Match.queue_position)
+            .limit(4)
+        )
+        live[arena.id] = m_result.scalars().all()
+
+    wc_result = await db.execute(select(WeightClass).where(WeightClass.event_id == event_id))
+    weight_classes = wc_result.scalars().all()
+
+    standings = {}
+    for wc in weight_classes:
+        s_result = await db.execute(
+            select(Match)
+            .join(Stage, Stage.id == Match.stage_id)
+            .where(Match.state == "complete", Stage.weight_class_id == wc.id)
+            .options(selectinload(Match.participants).selectinload(MatchParticipant.robot))
+        )
+        standings[wc.id] = s_result.scalars().unique().all()
+
+    return templates.TemplateResponse(
+        request,
+        "event_view.html",
+        {"user": user, "event": event, "arenas": arenas, "live": live, "weight_classes": weight_classes, "standings": standings},
+    )

@@ -1,3 +1,5 @@
+from datetime import datetime
+
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import RedirectResponse
 from sqlalchemy import select
@@ -19,7 +21,11 @@ async def login_page(request: Request, db: AsyncSession = Depends(get_db)):
 
 
 @router.post("/dev-login/{user_id}")
-async def dev_login(user_id: str):
+async def dev_login(user_id: str, db: AsyncSession = Depends(get_db)):
+    user = await db.get(User, user_id)
+    if user:
+        user.last_login_at = datetime.utcnow()
+        await db.commit()
     resp = RedirectResponse(url="/", status_code=303)
     resp.set_cookie("fd_dev_session", user_id, httponly=True, max_age=60 * 60 * 24 * 30)
     return resp
@@ -36,4 +42,4 @@ async def logout():
 async def home(request: Request, user: User | None = Depends(get_current_user)):
     if user is None:
         return RedirectResponse(url="/login")
-    return templates.TemplateResponse(request, "home.html", {"user": user})
+    return RedirectResponse(url="/events")

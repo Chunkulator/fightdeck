@@ -1,0 +1,27 @@
+{% extends "base.html" %}
+{% block title %}{{ league.name }}{% endblock %}
+{% block content %}
+<h1>{{ league.name }}</h1>
+
+{% if request.query_params.get('error') == 'not_authorized' %}
+<div class="error-banner">You need the EO role in this league to see that.</div>
+{% endif %}
+
+{% if user %}
+<p class="muted">Your roles here: {% if caps %}{{ caps|join(', ') }}{% else %}none{% endif %}</p>
+{% endif %}
+
+{% if is_eo %}
+<div class="nav-grid">
+  <a class="nav-card" href="/league/{{ league.id }}/roles">🔑 Roles</a>
+  <a class="nav-card" href="/league/{{ league.id }}/events">🗓️ Events</a>
+</div>
+{% endif %}
+
+<h2 style="margin-top:2rem">Upcoming &amp; historical events</h2>
+<div class="nav-grid">
+  {% for e in events %}
+  <a class="nav-card" href="/events/{{ e.id }}">{{ e.name }}</a>
+  {% endfor %}
+</div>
+{% endblock %}

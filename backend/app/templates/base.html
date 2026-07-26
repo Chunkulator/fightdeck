@@ -9,6 +9,11 @@
 <body>
   <header class="topbar">
     <a href="/" class="brand">🤖 FightDeck</a>
+    <nav class="main-nav">
+      <a href="/events">Events</a>
+      <a href="/league">League</a>
+      <a href="/team">Team</a>
+    </nav>
     {% if user %}
       <span class="whoami">Acting as <strong>{{ user.display_name }}</strong>{% if user.persona_note %} <span class="muted">({{ user.persona_note }})</span>{% endif %}</span>
       <a href="/login" class="switch-link">Switch person</a>

@@ -1,0 +1,65 @@
+{% extends "base.html" %}
+{% block title %}{{ team.name }}{% endblock %}
+{% block content %}
+<p><a href="/team" class="muted">&larr; My teams</a></p>
+<h1>{{ team.name }}</h1>
+
+{% for robot in robots %}
+<div class="card">
+  <h3>{{ robot.name }} <span class="muted">· {{ robot.weight_class_label }} · {{ robot.locomotion_type }}</span></h3>
+  {% if robot.description %}<p class="muted">{{ robot.description }}</p>{% endif %}
+
+  <p>Entries:</p>
+  <ul>
+    {% for entry in entries_by_robot[robot.id] %}
+    <li>{{ entry.weight_class.name }} — <span class="badge badge-{{ 'active' if entry.status == 'confirmed' else 'scheduled' }}">{{ entry.status }}</span></li>
+    {% endfor %}
+    {% if not entries_by_robot[robot.id] %}<li class="muted">Not entered in any event yet</li>{% endif %}
+  </ul>
+
+  <details>
+    <summary>Enter an event</summary>
+    <form method="post" action="/team/{{ team.id }}/robots/{{ robot.id }}/enter" style="display:flex; gap:.5rem; margin-top:.5rem;">
+      <select name="weight_class_id">
+        {% for wc in weight_classes %}<option value="{{ wc.id }}">{{ wc.event.name }} — {{ wc.name }}</option>{% endfor %}
+      </select>
+      <button class="btn-success">Enter</button>
+    </form>
+  </details>
+
+  <details style="margin-top:.75rem">
+    <summary>Edit robot</summary>
+    <form method="post" action="/team/{{ team.id }}/robots/{{ robot.id }}/edit" style="display:flex; flex-direction:column; gap:.5rem; margin-top:.5rem; max-width:400px;">
+      <input name="name" value="{{ robot.name }}" placeholder="Name" required>
+      <input name="weight_class_label" value="{{ robot.weight_class_label }}" placeholder="Weight class (e.g. Antweight)" required>
+      <select name="locomotion_type">
+        <option value="wheeled" {{ "selected" if robot.locomotion_type == "wheeled" }}>Wheeled</option>
+        <option value="shuffler" {{ "selected" if robot.locomotion_type == "shuffler" }}>Shuffler</option>
+        <option value="walker" {{ "selected" if robot.locomotion_type == "walker" }}>Walker</option>
+      </select>
+      <textarea name="description" placeholder="Description">{{ robot.description or "" }}</textarea>
+      <button class="btn-outline">Save</button>
+    </form>
+    <form method="post" action="/team/{{ team.id }}/robots/{{ robot.id }}/delete" style="margin-top:.5rem;">
+      <button class="btn-danger">Remove robot</button>
+    </form>
+  </details>
+</div>
+{% endfor %}
+{% if not robots %}<p class="muted">No robots yet — add one below.</p>{% endif %}
+
+<div class="card">
+  <h3>Add a robot</h3>
+  <form method="post" action="/team/{{ team.id }}/robots" style="display:flex; flex-direction:column; gap:.5rem; max-width:400px;">
+    <input name="name" placeholder="Name" required>
+    <input name="weight_class_label" placeholder="Weight class (e.g. Antweight)" required>
+    <select name="locomotion_type">
+      <option value="wheeled">Wheeled</option>
+      <option value="shuffler">Shuffler</option>
+      <option value="walker">Walker</option>
+    </select>
+    <textarea name="description" placeholder="Description"></textarea>
+    <button class="btn-success">Add robot</button>
+  </form>
+</div>
+{% endblock %}

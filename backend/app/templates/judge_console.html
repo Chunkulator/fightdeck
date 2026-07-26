@@ -1,7 +1,9 @@
 {% extends "base.html" %}
 {% block title %}Judge · {{ arena.name }}{% endblock %}
 {% block content %}
-<p><a href="/judge" class="muted">&larr; Change arena</a></p>
+{% set active_tab = 'judge' %}
+{% include "partials/event_tabs.html" %}
+<p><a href="/events/{{ event.id }}/judge" class="muted">&larr; Change arena</a></p>
 <h1>{{ arena.name }}</h1>
 
 {% if not match %}
@@ -22,42 +24,42 @@
     {% endif %}
 
     {% if match.state in ['scheduled', 'loading'] %}
-      <form method="post" action="/judge/{{ arena.id }}/start"><button class="btn-success" style="width:100%">Start Match Timer</button></form>
+      <form method="post" action="/events/{{ event.id }}/judge/{{ arena.id }}/start"><button class="btn-success" style="width:100%">Start Match Timer</button></form>
     {% endif %}
 
     {% if match.state in ['active', 'paused'] %}
       <div class="btn-grid">
         {% if match.state == 'active' %}
-          <form method="post" action="/judge/{{ arena.id }}/pause"><input type="hidden" name="reason" value="unstick"><button class="btn-warn" style="width:100%">Pause — Unstick</button></form>
-          <form method="post" action="/judge/{{ arena.id }}/pause"><input type="hidden" name="reason" value="safety_inspection"><button class="btn-warn" style="width:100%">Pause — Safety</button></form>
+          <form method="post" action="/events/{{ event.id }}/judge/{{ arena.id }}/pause"><input type="hidden" name="reason" value="unstick"><button class="btn-warn" style="width:100%">Pause — Unstick</button></form>
+          <form method="post" action="/events/{{ event.id }}/judge/{{ arena.id }}/pause"><input type="hidden" name="reason" value="safety_inspection"><button class="btn-warn" style="width:100%">Pause — Safety</button></form>
         {% else %}
-          <form method="post" action="/judge/{{ arena.id }}/resume"><button class="btn-success" style="width:100%">Resume</button></form>
+          <form method="post" action="/events/{{ event.id }}/judge/{{ arena.id }}/resume"><button class="btn-success" style="width:100%">Resume</button></form>
         {% endif %}
         {% if 'ko_countdown' in match.ruleset_snapshot.get('end_conditions', []) or 'knockout' in match.ruleset_snapshot.get('end_conditions', []) %}
-        <form method="post" action="/judge/{{ arena.id }}/countdown"><input type="hidden" name="kind" value="ko_countdown"><button class="btn-outline" style="width:100%">Start KO Countdown</button></form>
+        <form method="post" action="/events/{{ event.id }}/judge/{{ arena.id }}/countdown"><input type="hidden" name="kind" value="ko_countdown"><button class="btn-outline" style="width:100%">Start KO Countdown</button></form>
         {% endif %}
         {% if 'double_knockout' in match.ruleset_snapshot.get('end_conditions', []) %}
-        <form method="post" action="/judge/{{ arena.id }}/countdown"><input type="hidden" name="kind" value="double_ko_countdown"><button class="btn-outline" style="width:100%">Start Double-KO Countdown</button></form>
+        <form method="post" action="/events/{{ event.id }}/judge/{{ arena.id }}/countdown"><input type="hidden" name="kind" value="double_ko_countdown"><button class="btn-outline" style="width:100%">Start Double-KO Countdown</button></form>
         {% endif %}
-        <form method="post" action="/judge/{{ arena.id }}/countdown"><input type="hidden" name="kind" value="release_timer"><button class="btn-outline" style="width:100%">Start Release Timer</button></form>
-        <form method="post" action="/judge/{{ arena.id }}/time-expire"><button class="btn-outline" style="width:100%">Time's Up</button></form>
+        <form method="post" action="/events/{{ event.id }}/judge/{{ arena.id }}/countdown"><input type="hidden" name="kind" value="release_timer"><button class="btn-outline" style="width:100%">Start Release Timer</button></form>
+        <form method="post" action="/events/{{ event.id }}/judge/{{ arena.id }}/time-expire"><button class="btn-outline" style="width:100%">Time's Up</button></form>
       </div>
 
       <h3 style="margin-top:1.5rem">Declare result</h3>
       <div class="btn-grid">
         {% for p in match.participants %}
           {% if 'tap_out' in match.ruleset_snapshot.get('end_conditions', []) %}
-          <form method="post" action="/judge/{{ arena.id }}/declare"><input type="hidden" name="condition" value="tap_out"><input type="hidden" name="robot_id" value="{{ p.robot.id }}"><button class="btn-danger" style="width:100%">Tap Out: {{ p.robot.name }}</button></form>
+          <form method="post" action="/events/{{ event.id }}/judge/{{ arena.id }}/declare"><input type="hidden" name="condition" value="tap_out"><input type="hidden" name="robot_id" value="{{ p.robot.id }}"><button class="btn-danger" style="width:100%">Tap Out: {{ p.robot.name }}</button></form>
           {% endif %}
           {% if 'knockout' in match.ruleset_snapshot.get('end_conditions', []) %}
-          <form method="post" action="/judge/{{ arena.id }}/declare"><input type="hidden" name="condition" value="knockout"><input type="hidden" name="robot_id" value="{{ p.robot.id }}"><button class="btn-danger" style="width:100%">Knockout: {{ p.robot.name }}</button></form>
+          <form method="post" action="/events/{{ event.id }}/judge/{{ arena.id }}/declare"><input type="hidden" name="condition" value="knockout"><input type="hidden" name="robot_id" value="{{ p.robot.id }}"><button class="btn-danger" style="width:100%">Knockout: {{ p.robot.name }}</button></form>
           {% endif %}
           {% if 'forfeit' in match.ruleset_snapshot.get('end_conditions', []) %}
-          <form method="post" action="/judge/{{ arena.id }}/declare"><input type="hidden" name="condition" value="forfeit"><input type="hidden" name="robot_id" value="{{ p.robot.id }}"><button class="btn-outline" style="width:100%">Forfeit: {{ p.robot.name }}</button></form>
+          <form method="post" action="/events/{{ event.id }}/judge/{{ arena.id }}/declare"><input type="hidden" name="condition" value="forfeit"><input type="hidden" name="robot_id" value="{{ p.robot.id }}"><button class="btn-outline" style="width:100%">Forfeit: {{ p.robot.name }}</button></form>
           {% endif %}
         {% endfor %}
         {% if 'double_knockout' in match.ruleset_snapshot.get('end_conditions', []) %}
-        <form method="post" action="/judge/{{ arena.id }}/declare"><input type="hidden" name="condition" value="double_knockout"><button class="btn-danger" style="width:100%">Double Knockout (tie)</button></form>
+        <form method="post" action="/events/{{ event.id }}/judge/{{ arena.id }}/declare"><input type="hidden" name="condition" value="double_knockout"><button class="btn-danger" style="width:100%">Double Knockout (tie)</button></form>
         {% endif %}
       </div>
     {% endif %}
@@ -67,9 +69,9 @@
       <p class="muted">Time expired with no clear finish. Enter the result.</p>
       <div class="btn-grid">
         {% for p in match.participants %}
-        <form method="post" action="/judge/{{ arena.id }}/decision"><input type="hidden" name="winner_robot_id" value="{{ p.robot.id }}"><button class="btn-success" style="width:100%">Winner: {{ p.robot.name }}</button></form>
+        <form method="post" action="/events/{{ event.id }}/judge/{{ arena.id }}/decision"><input type="hidden" name="winner_robot_id" value="{{ p.robot.id }}"><button class="btn-success" style="width:100%">Winner: {{ p.robot.name }}</button></form>
         {% endfor %}
-        <form method="post" action="/judge/{{ arena.id }}/decision"><input type="hidden" name="tie" value="1"><button class="btn-outline" style="width:100%">Declare Tie</button></form>
+        <form method="post" action="/events/{{ event.id }}/judge/{{ arena.id }}/decision"><input type="hidden" name="tie" value="1"><button class="btn-outline" style="width:100%">Declare Tie</button></form>
       </div>
     {% endif %}
 

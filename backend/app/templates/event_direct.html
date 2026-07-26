@@ -1,0 +1,15 @@
+{% extends "base.html" %}
+{% block title %}Direct · {{ event.name }}{% endblock %}
+{% block content %}
+{% set active_tab = 'direct' %}
+{% include "partials/event_tabs.html" %}
+
+<h1>{{ event.name }} — Direct</h1>
+<div class="card">
+  <p class="muted">Camera / stream management (assigning OBS streams to arenas, cutting feeds, overlay content mode) isn't built yet — see docs/ARCHITECTURE.md §11-12.</p>
+  <h3>Arenas</h3>
+  <ul>
+    {% for arena in arenas %}<li>{{ arena.name }} <span class="badge badge-{{ arena.status }}">{{ arena.status }}</span></li>{% endfor %}
+  </ul>
+</div>
+{% endblock %}

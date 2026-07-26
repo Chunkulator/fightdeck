@@ -1,0 +1,57 @@
+{% extends "base.html" %}
+{% block title %}Scrutineering · {{ event.name }}{% endblock %}
+{% block content %}
+{% set active_tab = 'scrutineering' %}
+{% include "partials/event_tabs.html" %}
+
+<h1>{{ event.name }} — Scrutineering</h1>
+<p class="muted">Eligibility is a prominent warning here, not a hard block — judges/EOs can still run a match with an ineligible robot if they choose to.</p>
+
+{% for row in rows %}
+<div class="card">
+  <h3>
+    {{ row.robot.name }} <span class="muted">· {{ row.weight_class.name }} · {{ row.robot.locomotion_type }}</span>
+    {% if row.eligible %}<span class="badge badge-eligible">eligible</span>{% else %}<span class="badge badge-warn">not eligible yet</span>{% endif %}
+  </h3>
+
+  <div class="grid-2">
+    <div>
+      <h4>Weigh-in</h4>
+      <p class="muted">Limit for this robot: {{ "%.0f"|format(row.threshold_g) }}g</p>
+      <p>
+        Status:
+        {% if row.weighin.status == 'compliant' %}<span class="badge badge-eligible">compliant</span>
+        {% elif row.weighin.status == 'overweight' %}<span class="badge badge-warn">overweight</span>
+        {% else %}<span class="badge badge-scheduled">pending</span>{% endif %}
+        {% if row.weighin.measured_weight_g %} — measured {{ row.weighin.measured_weight_g }}g{% endif %}
+      </p>
+      <form method="post" action="/events/{{ event.id }}/scrutineering/weighin/{{ row.weighin.id }}" style="display:flex; gap:.5rem;">
+        <input type="number" step="0.1" name="measured_weight_g" placeholder="Measured weight (g)" required>
+        <button class="btn-success">Record</button>
+      </form>
+    </div>
+    <div>
+      <h4>Safety checklist</h4>
+      {% for row2 in row.item_statuses %}
+      <div style="display:flex; align-items:center; gap:.5rem; margin-bottom:.4rem;">
+        <span style="flex:1">{{ row2.item.label }}</span>
+        {% if row2.status.status == 'passed' %}<span class="badge badge-eligible">passed</span>
+        {% elif row2.status.status == 'failed' %}<span class="badge badge-warn">failed</span>
+        {% else %}<span class="badge badge-scheduled">not checked</span>{% endif %}
+        <form class="inline" method="post" action="/events/{{ event.id }}/scrutineering/inspection/{{ row2.status.id }}/set">
+          <input type="hidden" name="status" value="passed"><button class="btn-success">Pass</button>
+        </form>
+        <form class="inline" method="post" action="/events/{{ event.id }}/scrutineering/inspection/{{ row2.status.id }}/set">
+          <input type="hidden" name="status" value="failed"><button class="btn-danger">Fail</button>
+        </form>
+        <form class="inline" method="post" action="/events/{{ event.id }}/scrutineering/inspection/{{ row2.status.id }}/set">
+          <input type="hidden" name="status" value="not_checked"><button class="btn-outline">Reset</button>
+        </form>
+      </div>
+      {% endfor %}
+    </div>
+  </div>
+</div>
+{% endfor %}
+{% if not rows %}<p class="muted">No entries yet.</p>{% endif %}
+{% endblock %}

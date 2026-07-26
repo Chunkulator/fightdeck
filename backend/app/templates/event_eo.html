@@ -1,8 +1,10 @@
 {% extends "base.html" %}
-{% block title %}Admin · {{ event.name }}{% endblock %}
+{% block title %}EO · {{ event.name }}{% endblock %}
 {% block content %}
-<p><a href="/admin" class="muted">&larr; Change event</a></p>
-<h1>{{ event.name }}</h1>
+{% set active_tab = 'eo' %}
+{% include "partials/event_tabs.html" %}
+
+<h1>{{ event.name }} — EO</h1>
 
 <h2>Arena queues</h2>
 <div class="grid-2">
@@ -19,9 +21,9 @@
           {% if m.round_label %}<span class="muted">· {{ m.round_label }}</span>{% endif %}
         </span>
         <span class="queue-actions">
-          <form class="inline" method="post" action="/admin/{{ event.id }}/match/{{ m.id }}/move"><input type="hidden" name="direction" value="up"><button class="btn-outline">↑</button></form>
-          <form class="inline" method="post" action="/admin/{{ event.id }}/match/{{ m.id }}/move"><input type="hidden" name="direction" value="down"><button class="btn-outline">↓</button></form>
-          <a class="btn btn-outline" href="/judge/{{ arena.id }}">Console</a>
+          <form class="inline" method="post" action="/events/{{ event.id }}/eo/match/{{ m.id }}/move"><input type="hidden" name="direction" value="up"><button class="btn-outline">↑</button></form>
+          <form class="inline" method="post" action="/events/{{ event.id }}/eo/match/{{ m.id }}/move"><input type="hidden" name="direction" value="down"><button class="btn-outline">↓</button></form>
+          {% if is_judge %}<a class="btn btn-outline" href="/events/{{ event.id }}/judge/{{ arena.id }}">Console</a>{% endif %}
         </span>
       </li>
       {% endfor %}
@@ -49,10 +51,10 @@
         </td>
         <td>
           {% if entry.status != 'confirmed' %}
-          <form class="inline" method="post" action="/admin/{{ event.id }}/entry/{{ entry.id }}/status"><input type="hidden" name="status" value="confirmed"><button class="btn-success">Confirm</button></form>
+          <form class="inline" method="post" action="/events/{{ event.id }}/eo/entry/{{ entry.id }}/status"><input type="hidden" name="status" value="confirmed"><button class="btn-success">Confirm</button></form>
           {% endif %}
           {% if entry.status != 'waitlisted' %}
-          <form class="inline" method="post" action="/admin/{{ event.id }}/entry/{{ entry.id }}/status"><input type="hidden" name="status" value="waitlisted"><button class="btn-outline">Waitlist</button></form>
+          <form class="inline" method="post" action="/events/{{ event.id }}/eo/entry/{{ entry.id }}/status"><input type="hidden" name="status" value="waitlisted"><button class="btn-outline">Waitlist</button></form>
           {% endif %}
         </td>
       </tr>

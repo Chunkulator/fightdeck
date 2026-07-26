@@ -1,0 +1,26 @@
+{% extends "base.html" %}
+{% block title %}Compete · {{ event.name }}{% endblock %}
+{% block content %}
+{% set active_tab = 'compete' %}
+{% include "partials/event_tabs.html" %}
+
+<h1>{{ event.name }} — Compete</h1>
+
+{% for row in rows %}
+<div class="card">
+  <h3>{{ row.robot.name }} <span class="muted">· {{ row.entry.weight_class.name }}</span></h3>
+  <p>Entry status: <span class="badge badge-{{ 'active' if row.entry.status == 'confirmed' else 'scheduled' }}">{{ row.entry.status }}</span></p>
+  {% if row.next_match %}
+    <p>Next match: <strong>{{ row.next_match.state.replace('_',' ') }}</strong>{% if row.next_match.round_label %} · {{ row.next_match.round_label }}{% endif %}</p>
+  {% else %}
+    <p class="muted">No upcoming match scheduled right now.</p>
+  {% endif %}
+  <p>Is {{ row.robot.name }} ready to fight?</p>
+  <div class="btn-grid">
+    <form method="post" action="/events/{{ event.id }}/compete/entry/{{ row.entry.id }}/readiness"><input type="hidden" name="readiness" value="ready"><button class="btn-success" style="width:100%">Ready</button></form>
+    <form method="post" action="/events/{{ event.id }}/compete/entry/{{ row.entry.id }}/readiness"><input type="hidden" name="readiness" value="not_ready"><button class="btn-warn" style="width:100%">Not Ready</button></form>
+  </div>
+</div>
+{% endfor %}
+{% if not rows %}<p class="muted">No entries here yet.</p>{% endif %}
+{% endblock %}

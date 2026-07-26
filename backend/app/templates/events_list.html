@@ -1,0 +1,18 @@
+{% extends "base.html" %}
+{% block title %}Events · FightDeck{% endblock %}
+{% block content %}
+<h1>Events</h1>
+<form method="get" action="/events" class="card" style="display:flex; gap:.5rem; align-items:center;">
+  <input type="text" name="q" value="{{ q }}" placeholder="Find events near me (e.g. a city or region)">
+  <button class="btn-outline">Search</button>
+</form>
+<div class="nav-grid">
+  {% for e in events %}
+  <a class="nav-card" href="/events/{{ e.id }}">
+    {{ e.name }}
+    {% if e.location %}<br><span class="muted" style="font-size:.85rem">{{ e.location }}</span>{% endif %}
+  </a>
+  {% endfor %}
+</div>
+{% if not events %}<p class="muted">No events found.</p>{% endif %}
+{% endblock %}

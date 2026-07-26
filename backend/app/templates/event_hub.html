@@ -1,0 +1,29 @@
+{% extends "base.html" %}
+{% block title %}{{ event.name }}{% endblock %}
+{% block content %}
+{% set active_tab = 'hub' %}
+{% include "partials/event_tabs.html" %}
+
+{% if request.query_params.get('error') == 'not_authorized' %}
+<div class="error-banner">You don't have access to that section of this event.</div>
+{% endif %}
+
+<h1>{{ event.name }}</h1>
+{% if event.location %}<p class="muted">{{ event.location }}</p>{% endif %}
+<p class="muted">{{ event.start_date.strftime('%d %b %Y') }} &ndash; {{ event.end_date.strftime('%d %b %Y') }}</p>
+
+<div class="card">
+  <p>Pick a tab above based on what you're here to do:</p>
+  <ul>
+    {% if is_eo or is_admin %}<li><strong>EO</strong> — confirm/change entries, manage arena queues</li>{% endif %}
+    {% if is_director %}<li><strong>Direct</strong> — cameras &amp; broadcast (coming soon)</li>{% endif %}
+    {% if is_scrutineer %}<li><strong>Scrutineering</strong> — weigh-ins &amp; safety inspection</li>{% endif %}
+    {% if is_judge %}<li><strong>Judge</strong> — run live matches</li>{% endif %}
+    {% if can_compete %}<li><strong>Compete</strong> — your entries, confirm robot readiness</li>{% endif %}
+    <li><strong>View</strong> — public live results, no login needed</li>
+  </ul>
+  {% if not (is_eo or is_admin or is_director or is_scrutineer or is_judge or can_compete) %}
+  <p class="muted">You don't hold any role at this event yet — the public View tab is always open.</p>
+  {% endif %}
+</div>
+{% endblock %}

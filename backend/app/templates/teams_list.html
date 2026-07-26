@@ -1,0 +1,11 @@
+{% extends "base.html" %}
+{% block title %}My Teams{% endblock %}
+{% block content %}
+<h1>Team</h1>
+<div class="nav-grid">
+  {% for t in teams %}
+  <a class="nav-card" href="/team/{{ t.id }}">{{ t.name }}</a>
+  {% endfor %}
+</div>
+{% if not teams %}<p class="muted">You're not a member of any team yet.</p>{% endif %}
+{% endblock %}

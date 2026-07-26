@@ -1,6 +1,9 @@
 {% extends "base.html" %}
 {% block title %}{{ event.name }} · Live{% endblock %}
 {% block content %}
+{% set active_tab = 'view' %}
+{% include "partials/event_tabs.html" %}
+
 <h1>{{ event.name }}</h1>
 <p class="muted">Public live view — no login needed.</p>
 

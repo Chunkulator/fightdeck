@@ -1,10 +1,12 @@
 {% extends "base.html" %}
-{% block title %}Judge · Pick Arena{% endblock %}
+{% block title %}Judge · {{ event.name }}{% endblock %}
 {% block content %}
+{% set active_tab = 'judge' %}
+{% include "partials/event_tabs.html" %}
 <h1>Which arena are you judging?</h1>
 <div class="nav-grid">
   {% for a in arenas %}
-  <a class="nav-card" href="/judge/{{ a.id }}">{{ a.name }}</a>
+  <a class="nav-card" href="/events/{{ event.id }}/judge/{{ a.id }}">{{ a.name }}</a>
   {% endfor %}
 </div>
 {% if not arenas %}<p class="muted">No active arenas yet - run the seed script.</p>{% endif %}

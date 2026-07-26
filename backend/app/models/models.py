@@ -32,6 +32,8 @@ class User(Base):
     id: Mapped[str] = mapped_column(UUID(as_uuid=False), primary_key=True, default=uid)
     display_name: Mapped[str] = mapped_column(String)
     persona_note: Mapped[str | None] = mapped_column(String, nullable=True)  # e.g. "Captain of Team Widowmaker"
+    last_login_at: Mapped[datetime | None] = mapped_column(nullable=True)
+    # used by the EO self-resignation rule: you may only resign if another EO has logged in at least once
 
 
 class League(Base):
@@ -47,14 +49,23 @@ class League(Base):
     rulesets: Mapped[list["Ruleset"]] = relationship(back_populates="league")
 
 
-class LeagueEO(Base):
-    """League-level EO membership: can create/manage events & sessions, delegate event capabilities."""
+class LeagueStaff(Base):
+    """League-wide capability grants: eo, judge, director, admin, scrutineer - combinable.
 
-    __tablename__ = "league_eos"
+    Granted league-wide (not per-event) since in practice the same pool of people fulfils
+    these roles across all of a league's events. 'eo' carries special rules enforced in
+    app.core.auth: an EO can't revoke another EO's eo capability, and can only resign their
+    own once another logged-in EO exists (see docs/ARCHITECTURE.md #4)."""
+
+    __tablename__ = "league_staff"
+    __table_args__ = (UniqueConstraint("league_id", "user_id", name="uq_league_staff_league_user"),)
 
     id: Mapped[str] = mapped_column(UUID(as_uuid=False), primary_key=True, default=uid)
     league_id: Mapped[str] = mapped_column(ForeignKey("leagues.id"))
     user_id: Mapped[str] = mapped_column(ForeignKey("users.id"))
+    capabilities: Mapped[list[str]] = mapped_column(ARRAY(String), default=list)
+
+    user: Mapped["User"] = relationship()
 
 
 class Team(Base):
@@ -100,6 +111,8 @@ class Event(Base):
     id: Mapped[str] = mapped_column(UUID(as_uuid=False), primary_key=True, default=uid)
     league_id: Mapped[str] = mapped_column(ForeignKey("leagues.id"))
     name: Mapped[str] = mapped_column(String)
+    location: Mapped[str | None] = mapped_column(String, nullable=True)  # free-text, e.g. "Sydney, NSW" - simple
+    # substring filter for "events near me" for now, not real geocoding/distance search
     start_date: Mapped[datetime] = mapped_column()
     end_date: Mapped[datetime] = mapped_column()
 
@@ -107,17 +120,6 @@ class Event(Base):
     weight_classes: Mapped[list["WeightClass"]] = relationship(back_populates="event")
     arenas: Mapped[list["Arena"]] = relationship(back_populates="event")
     sessions: Mapped[list["EventSession"]] = relationship(back_populates="event")
-
-
-class EventStaff(Base):
-    """Capability grants, scoped per event. Combinable: schedule_admin, judge, director, scrutineer."""
-
-    __tablename__ = "event_staff"
-
-    id: Mapped[str] = mapped_column(UUID(as_uuid=False), primary_key=True, default=uid)
-    event_id: Mapped[str] = mapped_column(ForeignKey("events.id"))
-    user_id: Mapped[str] = mapped_column(ForeignKey("users.id"))
-    capabilities: Mapped[list[str]] = mapped_column(ARRAY(String), default=list)
 
 
 class WeightClass(Base):

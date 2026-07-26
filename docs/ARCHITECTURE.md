@@ -48,8 +48,8 @@ graph TD
 
 - **League** — persistent top-level entity (the actual Clerk Organization). Has multiple
   **EOs** as members. Any EO can create/schedule Events and Sessions within the league, and
-  delegate event-scoped capabilities to others. Owns the reusable **Ruleset library** and the
-  league's **Leaderboard** configuration.
+  grant/revoke league-wide capabilities to others (see §4). Owns the reusable **Ruleset
+  library** and the league's **Leaderboard** configuration.
 - **Event** — belongs to a League. Multi-day. Has Sessions, Weight Classes, and Arenas.
 - **Session** — a real, ticketed time-block (e.g. "Day 1 Morning"). What the public buys
   tickets for (ticketing itself is a future feature — see §9). Has an ordered running list of
@@ -65,7 +65,7 @@ graph TD
 - **Arena** — a physical fighting space. Persists across the event, has its own live queue and
   match state machine, independent of other arenas (multiple arenas run concurrently). Dynamic:
   can be added or retired mid-event (e.g. damage) — status field, matches on a retired arena get
-  manually reassigned by whoever holds `schedule_admin`.
+  manually reassigned by whoever holds `admin`.
 - **Team** — League-level. Name + optional logo/photo. Has a roster of members.
 - **Robot** — belongs to a Team. Name, weight class, `locomotion_type`
   (`wheeled`/`shuffler`/`walker`), optional photo, short description.
@@ -76,21 +76,30 @@ graph TD
 
 **Capability-based, not a role hierarchy** — one person commonly holds several capabilities at
 once (at most events, judges/admins/scrutineers are the same handful of people; at larger
-events they can be dedicated staff).
+events they can be dedicated staff). Capabilities are granted **league-wide**, not per-event,
+since in practice the same pool of people fulfils these roles across all of a league's events:
+`eo`, `judge`, `director`, `admin`, `scrutineer` — combinable, stored as
+`league_staff (user_id, league_id, capabilities[])`. Clerk (once wired up) handles identity;
+this table handles authorization, since a single Clerk org-role field doesn't cleanly represent
+one person holding several combinable capabilities.
 
-- **EO** — League-level. Create/manage Events and Sessions. Delegate event-scoped capabilities
-  below to anyone (who need not be a League member — e.g. a one-off volunteer judge).
-- **`schedule_admin`** — reorder running order, bump matches between sessions/arenas, manage
-  registration/entry confirmation.
+- **`eo`** — create/manage Events and Sessions within the league; grant/revoke capabilities
+  (including `eo`) for others via the league's Roles page. Two special rules, since `eo` is
+  powerful enough to need its own governance: an EO **cannot revoke another EO's** `eo`
+  capability (no power struggles/lockouts) — they can only **resign their own**, and only once
+  at least one *other* EO in the league has logged in at least once (so a league can't be
+  orphaned with zero verified-active EOs).
+- **`admin`** — reorder running order, bump matches between sessions/arenas, manage
+  registration/entry confirmation. Shares the event hub's **EO tab** with `eo` itself.
 - **`judge`** — match control: start timer, pause, countdowns, declare result. Any judge on
   duty can control any currently-live match (multiple arenas can be live concurrently).
 - **`director`** — assign streams to arenas, cut broadcast feeds, control overlay content mode.
 - **`scrutineer`** — perform weigh-in and safety inspection, reset inspection items to force
   re-check.
 
-Stored as `event_staff (user_id, event_id, capabilities[])` in our own DB — Clerk handles
-identity, not event-scoped authorization, since a single Clerk org-role field doesn't cleanly
-represent "this person holds three combinable capabilities on this specific event."
+Each Event has a unique, publicly-viewable URL. Which additional tabs a visitor sees there
+(EO, Direct, Scrutineering, Judge, Compete) depends on their league capabilities plus, for
+Compete, whether any of their teams has a robot entered at that event — see §14.
 
 ## 5. Ruleset system
 
@@ -207,12 +216,12 @@ item independently per robot per event. A **scrutineer** can reset any single it
 overall eligibility.
 
 **Eligibility** = weigh-in compliant AND all applicable safety items passed. Live-computed,
-surfaced as a **prominent warning** (not a hard block — see §1) to judges/schedule_admins when
+surfaced as a **prominent warning** (not a hard block — see §1) to judges/admins when
 a robot isn't currently eligible.
 
 **Competitor readiness** — competitors confirm their own robot is ready to fight via the
 Competitor view (`readiness_status`: `unconfirmed`/`ready`/`not_ready`), visible live to
-`schedule_admin`s so they know whether to proceed or bump a match — this is what makes
+`admin`s so they know whether to proceed or bump a match — this is what makes
 "bump instead of forfeit" actually workable in practice. Forfeit remains a real end-state for
 when a robot never becomes ready by event end.
 
@@ -226,7 +235,7 @@ channel.
 **Running order** is a live, reorderable queue **per Arena** (not per Session) — matches from
 multiple weight classes interleaved, editable in real time (drag to reorder, bump to later in
 the arena's queue, or move to a different arena/session entirely). The matchmaking engine
-auto-suggests an initial order; any `schedule_admin` can modify it before or during a session.
+auto-suggests an initial order; any `admin` can modify it before or during a session.
 
 ## 11. Broadcast & overlay
 
@@ -280,7 +289,7 @@ Two distinct voting mechanics, both **configurable per event/weight class**:
 - **Crowd Favorite** — a popularity vote for a favorite robot **within a weight class**,
   aggregated across the whole event (not tied to any single match), resulting in an award. One
   upsertable vote per voter per weight class — changeable as many times as they like — until a
-  `schedule_admin` locks voting (`crowd_favorite_locked_at`), after which the tally is final and
+  `admin` locks voting (`crowd_favorite_locked_at`), after which the tally is final and
   the award is computed. In-venue-only vs. open-to-remote-viewers is configurable per weight
   class/event.
 

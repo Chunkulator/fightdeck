@@ -1,0 +1,12 @@
+{% extends "base.html" %}
+{% block title %}{{ league.name }} · Events{% endblock %}
+{% block content %}
+<p><a href="/league/{{ league.id }}" class="muted">&larr; {{ league.name }}</a></p>
+<h1>Events</h1>
+<div class="nav-grid">
+  {% for e in events %}
+  <a class="nav-card" href="/events/{{ e.id }}">{{ e.name }}<br><span class="muted" style="font-size:.85rem">{{ e.start_date.strftime('%d %b %Y') }}</span></a>
+  {% endfor %}
+</div>
+{% if not events %}<p class="muted">No events yet.</p>{% endif %}
+{% endblock %}

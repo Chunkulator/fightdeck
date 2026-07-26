@@ -1,0 +1,11 @@
+{% extends "base.html" %}
+{% block title %}My Leagues{% endblock %}
+{% block content %}
+<h1>League</h1>
+<div class="nav-grid">
+  {% for l in leagues %}
+  <a class="nav-card" href="/league/{{ l.id }}">{{ l.name }}</a>
+  {% endfor %}
+</div>
+{% if not leagues %}<p class="muted">You don't hold a role in any league yet.</p>{% endif %}
+{% endblock %}

@@ -13,10 +13,9 @@ from app.models import (
     Entry,
     Event,
     EventSession,
-    EventStaff,
     InspectionItemDefinition,
     League,
-    LeagueEO,
+    LeagueStaff,
     Match,
     MatchParticipant,
     Robot,
@@ -25,6 +24,7 @@ from app.models import (
     Ruleset,
     Stage,
     Team,
+    TeamMember,
     User,
     WeightClass,
 )
@@ -47,38 +47,40 @@ async def main():
 
     async with async_session() as db:
         alice = User(display_name="Alice Chen", persona_note="League EO")
-        bob = User(display_name="Bob Nguyen", persona_note="Schedule Admin + Judge (Arena A)")
-        carla = User(display_name="Carla Ruiz", persona_note="Judge (Arena B)")
+        priya = User(display_name="Priya Singh", persona_note="League EO (co-founder, hasn't logged in yet)")
+        bob = User(display_name="Bob Nguyen", persona_note="Admin + Judge")
+        carla = User(display_name="Carla Ruiz", persona_note="Judge")
         dev_p = User(display_name="Dev Patel", persona_note="Director")
         sam = User(display_name="Sam Osei", persona_note="Scrutineer")
         jess = User(display_name="Jess Adams", persona_note="Captain, Team Widowmaker")
         tom = User(display_name="Tom Baker", persona_note="Captain, Team ScrapHeap")
-        db.add_all([alice, bob, carla, dev_p, sam, jess, tom])
+        db.add_all([alice, priya, bob, carla, dev_p, sam, jess, tom])
         await db.flush()
 
         league = League(name="Southern Cross Robot League", weight_display_unit="g", leaderboard_strategy="points")
         db.add(league)
         await db.flush()
 
-        db.add(LeagueEO(league_id=league.id, user_id=alice.id))
+        db.add_all(
+            [
+                LeagueStaff(league_id=league.id, user_id=alice.id, capabilities=["eo"]),
+                LeagueStaff(league_id=league.id, user_id=priya.id, capabilities=["eo"]),
+                LeagueStaff(league_id=league.id, user_id=bob.id, capabilities=["admin", "judge"]),
+                LeagueStaff(league_id=league.id, user_id=carla.id, capabilities=["judge"]),
+                LeagueStaff(league_id=league.id, user_id=dev_p.id, capabilities=["director"]),
+                LeagueStaff(league_id=league.id, user_id=sam.id, capabilities=["scrutineer"]),
+            ]
+        )
 
         event = Event(
             league_id=league.id,
             name="Winter Championship 2026",
+            location="Sydney, NSW",
             start_date=datetime.utcnow(),
             end_date=datetime.utcnow() + timedelta(days=1),
         )
         db.add(event)
         await db.flush()
-
-        db.add_all(
-            [
-                EventStaff(event_id=event.id, user_id=bob.id, capabilities=["schedule_admin", "judge"]),
-                EventStaff(event_id=event.id, user_id=carla.id, capabilities=["judge"]),
-                EventStaff(event_id=event.id, user_id=dev_p.id, capabilities=["director"]),
-                EventStaff(event_id=event.id, user_id=sam.id, capabilities=["scrutineer"]),
-            ]
-        )
 
         arena_a = Arena(event_id=event.id, name="Arena A", status="active")
         arena_b = Arena(event_id=event.id, name="Arena B", status="active")
@@ -147,6 +149,8 @@ async def main():
             team = Team(league_id=league.id, name=team_name)
             db.add(team)
             await db.flush()
+            if captain is not None:
+                db.add(TeamMember(team_id=team.id, user_id=captain.id))
             robot = Robot(
                 team_id=team.id,
                 name=robot_name,
@@ -220,7 +224,7 @@ async def main():
         print(f"  Stage:   {stage.name} - {len(rounds)} rounds, {sum(len(r.pairs) for r in rounds)} matches")
         print()
         print("Personas (visit /login):")
-        for u in [alice, bob, carla, dev_p, sam, jess, tom]:
+        for u in [alice, priya, bob, carla, dev_p, sam, jess, tom]:
             print(f"  {u.display_name:20s} {u.persona_note}")
 
 
