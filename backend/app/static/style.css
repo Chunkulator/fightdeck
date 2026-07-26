@@ -22,6 +22,15 @@ body { background: var(--bg); color: var(--text); margin: 0; }
 .main-nav a { color: var(--text); text-decoration: none; font-weight: 600; padding: .3rem .6rem; border-radius: 6px; }
 .main-nav a:hover { background: var(--panel2); }
 .error-banner { background: rgba(224,57,46,.15); border: 1px solid var(--accent); color: #f28b83; border-radius: 8px; padding: .75rem 1rem; margin-bottom: 1rem; }
+
+.role-toggle {
+  width: 2rem; height: 2rem; border-radius: 999px; font-size: 1rem; font-weight: 700;
+  line-height: 1; padding: 0; border: 1px solid var(--border);
+}
+.role-toggle-on { background: rgba(46,160,67,.2); color: #5fd679; border-color: #5fd679; }
+.role-toggle-on:hover { background: rgba(224,57,46,.2); color: #f28b83; border-color: var(--accent); }
+.role-toggle-off { background: transparent; color: var(--muted); }
+.role-toggle-off:hover { background: rgba(46,160,67,.2); color: #5fd679; border-color: #5fd679; }
 .whoami { color: var(--muted); }
 .switch-link { color: var(--blue); text-decoration: none; }
 .content { padding: 1.25rem; max-width: 1100px; margin: 0 auto; }

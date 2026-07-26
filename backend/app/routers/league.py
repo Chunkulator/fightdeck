@@ -119,6 +119,12 @@ async def revoke_role(
     result = await db.execute(select(LeagueStaff).where(LeagueStaff.league_id == league_id, LeagueStaff.user_id == target_user_id))
     staff = result.scalar_one_or_none()
     if staff and capability in staff.capabilities:
-        staff.capabilities = [c for c in staff.capabilities if c != capability]
+        remaining = [c for c in staff.capabilities if c != capability]
+        if remaining:
+            staff.capabilities = remaining
+        else:
+            # no capabilities left - this row no longer represents any role, drop it so the
+            # person stops appearing on the Roles page at all
+            await db.delete(staff)
         await db.commit()
     return RedirectResponse(url=f"/league/{league_id}/roles", status_code=303)

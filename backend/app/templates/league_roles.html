@@ -12,24 +12,24 @@
 {% endif %}
 
 <table>
-  <thead><tr><th>Person</th>{% for cap in capabilities %}<th>{{ cap }}</th>{% endfor %}</tr></thead>
+  <thead><tr><th>Person</th>{% for cap in capabilities %}<th style="text-align:center">{{ cap }}</th>{% endfor %}</tr></thead>
   <tbody>
     {% for s in staff %}
     <tr>
       <td>{{ s.user.display_name }}{% if not s.user.last_login_at %} <span class="muted">(never logged in)</span>{% endif %}</td>
       {% for cap in capabilities %}
-      <td>
+      <td style="text-align:center">
         {% if cap in s.capabilities %}
           <form class="inline" method="post" action="/league/{{ league.id }}/roles/revoke">
             <input type="hidden" name="target_user_id" value="{{ s.user.id }}">
             <input type="hidden" name="capability" value="{{ cap }}">
-            <button class="btn-danger">Revoke</button>
+            <button class="role-toggle role-toggle-on" title="Revoke {{ cap }}">✓</button>
           </form>
         {% else %}
           <form class="inline" method="post" action="/league/{{ league.id }}/roles/grant">
             <input type="hidden" name="target_user_id" value="{{ s.user.id }}">
             <input type="hidden" name="capability" value="{{ cap }}">
-            <button class="btn-outline">Grant</button>
+            <button class="role-toggle role-toggle-off" title="Grant {{ cap }}">✗</button>
           </form>
         {% endif %}
       </td>
