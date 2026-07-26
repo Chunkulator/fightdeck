@@ -137,20 +137,22 @@ async def resume_timer(db: AsyncSession, match: Match, user_id: str | None = Non
     return match
 
 
-async def start_countdown(db: AsyncSession, match: Match, kind: str, user_id: str | None = None) -> None:
-    """kind: ko_countdown | release_timer. Concurrent with the main clock."""
-    duration_key = {"ko_countdown": "ko_countdown_seconds", "release_timer": "release_timer_seconds"}[kind]
-    duration = match.ruleset_snapshot.get(duration_key, 10)
-    match.active_countdown_kind = kind
-    match.active_countdown_started_at = datetime.utcnow()
-    match.active_countdown_seconds = duration
-    await log_event(db, match, f"{kind}_started", data={"duration_seconds": duration}, user_id=user_id)
+async def toggle_release_timer(db: AsyncSession, match: Match, user_id: str | None = None) -> Match:
+    """Single button: starts the release timer if none is running, cancels it if one already
+    is - the same start/cancel toggle as the KO button, just without a per-robot dimension
+    since the release timer isn't about counting anyone out."""
+    if match.active_countdown_kind == "release_timer" and countdown_remaining_seconds(match) is not None:
+        match.active_countdown_kind = None
+        await log_event(db, match, "release_timer_cancelled", user_id=user_id)
+    else:
+        duration = match.ruleset_snapshot.get("release_timer_seconds", 10)
+        match.active_countdown_kind = "release_timer"
+        match.active_countdown_started_at = datetime.utcnow()
+        match.active_countdown_seconds = duration
+        await log_event(db, match, "release_timer_started", data={"duration_seconds": duration}, user_id=user_id)
     await db.commit()
-    event_id = await get_event_id_for_match(db, match)
-    payload = {"type": "countdown_started", "match_id": match.id, "kind": kind, "duration_seconds": duration}
-    if match.arena_id:
-        await hub.broadcast(f"arena:{match.arena_id}", payload)
-    await hub.broadcast(f"event:{event_id}", payload)
+    await _broadcast_match(db, match)
+    return match
 
 
 async def toggle_ko(db: AsyncSession, match: Match, robot_id: str, user_id: str | None = None) -> Match:

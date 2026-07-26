@@ -90,13 +90,15 @@
           <form method="post" action="/events/{{ event.id }}/judge/{{ arena.id }}/countdown/ko">
             <input type="hidden" name="robot_id" value="{{ p.robot.id }}">
             {% if countdown_kind == 'ko_countdown' %}
-            <button class="{{ 'btn-danger' if p.being_counted else 'btn-outline' }}" style="width:100%">{{ 'Counting' if p.being_counted else 'Not counting' }}<span class="countdown-suffix"> · {{ countdown_remaining }}s</span></button>
+            <button class="{{ 'btn-danger' if p.being_counted else 'btn-outline' }}" style="width:100%">{{ 'Counting' if p.being_counted else 'Not counting' }}{% if p.being_counted %}<span class="countdown-suffix">{{ countdown_remaining }}s</span>{% endif %}</button>
             {% else %}
             <button class="btn-outline" style="width:100%">KO Count</button>
             {% endif %}
           </form>
           {% endif %}
-          <form method="post" action="/events/{{ event.id }}/judge/{{ arena.id }}/countdown"><input type="hidden" name="kind" value="release_timer"><button class="btn-outline" style="width:100%">Release Timer{% if countdown_kind == 'release_timer' %}<span class="countdown-suffix"> · {{ countdown_remaining }}s</span>{% endif %}</button></form>
+          <form method="post" action="/events/{{ event.id }}/judge/{{ arena.id }}/countdown/release">
+            <button class="{{ 'btn-danger' if countdown_kind == 'release_timer' else 'btn-outline' }}" style="width:100%">Release Timer{% if countdown_kind == 'release_timer' %}<span class="countdown-suffix">{{ countdown_remaining }}s</span>{% endif %}</button>
+          </form>
           {% if 'tap_out' in match.ruleset_snapshot.get('end_conditions', []) %}
           <form method="post" action="/events/{{ event.id }}/judge/{{ arena.id }}/declare"><input type="hidden" name="condition" value="tap_out"><input type="hidden" name="robot_id" value="{{ p.robot.id }}"><button class="btn-danger" style="width:100%">Tap Out</button></form>
           {% endif %}

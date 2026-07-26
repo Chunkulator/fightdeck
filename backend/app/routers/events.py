@@ -382,11 +382,12 @@ async def action_resume(event_id: str, arena_id: str, user: User = Depends(requi
     return RedirectResponse(url=f"/events/{event_id}/judge/{arena_id}", status_code=303)
 
 
-@router.post("/{event_id}/judge/{arena_id}/countdown")
-async def action_countdown(event_id: str, arena_id: str, kind: str = Form(...), user: User = Depends(require_user), db: AsyncSession = Depends(get_db)):
+@router.post("/{event_id}/judge/{arena_id}/countdown/release")
+async def action_release_timer(event_id: str, arena_id: str, user: User = Depends(require_user), db: AsyncSession = Depends(get_db)):
+    """Single button: starts the release timer, or cancels it if one's already running."""
     match = await _live_match_for_arena(db, arena_id)
     if match:
-        await match_state.start_countdown(db, match, kind, user.id)
+        await match_state.toggle_release_timer(db, match, user.id)
     return RedirectResponse(url=f"/events/{event_id}/judge/{arena_id}", status_code=303)
 
 

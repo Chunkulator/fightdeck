@@ -56,7 +56,7 @@ function connectLive(channel) {
 
   const interval = setInterval(() => {
     if (remaining > 0) remaining -= 1;
-    suffixEls.forEach((s) => { s.textContent = ` · ${remaining}s`; });
+    suffixEls.forEach((s) => { s.textContent = `${remaining}s`; });
 
     if (remaining <= 0) {
       clearInterval(interval);
