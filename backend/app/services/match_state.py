@@ -77,7 +77,7 @@ def ko_countdown_remaining_seconds(match: Match) -> int | None:
     """None if no KO countdown is currently running (or its window has elapsed)."""
     if match.ko_countdown_started_at_elapsed is None:
         return None
-    duration = match.ruleset_snapshot.get("ko_countdown_seconds", 11)
+    duration = match.ruleset_snapshot.get("ko_countdown_seconds", 10)
     elapsed = match_elapsed_seconds(match) - match.ko_countdown_started_at_elapsed
     remaining = int(duration - elapsed)
     return remaining if remaining > 0 else None
@@ -200,7 +200,7 @@ def release_timer_remaining(match: Match, participant: MatchParticipant) -> int 
     freezes while the match is paused just like the KO countdown does."""
     if participant.release_timer_started_at_elapsed is None:
         return None
-    duration = match.ruleset_snapshot.get("release_timer_seconds", 11)
+    duration = match.ruleset_snapshot.get("release_timer_seconds", 10)
     elapsed = match_elapsed_seconds(match) - participant.release_timer_started_at_elapsed
     return max(0, int(duration - elapsed))
 
@@ -220,7 +220,7 @@ async def toggle_release_timer(db: AsyncSession, match: Match, robot_id: str, us
         )
     else:
         participant.release_timer_started_at_elapsed = match_elapsed_seconds(match)
-        duration = match.ruleset_snapshot.get("release_timer_seconds", 11)
+        duration = match.ruleset_snapshot.get("release_timer_seconds", 10)
         await log_event(
             db, match, "release_timer_started", robot_id=robot_id,
             data={"duration_seconds": duration, "match_elapsed_seconds": participant.release_timer_started_at_elapsed},
@@ -238,7 +238,7 @@ async def toggle_ko(db: AsyncSession, match: Match, robot_id: str, user_id: str 
     toggled while the match is paused - it'll just start out frozen until the match resumes."""
     if ko_countdown_remaining_seconds(match) is None:
         match.ko_countdown_started_at_elapsed = match_elapsed_seconds(match)
-        duration = match.ruleset_snapshot.get("ko_countdown_seconds", 11)
+        duration = match.ruleset_snapshot.get("ko_countdown_seconds", 10)
         await log_event(
             db, match, "ko_countdown_started",
             data={"duration_seconds": duration, "match_elapsed_seconds": match.ko_countdown_started_at_elapsed},
@@ -316,7 +316,7 @@ async def declare_end_condition(
 
 
 async def resolve_countdown(db: AsyncSession, match: Match, user_id: str | None = None) -> Match:
-    """Called when the KO countdown's own window (client-ticked, default 11s) runs out.
+    """Called when the KO countdown's own window (client-ticked, default 10s) runs out.
     Whoever is toggled 'being counted' at that moment is knocked out; whoever isn't wins -
     unless more than one robot survives the count, in which case there's no clear single
     winner and it's handed to the judges' decision instead of guessing."""

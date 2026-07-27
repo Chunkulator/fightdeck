@@ -129,12 +129,12 @@ display-only engagement stat.
   driven off the match clock's own elapsed time (not wall-clock, see below), pausing freezes
   them in place automatically, and resuming continues them from exactly where they were - a
   judge can also start or toggle either one while paused.
-- **KO / double-KO countdown** — 11s default, configurable. Measured against match-elapsed-time
+- **KO / double-KO countdown** — 10s default, configurable. Measured against match-elapsed-time
   rather than a wall-clock timestamp, so it rides along with the main clock's pause state for
   free (see `app/services/match_state.py`). Every start/toggle/cancel is logged as a
   `MatchEvent` carrying the match-elapsed-second it happened at, so the whole call can be
   replayed after the match.
-- **Release/separation timer** — 11s default, configurable, per-robot. Same match-elapsed-time
+- **Release/separation timer** — 10s default, configurable, per-robot. Same match-elapsed-time
   approach as the KO countdown, tracked independently per `MatchParticipant`.
 
 ## 6. Match state machine
