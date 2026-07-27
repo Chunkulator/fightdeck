@@ -10,10 +10,9 @@ This document is the canonical architecture reference. Update it as decisions ch
 
 Combat robotics events are stressful to run. Where the system can either **hard-block** an
 action or **warn prominently and let staff override**, default to the warning — help EOs,
-judges, admins, and scrutineers, don't get in their way. Apply the same judgment elsewhere
-unless a specific case clearly needs a hard stop. **Robot eligibility is one such case**: a
-judge cannot start a match with an ineligible competitor (see §9) - the risk of an
-unscrutineered robot actually fighting outweighs the inconvenience of a hard block.
+judges, admins, and scrutineers, don't get in their way. (Established for robot-eligibility
+checks - see §9; apply the same judgment elsewhere unless a specific case clearly needs a hard
+stop.)
 
 ## 2. Technology stack
 
@@ -235,11 +234,10 @@ item independently per robot per event. A **scrutineer** can reset any single it
 overall eligibility.
 
 **Eligibility** = weigh-in compliant AND all applicable safety items passed. Live-computed,
-surfaced as a prominent warning on the Scrutineering table itself - but a judge's Start Match
-Timer button on the judge console is **hard-blocked** (both the button hidden and the action
-rejected server-side) if any participant is currently ineligible (see §1). A robot can still
-`Ready` up and the judges can still Forfeit it before the clock ever runs; it just can't
-actually fight.
+surfaced as a **prominent warning** (not a hard block — see §1) on the Scrutineering table and
+on the judge console's queue view, where an ineligible robot's name is shown in red wherever it
+appears (Load In tile, Up Next list) - a judge can still choose to Start the fight anyway, it's
+an override, not a dead end.
 
 **Competitor readiness** — competitors confirm their own robot is ready to fight via the
 Competitor view (`readiness_status`: `unconfirmed`/`ready`/`not_ready`), visible live to
@@ -257,7 +255,10 @@ channel.
 **Running order** is a live, reorderable queue **per Arena** (not per Session) — matches from
 multiple weight classes interleaved, editable in real time (drag to reorder, bump to later in
 the arena's queue, or move to a different arena/session entirely). The matchmaking engine
-auto-suggests an initial order; any `admin` can modify it before or during a session.
+auto-suggests an initial order; any `admin` can modify it before or during a session. The judge
+console's own queue view has its own lightweight version of this scoped to what a judge needs
+mid-event: click any match in Up Next to load it straight in (promotes it to the front of the
+arena's queue), or drag to reorder the rest.
 
 ## 11. Broadcast & overlay
 

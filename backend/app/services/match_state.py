@@ -38,7 +38,6 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import Match, MatchEvent, MatchParticipant, Stage, WeightClass
-from app.services.eligibility import get_weight_class_id_for_stage, is_robot_eligible
 from app.services.ws_hub import hub
 
 END_CONDITIONS = {"knockout", "double_knockout", "forfeit", "tap_out"}
@@ -142,15 +141,12 @@ async def toggle_ready(db: AsyncSession, match: Match, robot_id: str, user_id: s
 
 async def begin_pre_match_countdown(db: AsyncSession, match: Match, user_id: str | None = None) -> Match:
     """The "3, 2, 1, fight" beat before the match clock actually starts. No-ops unless every
-    participant has confirmed ready and passed weigh-in/safety inspection - the judge console's
-    own Start button is already hidden in that case, this is the server-side backstop."""
+    participant has confirmed ready. Ineligible competitors (failed weigh-in/inspection) are
+    surfaced as a prominent warning on the judge console, not a hard block here - a judge can
+    still choose to start the fight anyway (see docs/ARCHITECTURE.md #1)."""
     participants = await _load_participants(db, match.id)
     if not all(p.ready for p in participants):
         return match
-    weight_class_id = await get_weight_class_id_for_stage(db, match.stage_id)
-    for p in participants:
-        if not await is_robot_eligible(db, p.robot_id, weight_class_id):
-            return match
     duration = match.ruleset_snapshot.get("pre_match_countdown_seconds", 4)
     match.state = "countdown"
     match.active_countdown_kind = "pre_match"

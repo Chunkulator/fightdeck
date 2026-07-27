@@ -39,6 +39,7 @@ function initTickers() {
   tickCountdown();
   tickReleaseTimers();
   tickPrematch();
+  initUpNextInteractions();
 }
 
 function applyFreshHtml(html) {
@@ -239,6 +240,79 @@ function tickPrematch() {
     }
   }, 1000);
   _tickIntervals.push(interval);
+}
+
+// The queue view's "Up next" list: click any match to load it in next (promotes it to the
+// Load In tile), or drag to reorder the rest of the queue. Re-run on every DOM patch (see
+// initTickers) since applyFreshHtml replaces these elements wholesale, dropping any listeners
+// attached to the old ones.
+function initUpNextInteractions() {
+  const container = document.getElementById("up-next-list");
+  if (!container) return;
+
+  container.addEventListener("click", async (e) => {
+    const item = e.target.closest(".up-next-item");
+    const url = container.dataset.loadInUrl;
+    if (!item || !url) return;
+    try {
+      const resp = await fetch(url, {
+        method: "POST",
+        body: new URLSearchParams({ match_id: item.dataset.matchId }),
+        credentials: "same-origin",
+      });
+      applyFetchResult(resp, await resp.text());
+    } catch {
+      location.reload();
+    }
+  });
+
+  let dragEl = null;
+  container.querySelectorAll(".up-next-item").forEach((item) => {
+    item.addEventListener("dragstart", () => {
+      dragEl = item;
+      item.classList.add("dragging");
+    });
+    item.addEventListener("dragend", async () => {
+      item.classList.remove("dragging");
+      dragEl = null;
+      const url = container.dataset.reorderUrl;
+      if (!url) return;
+      const params = new URLSearchParams();
+      container.querySelectorAll(".up-next-item").forEach((el) => params.append("match_id", el.dataset.matchId));
+      try {
+        const resp = await fetch(url, { method: "POST", body: params, credentials: "same-origin" });
+        applyFetchResult(resp, await resp.text());
+      } catch {
+        location.reload();
+      }
+    });
+  });
+
+  container.addEventListener("dragover", (e) => {
+    e.preventDefault();
+    if (!dragEl) return;
+    const after = getDragAfterElement(container, e.clientY);
+    if (after == null) {
+      container.appendChild(dragEl);
+    } else {
+      container.insertBefore(dragEl, after);
+    }
+  });
+}
+
+function getDragAfterElement(container, y) {
+  const items = [...container.querySelectorAll(".up-next-item:not(.dragging)")];
+  return items.reduce(
+    (closest, child) => {
+      const box = child.getBoundingClientRect();
+      const offset = y - box.top - box.height / 2;
+      if (offset < 0 && offset > closest.offset) {
+        return { offset, element: child };
+      }
+      return closest;
+    },
+    { offset: Number.NEGATIVE_INFINITY, element: null }
+  ).element;
 }
 
 initTickers();

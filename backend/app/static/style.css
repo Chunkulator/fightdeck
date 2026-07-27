@@ -107,6 +107,13 @@ th { color: var(--muted); font-weight: 600; font-size: .85rem; text-transform: u
   display: flex; flex-direction: column; align-items: center; justify-content: center; gap: .3rem;
 }
 .countdown-suffix, .release-suffix { font-size: 1.7rem; font-weight: 800; font-variant-numeric: tabular-nums; line-height: 1; }
+
+.robot-name-ineligible { color: #f28b83; font-weight: 700; }
+.robot-name-not-ready { color: var(--warn); font-weight: 700; }
+
+.up-next-item { border-top: 1px solid var(--border); padding: .6rem 0; cursor: grab; user-select: none; }
+.up-next-item:hover { background: var(--panel2); border-radius: 8px; }
+.up-next-item.dragging { opacity: .35; }
 .arena-tabs { display: flex; gap: .5rem; margin-bottom: 1rem; flex-wrap: wrap; }
 .arena-tab { padding: .5rem 1rem; border-radius: 8px; border: 1px solid var(--border); color: var(--text); text-decoration: none; }
 .arena-tab.active { background: var(--blue); border-color: var(--blue); }

@@ -31,7 +31,7 @@ from app.models import (
     WeightClass,
 )
 from app.services import match_state
-from app.services.eligibility import get_weight_class_id_for_stage, is_robot_eligible
+from app.services.eligibility import get_ineligible_robot_ids_for_weight_class, get_weight_class_id_for_stage
 
 router = APIRouter(prefix="/events")
 
@@ -391,11 +391,23 @@ async def judge_arena_picker(request: Request, event_id: str, user: User = Depen
     return templates.TemplateResponse(request, "judge_pick_arena.html", {"user": user, "event": event, "arenas": arenas, **ctx})
 
 
+async def _ineligible_robot_ids_for_matches(db: AsyncSession, matches: list[Match]) -> set[str]:
+    """Batch-computes eligibility across every match passed in, grouping by weight class so an
+    arena queue spanning multiple weight classes only costs one batch query per weight class,
+    not one per robot."""
+    stage_ids = {m.stage_id for m in matches}
+    ineligible: set[str] = set()
+    for stage_id in stage_ids:
+        weight_class_id = await get_weight_class_id_for_stage(db, stage_id)
+        ineligible |= await get_ineligible_robot_ids_for_weight_class(db, weight_class_id)
+    return ineligible
+
+
 @router.get("/{event_id}/judge/{arena_id}")
 async def judge_console(request: Request, event_id: str, arena_id: str, user: User = Depends(require_user), db: AsyncSession = Depends(get_db)):
     """Queue view: awaiting-decision matches, then one tile that's either the currently-live
-    match (click through to the live view) or the next match to ready up and start, then the
-    rest of the queue as read-only preview tiles."""
+    match (click through to the live view) or the next match to load in (ready up and start),
+    then the rest of the queue - draggable to reorder, and clickable to load in directly."""
     event = await db.get(Event, event_id)
     ctx = await _viewer_context(db, user, event)
     if not ctx["is_judge"]:
@@ -404,13 +416,10 @@ async def judge_console(request: Request, event_id: str, arena_id: str, user: Us
     live_match = await _currently_live_match_for_arena(db, arena_id)
     live_match_clock = match_state.current_clock_seconds(live_match) if live_match else None
     next_match = None if live_match else await _next_up_match_for_arena(db, arena_id)
-    next_match_ineligible_robots = []
-    if next_match:
-        weight_class_id = await get_weight_class_id_for_stage(db, next_match.stage_id)
-        for p in next_match.participants:
-            if not await is_robot_eligible(db, p.robot_id, weight_class_id):
-                next_match_ineligible_robots.append(p.robot.name)
     upcoming_matches = await _upcoming_matches_for_arena(db, arena_id, exclude_id=next_match.id if next_match else None)
+    ineligible_robot_ids = await _ineligible_robot_ids_for_matches(
+        db, ([next_match] if next_match else []) + upcoming_matches
+    )
     awaiting_matches = await _awaiting_decision_matches_for_arena(db, arena_id)
     last_match = await _last_completed_match_for_arena(db, arena_id)
     return templates.TemplateResponse(
@@ -423,13 +432,54 @@ async def judge_console(request: Request, event_id: str, arena_id: str, user: Us
             "live_match": live_match,
             "live_match_clock": live_match_clock,
             "next_match": next_match,
-            "next_match_ineligible_robots": next_match_ineligible_robots,
             "upcoming_matches": upcoming_matches,
+            "ineligible_robot_ids": ineligible_robot_ids,
             "awaiting_matches": awaiting_matches,
             "last_match": last_match,
             **ctx,
         },
     )
+
+
+@router.post("/{event_id}/judge/{arena_id}/load-in")
+async def action_load_in(
+    event_id: str, arena_id: str, match_id: str = Form(...), user: User = Depends(require_user), db: AsyncSession = Depends(get_db)
+):
+    """Promotes a scheduled match to the front of the queue - it becomes the Load In tile, and
+    whatever was Load In before is pushed back into Up Next, keeping everyone else's relative
+    order unchanged."""
+    result = await db.execute(
+        select(Match).where(Match.arena_id == arena_id, Match.state.in_(QUEUED_STATES)).order_by(Match.queue_position)
+    )
+    queued = list(result.scalars().all())
+    target = next((m for m in queued if m.id == match_id), None)
+    if target:
+        reordered = [target] + [m for m in queued if m.id != match_id]
+        for i, m in enumerate(reordered):
+            m.queue_position = i
+        await db.commit()
+    return RedirectResponse(url=f"/events/{event_id}/judge/{arena_id}", status_code=303)
+
+
+@router.post("/{event_id}/judge/{arena_id}/reorder")
+async def action_reorder_queue(
+    event_id: str, arena_id: str, match_id: list[str] = Form(...), user: User = Depends(require_user), db: AsyncSession = Depends(get_db)
+):
+    """Drag-and-drop reorder of the Up Next list - match_id is that list's new order. The Load
+    In match (if any) isn't part of the dragged list, so it keeps position 0 and the reordered
+    matches are placed right after it."""
+    next_match = await _next_up_match_for_arena(db, arena_id)
+    live_match = await _currently_live_match_for_arena(db, arena_id)
+    start_index = 1 if (next_match and not live_match) else 0
+    result = await db.execute(select(Match).where(Match.arena_id == arena_id, Match.state.in_(QUEUED_STATES)))
+    matches_by_id = {m.id: m for m in result.scalars().all()}
+    skip_id = next_match.id if (next_match and not live_match) else None
+    for i, mid in enumerate(match_id):
+        m = matches_by_id.get(mid)
+        if m and m.id != skip_id:
+            m.queue_position = start_index + i
+    await db.commit()
+    return RedirectResponse(url=f"/events/{event_id}/judge/{arena_id}", status_code=303)
 
 
 @router.get("/{event_id}/judge/{arena_id}/live")

@@ -6,6 +6,8 @@
 <p><a href="/events/{{ event.id }}/judge" class="muted">&larr; Change arena</a></p>
 <h1>{{ arena.name }}</h1>
 
+{% macro colored_matchup(participants) %}{% for p in participants %}{% if p.robot_id in ineligible_robot_ids %}<span class="robot-name-ineligible">{{ p.robot.name }}</span>{% elif not p.ready %}<span class="robot-name-not-ready">{{ p.robot.name }}</span>{% else %}{{ p.robot.name }}{% endif %}{% if not loop.last %} <span class="muted">vs</span> {% endif %}{% endfor %}{% endmacro %}
+
 <div id="judge-console-body">
 {% if last_match %}
 <div class="card">
@@ -61,20 +63,20 @@
 </div>
 {% elif next_match %}
 <div class="card">
-  <h3 style="margin-top:0">Next up</h3>
-  <div class="matchup">
-    {% for p in next_match.participants %}{{ p.robot.name }}{% if not loop.last %} <span class="muted">vs</span> {% endif %}{% endfor %}
-  </div>
+  <h3 style="margin-top:0">Load In</h3>
+  <div class="matchup">{{ colored_matchup(next_match.participants) }}</div>
   {% set all_ready = next_match.participants|selectattr('ready')|list|length == next_match.participants|length %}
+  {% set ineligible_here = next_match.participants|selectattr('robot_id', 'in', ineligible_robot_ids)|list %}
   <p class="muted" style="text-align:center; font-size:.85rem;">Each robot confirms ready before the timer can start.</p>
   <div class="btn-grid">
     {% for p in next_match.participants %}
     <form method="post" action="/events/{{ event.id }}/judge/{{ arena.id }}/ready"><input type="hidden" name="robot_id" value="{{ p.robot.id }}"><button class="{{ 'btn-success' if p.ready else 'btn-outline' }}" style="width:100%">{{ p.robot.name }}: {{ 'Ready' if p.ready else 'Not Ready' }}</button></form>
     {% endfor %}
   </div>
-  {% if next_match_ineligible_robots %}
-  <p style="text-align:center; margin-top:1rem;"><span class="weight-over">Not eligible to fight: {{ next_match_ineligible_robots|join(', ') }}</span><br><span class="muted" style="font-size:.85rem;">must pass weigh-in and safety inspection first</span></p>
-  {% elif all_ready %}
+  {% if ineligible_here %}
+  <p style="text-align:center; margin-top:1rem;"><span class="weight-over">⚠ Not eligible: {{ ineligible_here|map(attribute='robot.name')|join(', ') }}</span><br><span class="muted" style="font-size:.85rem;">hasn't passed weigh-in/safety inspection - starting anyway is a judge override</span></p>
+  {% endif %}
+  {% if all_ready %}
   <form method="post" action="/events/{{ event.id }}/judge/{{ arena.id }}/start" style="margin-top:1rem;"><button class="btn-success" style="width:100%">Start Match Timer</button></form>
   {% else %}
   <p class="muted" style="text-align:center; margin-top:1rem;">Waiting for all robots to confirm ready.</p>
@@ -95,10 +97,11 @@
 {% if upcoming_matches %}
 <div class="card">
   <h3 style="margin-top:0">Up next</h3>
-  <div style="display:flex; flex-direction:column; gap:.75rem; max-height:60vh; overflow-y:auto;">
+  <p class="muted" style="font-size:.8rem; margin-top:-.5rem;">Click a match to load it in next. Drag to reorder.</p>
+  <div id="up-next-list" data-load-in-url="/events/{{ event.id }}/judge/{{ arena.id }}/load-in" data-reorder-url="/events/{{ event.id }}/judge/{{ arena.id }}/reorder" style="display:flex; flex-direction:column; gap:.25rem; max-height:60vh; overflow-y:auto;">
     {% for m in upcoming_matches %}
-    <div style="border-top:1px solid var(--border); padding-top:.75rem;">
-      <div class="matchup" style="font-size:1rem">{% for p in m.participants %}{{ p.robot.name }}{% if not loop.last %} <span class="muted">vs</span> {% endif %}{% endfor %}</div>
+    <div class="up-next-item" draggable="true" data-match-id="{{ m.id }}">
+      <div class="matchup" style="font-size:1rem">{{ colored_matchup(m.participants) }}</div>
       {% if m.round_label %}<p class="muted" style="text-align:center; margin:.25rem 0 0; font-size:.85rem;">{{ m.round_label }}</p>{% endif %}
     </div>
     {% endfor %}
