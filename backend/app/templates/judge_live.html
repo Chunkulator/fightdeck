@@ -32,10 +32,6 @@
       <form method="post" action="/events/{{ event.id }}/judge/{{ arena.id }}/resume"><button class="btn-success">Resume</button></form>
       {% endif %}
     </div>
-    <p class="muted" style="text-align:center; font-size:.85rem;">
-      {% if blocking_countdown %}A KO countdown is running — time running out won't auto-advance to a decision until it clears.
-      {% else %}When this reaches 0 with no KO countdown running, it'll move straight to the judges' decision.{% endif %}
-    </p>
     <form id="time-expire-form" method="post" action="/events/{{ event.id }}/judge/{{ arena.id }}/time-expire" style="display:none"></form>
     {% endif %}
 
