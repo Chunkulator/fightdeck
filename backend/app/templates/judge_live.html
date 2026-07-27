@@ -8,8 +8,7 @@
 
 <div id="judge-console-body">
   <div class="card" id="match-card">
-    <h3 style="margin-top:0">On now</h3>
-    <div class="matchup">
+    <div class="matchup" style="margin-top:0">
       {% for p in match.participants %}{{ p.robot.name }}{% if not loop.last %} <span class="muted">vs</span> {% endif %}{% endfor %}
     </div>
     <p style="text-align:center">
@@ -32,17 +31,11 @@
       {% elif match.state == 'paused' %}
       <form method="post" action="/events/{{ event.id }}/judge/{{ arena.id }}/resume"><button class="btn-success">Resume</button></form>
       {% endif %}
-      <button type="button" class="btn-outline" onclick="toggleCancelConfirm()">Cancel Fight</button>
-      <form method="post" action="/events/{{ event.id }}/judge/{{ arena.id }}/cancel" style="display:inline;">
-        <button type="submit" id="cancel-confirm-btn" class="btn-danger" style="display:none;">Confirm</button>
-      </form>
     </div>
-    {% if match.state == 'active' %}
-      <p class="muted" style="text-align:center; font-size:.85rem;">
-        {% if blocking_countdown %}A KO countdown is running — time running out won't auto-advance to a decision until it clears.
-        {% else %}When this reaches 0 with no KO countdown running, it'll move straight to the judges' decision.{% endif %}
-      </p>
-    {% endif %}
+    <p class="muted" style="text-align:center; font-size:.85rem;">
+      {% if blocking_countdown %}A KO countdown is running — time running out won't auto-advance to a decision until it clears.
+      {% else %}When this reaches 0 with no KO countdown running, it'll move straight to the judges' decision.{% endif %}
+    </p>
     <form id="time-expire-form" method="post" action="/events/{{ event.id }}/judge/{{ arena.id }}/time-expire" style="display:none"></form>
     {% endif %}
 
