@@ -2,7 +2,11 @@
 {% block title %}My Leagues{% endblock %}
 {% block content %}
 <h1>League</h1>
+{% if blocking_league_id %}
+<p class="muted">You're already EO of <a href="/league/{{ blocking_league_id }}">a league</a> — resign that role first if you want to start a new one.</p>
+{% else %}
 <p><a href="/league/new" class="btn btn-success">+ Create a league</a></p>
+{% endif %}
 <div class="nav-grid">
   {% for l in leagues %}
   <a class="nav-card" href="/league/{{ l.id }}" style="flex-direction:column; gap:.5rem;">

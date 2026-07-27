@@ -40,7 +40,10 @@ async def my_leagues(request: Request, user: User = Depends(require_user), db: A
     if league_ids:
         result = await db.execute(select(League).where(League.id.in_(league_ids)))
         leagues = result.scalars().all()
-    return templates.TemplateResponse(request, "leagues_list.html", {"user": user, "leagues": leagues})
+    blocking_league_id = await get_eo_league_id(db, user.id)
+    return templates.TemplateResponse(
+        request, "leagues_list.html", {"user": user, "leagues": leagues, "blocking_league_id": blocking_league_id}
+    )
 
 
 @router.get("/new")
