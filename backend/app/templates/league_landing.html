@@ -1,10 +1,23 @@
 {% extends "base.html" %}
 {% block title %}{{ league.name }}{% endblock %}
 {% block content %}
-<h1>{{ league.name }}</h1>
+<div class="upload-row">
+  {% if league.logo_url %}<img class="logo-thumb" src="{{ league.logo_url }}" alt="{{ league.name }} logo">{% endif %}
+  <h1 style="margin:0">{{ league.name }}</h1>
+</div>
 
 {% if request.query_params.get('error') == 'not_authorized' %}
 <div class="error-banner">You need the EO role in this league to see that.</div>
+{% endif %}
+{% if request.query_params.get('error') == 'bad_upload' %}
+<div class="error-banner">That file couldn't be uploaded — use a PNG/JPEG/WEBP/GIF under 5MB.</div>
+{% endif %}
+
+{% if is_eo %}
+<form method="post" action="/league/{{ league.id }}/logo" enctype="multipart/form-data" class="upload-row" style="margin-top:1rem">
+  <input type="file" name="logo" accept="image/png,image/jpeg,image/webp,image/gif" required>
+  <button class="btn-outline">{{ 'Change logo' if league.logo_url else 'Upload logo' }}</button>
+</form>
 {% endif %}
 
 {% if user %}

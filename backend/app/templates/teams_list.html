@@ -4,7 +4,10 @@
 <h1>Team</h1>
 <div class="nav-grid">
   {% for t in teams %}
-  <a class="nav-card" href="/team/{{ t.id }}">{{ t.name }}</a>
+  <a class="nav-card" href="/team/{{ t.id }}" style="flex-direction:column; gap:.5rem;">
+    {% if t.logo_url %}<img class="logo-thumb" src="{{ t.logo_url }}" alt="">{% endif %}
+    {{ t.name }}
+  </a>
   {% endfor %}
 </div>
 {% if not teams %}<p class="muted">You're not a member of any team yet.</p>{% endif %}

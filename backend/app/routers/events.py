@@ -5,7 +5,7 @@ View tab), but which other tabs are visible depends on the viewer's league-wide 
 whether any of their teams have a robot entered here (-> Compete). See
 docs/ARCHITECTURE.md #4 and #14.
 """
-from fastapi import APIRouter, Depends, Form, Request
+from fastapi import APIRouter, Depends, File, Form, Request, UploadFile
 from fastapi.responses import RedirectResponse
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -13,6 +13,7 @@ from sqlalchemy.orm import selectinload
 
 from app.core.auth import get_current_user, get_league_capabilities, require_user
 from app.core.database import get_db
+from app.core.storage import InvalidImageUpload, delete_image_upload, save_image_upload
 from app.core.templating import templates
 from app.models import (
     Arena,
@@ -145,6 +146,24 @@ async def move_match(event_id: str, match_id: str, direction: str = Form(...), u
 async def set_entry_status(event_id: str, entry_id: str, status: str = Form(...), user: User = Depends(require_user), db: AsyncSession = Depends(get_db)):
     entry = await db.get(Entry, entry_id)
     entry.status = status
+    await db.commit()
+    return RedirectResponse(url=f"/events/{event_id}/eo", status_code=303)
+
+
+@router.post("/{event_id}/eo/image")
+async def upload_event_image(
+    event_id: str, image: UploadFile = File(...), user: User = Depends(require_user), db: AsyncSession = Depends(get_db)
+):
+    event = await db.get(Event, event_id)
+    ctx = await _viewer_context(db, user, event)
+    if not (ctx["is_eo"] or ctx["is_admin"]):
+        return RedirectResponse(url=f"/events/{event_id}?error=not_authorized")
+    try:
+        url = await save_image_upload(image, "events")
+    except InvalidImageUpload:
+        return RedirectResponse(url=f"/events/{event_id}/eo?error=bad_upload", status_code=303)
+    delete_image_upload(event.image_url)
+    event.image_url = url
     await db.commit()
     return RedirectResponse(url=f"/events/{event_id}/eo", status_code=303)
 

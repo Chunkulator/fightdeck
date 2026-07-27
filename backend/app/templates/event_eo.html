@@ -6,6 +6,16 @@
 
 <h1>{{ event.name }} — EO</h1>
 
+{% if request.query_params.get('error') == 'bad_upload' %}
+<div class="error-banner">That file couldn't be uploaded — use a PNG/JPEG/WEBP/GIF under 5MB.</div>
+{% endif %}
+
+{% if event.image_url %}<img class="banner-img" src="{{ event.image_url }}" alt="{{ event.name }}">{% endif %}
+<form method="post" action="/events/{{ event.id }}/eo/image" enctype="multipart/form-data" class="upload-row" style="margin-bottom:1.5rem">
+  <input type="file" name="image" accept="image/png,image/jpeg,image/webp,image/gif" required>
+  <button class="btn-outline">{{ 'Change event image' if event.image_url else 'Upload event image' }}</button>
+</form>
+
 <h2>Arena queues</h2>
 <div class="grid-2">
   {% for arena in arenas %}

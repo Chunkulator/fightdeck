@@ -1,5 +1,5 @@
 """Team landing page: manage robots, enter events. Each team has a unique URL."""
-from fastapi import APIRouter, Depends, Form, Request
+from fastapi import APIRouter, Depends, File, Form, Request, UploadFile
 from fastapi.responses import RedirectResponse
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
@@ -8,6 +8,7 @@ from sqlalchemy.orm import selectinload
 
 from app.core.auth import require_user
 from app.core.database import get_db
+from app.core.storage import InvalidImageUpload, delete_image_upload, save_image_upload
 from app.core.templating import templates
 from app.models import Entry, Robot, Team, TeamMember, User, WeightClass
 
@@ -40,6 +41,21 @@ async def team_landing(request: Request, team_id: str, user: User = Depends(requ
         "team_landing.html",
         {"user": user, "team": team, "robots": robots, "entries_by_robot": entries_by_robot, "weight_classes": weight_classes},
     )
+
+
+@router.post("/{team_id}/logo")
+async def upload_team_logo(
+    team_id: str, logo: UploadFile = File(...), user: User = Depends(require_user), db: AsyncSession = Depends(get_db)
+):
+    team = await db.get(Team, team_id)
+    try:
+        url = await save_image_upload(logo, "teams")
+    except InvalidImageUpload:
+        return RedirectResponse(url=f"/team/{team_id}?error=bad_upload", status_code=303)
+    delete_image_upload(team.logo_url)
+    team.logo_url = url
+    await db.commit()
+    return RedirectResponse(url=f"/team/{team_id}", status_code=303)
 
 
 @router.post("/{team_id}/robots")
@@ -75,6 +91,21 @@ async def edit_robot(
     robot.weight_class_label = weight_class_label
     robot.locomotion_type = locomotion_type
     robot.description = description
+    await db.commit()
+    return RedirectResponse(url=f"/team/{team_id}", status_code=303)
+
+
+@router.post("/{team_id}/robots/{robot_id}/photo")
+async def upload_robot_photo(
+    team_id: str, robot_id: str, photo: UploadFile = File(...), user: User = Depends(require_user), db: AsyncSession = Depends(get_db)
+):
+    robot = await db.get(Robot, robot_id)
+    try:
+        url = await save_image_upload(photo, "robots")
+    except InvalidImageUpload:
+        return RedirectResponse(url=f"/team/{team_id}?error=bad_upload", status_code=303)
+    delete_image_upload(robot.photo_url)
+    robot.photo_url = url
     await db.commit()
     return RedirectResponse(url=f"/team/{team_id}", status_code=303)
 

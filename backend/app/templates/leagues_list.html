@@ -2,9 +2,13 @@
 {% block title %}My Leagues{% endblock %}
 {% block content %}
 <h1>League</h1>
+<p><a href="/league/new" class="btn btn-success">+ Create a league</a></p>
 <div class="nav-grid">
   {% for l in leagues %}
-  <a class="nav-card" href="/league/{{ l.id }}">{{ l.name }}</a>
+  <a class="nav-card" href="/league/{{ l.id }}" style="flex-direction:column; gap:.5rem;">
+    {% if l.logo_url %}<img class="logo-thumb" src="{{ l.logo_url }}" alt="">{% endif %}
+    {{ l.name }}
+  </a>
   {% endfor %}
 </div>
 {% if not leagues %}<p class="muted">You don't hold a role in any league yet.</p>{% endif %}

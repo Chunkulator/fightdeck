@@ -55,6 +55,7 @@ class League(Base):
     name: Mapped[str] = mapped_column(String)
     weight_display_unit: Mapped[str] = mapped_column(String, default="g")  # g | kg | lb
     leaderboard_strategy: Mapped[str] = mapped_column(String, default="none")  # none|points|elo|trueskill|bradley_terry
+    logo_url: Mapped[str | None] = mapped_column(String, nullable=True)
 
     events: Mapped[list["Event"]] = relationship(back_populates="league")
     teams: Mapped[list["Team"]] = relationship(back_populates="league")
@@ -127,6 +128,7 @@ class Event(Base):
     # substring filter for "events near me" for now, not real geocoding/distance search
     start_date: Mapped[datetime] = mapped_column()
     end_date: Mapped[datetime] = mapped_column()
+    image_url: Mapped[str | None] = mapped_column(String, nullable=True)
 
     league: Mapped["League"] = relationship(back_populates="events")
     weight_classes: Mapped[list["WeightClass"]] = relationship(back_populates="event")

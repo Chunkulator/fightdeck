@@ -2,12 +2,31 @@
 {% block title %}{{ team.name }}{% endblock %}
 {% block content %}
 <p><a href="/team" class="muted">&larr; My teams</a></p>
-<h1>{{ team.name }}</h1>
+<div class="upload-row">
+  {% if team.logo_url %}<img class="logo-thumb" src="{{ team.logo_url }}" alt="{{ team.name }} logo">{% endif %}
+  <h1 style="margin:0">{{ team.name }}</h1>
+</div>
+
+{% if request.query_params.get('error') == 'bad_upload' %}
+<div class="error-banner">That file couldn't be uploaded — use a PNG/JPEG/WEBP/GIF under 5MB.</div>
+{% endif %}
+
+<form method="post" action="/team/{{ team.id }}/logo" enctype="multipart/form-data" class="upload-row" style="margin-top:1rem">
+  <input type="file" name="logo" accept="image/png,image/jpeg,image/webp,image/gif" required>
+  <button class="btn-outline">{{ 'Change team logo' if team.logo_url else 'Upload team logo' }}</button>
+</form>
 
 {% for robot in robots %}
 <div class="card">
-  <h3>{{ robot.name }} <span class="muted">· {{ robot.weight_class_label }} · {{ robot.locomotion_type }}</span></h3>
+  <div class="upload-row">
+    {% if robot.photo_url %}<img class="avatar-thumb" src="{{ robot.photo_url }}" alt="{{ robot.name }}">{% endif %}
+    <h3 style="margin:0">{{ robot.name }} <span class="muted">· {{ robot.weight_class_label }} · {{ robot.locomotion_type }}</span></h3>
+  </div>
   {% if robot.description %}<p class="muted">{{ robot.description }}</p>{% endif %}
+  <form method="post" action="/team/{{ team.id }}/robots/{{ robot.id }}/photo" enctype="multipart/form-data" class="upload-row" style="margin-top:.5rem">
+    <input type="file" name="photo" accept="image/png,image/jpeg,image/webp,image/gif" required>
+    <button class="btn-outline">{{ 'Change photo' if robot.photo_url else 'Upload photo' }}</button>
+  </form>
 
   <p>Entries:</p>
   <ul>

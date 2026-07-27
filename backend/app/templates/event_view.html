@@ -5,6 +5,7 @@
 {% include "partials/event_tabs.html" %}
 
 <h1>{{ event.name }}</h1>
+{% if event.image_url %}<img class="banner-img" src="{{ event.image_url }}" alt="{{ event.name }}">{% endif %}
 <p class="muted">Public live view — no login needed.</p>
 
 <h2>Arenas</h2>
