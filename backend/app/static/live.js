@@ -7,12 +7,92 @@ function toggleCancelConfirm() {
   btn.style.display = btn.style.display === "none" ? "inline-block" : "none";
 }
 
+// Pages with a #judge-console-body zone (the judge console) patch just that zone in place
+// instead of a full page reload/navigation - avoids the visible reflow/glitch a real
+// navigation causes on mobile every time a judge toggles a KO/release timer, pauses, etc.
+// Every other page (event hub tabs, etc.) still just does a full reload on a live update -
+// they don't have this zone, so applyFreshHtml's fallback covers them.
+let _tickIntervals = [];
+
+// Any form submit - whether a native navigation (queue view) or AJAX-intercepted (live view,
+// see below) - already means we're about to have fresh state one way or another (a real
+// navigation, or our own fetch's response). Suppress the WS ping's own reload/refresh for a
+// few seconds after any submit so it can't race a native form's in-flight redirect: e.g.
+// clicking "Start Match Timer" POSTs and the browser is mid-navigation to the live view when
+// the resulting broadcast arrives on this (about to be replaced) page's WebSocket - without
+// this guard, that ping's location.reload() could win the race and strand the judge back on
+// the queue view instead of following the server's redirect to the live view.
+let _suppressLiveUpdatesUntil = 0;
+document.addEventListener("submit", () => {
+  _suppressLiveUpdatesUntil = Date.now() + 3000;
+});
+
+function stopTickers() {
+  _tickIntervals.forEach((id) => clearInterval(id));
+  _tickIntervals = [];
+}
+
+function initTickers() {
+  stopTickers();
+  tickClock();
+  tickCountdown();
+  tickReleaseTimers();
+  tickPrematch();
+}
+
+function applyFreshHtml(html) {
+  const zone = document.getElementById("judge-console-body");
+  if (!zone) {
+    location.reload();
+    return;
+  }
+  const fresh = new DOMParser().parseFromString(html, "text/html").getElementById("judge-console-body");
+  if (!fresh) {
+    location.reload();
+    return;
+  }
+  zone.innerHTML = fresh.innerHTML;
+  initTickers();
+}
+
+async function refreshDynamicZone() {
+  try {
+    const resp = await fetch(location.href, { credentials: "same-origin", cache: "no-store" });
+    applyFreshHtml(await resp.text());
+  } catch {
+    location.reload();
+  }
+}
+
+// Delegated so it keeps working after applyFreshHtml swaps in new form elements - only takes
+// over forms inside the patchable zone; forms elsewhere (other pages) submit/navigate normally.
+document.addEventListener("submit", async (e) => {
+  const zone = document.getElementById("judge-console-body");
+  if (!zone || !zone.contains(e.target)) return;
+  e.preventDefault();
+  const form = e.target;
+  try {
+    const resp = await fetch(form.getAttribute("action"), {
+      method: (form.getAttribute("method") || "POST").toUpperCase(),
+      body: new FormData(form),
+      credentials: "same-origin",
+    });
+    applyFreshHtml(await resp.text());
+  } catch {
+    location.reload();
+  }
+});
+
 function connectLive(channel) {
   const proto = location.protocol === "https:" ? "wss:" : "ws:";
   const ws = new WebSocket(`${proto}//${location.host}/ws/${channel}`);
   ws.onmessage = () => {
-    // simplest-robust approach for the v1 demo: any live update just reloads the page.
-    location.reload();
+    if (Date.now() < _suppressLiveUpdatesUntil) return;
+    if (document.getElementById("judge-console-body")) {
+      refreshDynamicZone();
+    } else {
+      location.reload();
+    }
   };
   ws.onclose = () => {
     setTimeout(() => connectLive(channel), 2000);
@@ -20,10 +100,10 @@ function connectLive(channel) {
 }
 
 // Main match clock. Auto-advances to the judges' decision when it hits zero, unless a KO
-// countdown was blocking at page-load time - if one resolves while this page is open, that
-// happens via a full page reload (the KO countdown's own form submit below), which re-renders
-// this element fresh with an up-to-date "blocking" flag, so a static read here is enough.
-(function tickClock() {
+// countdown was blocking at page-load time - if one resolves while this page is open, the
+// resulting DOM patch (see applyFreshHtml) re-renders this element fresh with an up-to-date
+// "blocking" flag, so a static read here is enough.
+function tickClock() {
   const el = document.getElementById("clock");
   if (!el) return;
   let remaining = parseInt(el.dataset.remaining, 10);
@@ -43,23 +123,24 @@ function connectLive(channel) {
     if (remaining <= 0 && !blocking && !submitted && timeExpireForm) {
       submitted = true;
       clearInterval(interval);
-      timeExpireForm.submit();
+      timeExpireForm.requestSubmit ? timeExpireForm.requestSubmit() : timeExpireForm.submit();
     }
   }, 1000);
-})();
+  _tickIntervals.push(interval);
+}
 
 // KO countdown - one shared match-level clock, driven off match-elapsed-time server-side (see
 // match_state.py). It only ticks client-side while the match is actually running; if the match
 // is paused, the server-computed remaining value is already frozen, so there's nothing to tick -
-// any pause/resume flips this page via a full reload anyway (see connectLive), which re-renders
-// a fresh value. Every "Counting" button shows the same value, so all .countdown-suffix elements
-// just get updated together each tick, and it auto-resolves (submits the hidden form) at zero.
-(function tickCountdown() {
+// any pause/resume patches this page (see applyFreshHtml), which re-renders a fresh value.
+// Every "Counting" button shows the same value, so all .countdown-suffix elements just get
+// updated together each tick, and it auto-resolves (submits the hidden form) at zero.
+function tickCountdown() {
   const el = document.getElementById("countdown-clock");
   if (!el) return;
   let remaining = parseInt(el.dataset.remaining, 10);
   if (Number.isNaN(remaining)) return; // no countdown active right now
-  if (el.dataset.running !== "1") return; // match is paused - stay frozen until reload
+  if (el.dataset.running !== "1") return; // match is paused - stay frozen until the next patch
 
   const resolveForm = document.getElementById("countdown-resolve-form");
   const suffixEls = document.querySelectorAll(".countdown-suffix");
@@ -72,23 +153,24 @@ function connectLive(channel) {
     if (remaining <= 0 && !submitted && resolveForm) {
       submitted = true;
       clearInterval(interval);
-      resolveForm.submit();
+      resolveForm.requestSubmit ? resolveForm.requestSubmit() : resolveForm.submit();
     }
   }, 1000);
-})();
+  _tickIntervals.push(interval);
+}
 
 // Release timers run independently per robot (each .release-suffix carries its own starting
 // value), also driven off match-elapsed-time server-side. They count down and hold at 0 - no
 // resolve step, no disappearing, just sits at zero until the judge clicks the button again to
 // reset it. Reuses the main clock's "running" flag: same reasoning as tickCountdown above -
-// while paused the server-rendered value is already frozen, and any pause/resume reloads the
+// while paused the server-rendered value is already frozen, and any pause/resume patches the
 // page fresh anyway.
-(function tickReleaseTimers() {
+function tickReleaseTimers() {
   const els = document.querySelectorAll(".release-suffix");
   if (!els.length) return;
   const clockEl = document.getElementById("clock");
   if (clockEl && clockEl.dataset.running !== "1") return;
-  setInterval(() => {
+  const interval = setInterval(() => {
     els.forEach((el) => {
       let remaining = parseInt(el.dataset.remaining, 10);
       if (remaining > 0) remaining -= 1;
@@ -96,11 +178,12 @@ function connectLive(channel) {
       el.textContent = remaining;
     });
   }, 1000);
-})();
+  _tickIntervals.push(interval);
+}
 
 // Pre-match "3, 2, 1, fight" beat. Counts down the seconds, shows "FIGHT!" for one more beat,
 // then auto-submits to actually start the match clock.
-(function tickPrematch() {
+function tickPrematch() {
   const el = document.getElementById("prematch-countdown");
   if (!el) return;
   let remaining = parseInt(el.dataset.remaining, 10);
@@ -116,7 +199,10 @@ function connectLive(channel) {
     } else if (!submitted && form) {
       submitted = true;
       clearInterval(interval);
-      form.submit();
+      form.requestSubmit ? form.requestSubmit() : form.submit();
     }
   }, 1000);
-})();
+  _tickIntervals.push(interval);
+}
+
+initTickers();

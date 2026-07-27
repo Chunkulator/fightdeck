@@ -295,19 +295,67 @@ async def cycle_inspection_status(
 
 
 # ---------------------------------------------------------------- Judge tab
+#
+# The judge console has two distinct modes, each its own page:
+#   - the queue view (judge_console/judge_queue.html) - awaiting-decision matches, the
+#     next-to-start or currently-live match as one tile, and the rest of the queue behind it.
+#   - the live view (judge_live, judge_live.html) - the single currently-live match's timer and
+#     controls (KO/release/tap-out/pause). A match is "live" while state is one of
+#     countdown/active/paused; everything else belongs to the queue view.
+# Action routes below mostly redirect straight to the live view regardless of whether the
+# action actually keeps the match live - judge_live itself redirects back to the queue view
+# whenever there's no longer a live match, so that one rule handles every "the fight just ended"
+# transition (cancel, KO resolving to a decision, time running out, etc.) uniformly.
+
+
+LIVE_STATES = ["countdown", "active", "paused"]
+QUEUED_STATES = ["scheduled", "loading"]
 
 
 async def _live_match_for_arena(db: AsyncSession, arena_id: str) -> Match | None:
-    """The match to show full timer/controls for - explicitly excludes awaiting_decision, since
-    the arena is freed for the next match the moment a fight ends (docs/ARCHITECTURE.md #6);
-    a pending decision doesn't block the next match from starting here."""
+    """The match currently occupying the arena for action purposes - covers both "queued, being
+    readied" and "actually live" states, since at most one such match exists per arena at a
+    time and POST actions don't need to distinguish (each action only makes sense in one state
+    or the other anyway)."""
     result = await db.execute(
         select(Match)
-        .where(Match.arena_id == arena_id, Match.state.in_(["scheduled", "loading", "countdown", "active", "paused"]))
+        .where(Match.arena_id == arena_id, Match.state.in_(QUEUED_STATES + LIVE_STATES))
         .options(selectinload(Match.participants).selectinload(MatchParticipant.robot))
         .order_by(Match.queue_position)
     )
     return result.scalars().first()
+
+
+async def _currently_live_match_for_arena(db: AsyncSession, arena_id: str) -> Match | None:
+    result = await db.execute(
+        select(Match)
+        .where(Match.arena_id == arena_id, Match.state.in_(LIVE_STATES))
+        .options(selectinload(Match.participants).selectinload(MatchParticipant.robot))
+        .order_by(Match.queue_position)
+    )
+    return result.scalars().first()
+
+
+async def _next_up_match_for_arena(db: AsyncSession, arena_id: str) -> Match | None:
+    result = await db.execute(
+        select(Match)
+        .where(Match.arena_id == arena_id, Match.state.in_(QUEUED_STATES))
+        .options(selectinload(Match.participants).selectinload(MatchParticipant.robot))
+        .order_by(Match.queue_position)
+    )
+    return result.scalars().first()
+
+
+async def _upcoming_matches_for_arena(db: AsyncSession, arena_id: str, exclude_id: str | None) -> list[Match]:
+    """The rest of the queue behind whichever match is shown as the live-or-next-up tile -
+    read-only preview tiles, not yet interactive."""
+    result = await db.execute(
+        select(Match)
+        .where(Match.arena_id == arena_id, Match.state.in_(QUEUED_STATES))
+        .options(selectinload(Match.participants).selectinload(MatchParticipant.robot))
+        .order_by(Match.queue_position)
+    )
+    return [m for m in result.scalars().all() if m.id != exclude_id]
 
 
 async def _awaiting_decision_matches_for_arena(db: AsyncSession, arena_id: str) -> list[Match]:
@@ -344,41 +392,66 @@ async def judge_arena_picker(request: Request, event_id: str, user: User = Depen
 
 @router.get("/{event_id}/judge/{arena_id}")
 async def judge_console(request: Request, event_id: str, arena_id: str, user: User = Depends(require_user), db: AsyncSession = Depends(get_db)):
+    """Queue view: awaiting-decision matches, then one tile that's either the currently-live
+    match (click through to the live view) or the next match to ready up and start, then the
+    rest of the queue as read-only preview tiles."""
     event = await db.get(Event, event_id)
     ctx = await _viewer_context(db, user, event)
     if not ctx["is_judge"]:
         return RedirectResponse(url=f"/events/{event_id}?error=not_authorized")
     arena = await db.get(Arena, arena_id)
-    match = await _live_match_for_arena(db, arena_id)
+    live_match = await _currently_live_match_for_arena(db, arena_id)
+    next_match = None if live_match else await _next_up_match_for_arena(db, arena_id)
+    upcoming_matches = await _upcoming_matches_for_arena(db, arena_id, exclude_id=next_match.id if next_match else None)
     awaiting_matches = await _awaiting_decision_matches_for_arena(db, arena_id)
     last_match = await _last_completed_match_for_arena(db, arena_id)
-    clock = match_state.current_clock_seconds(match) if match else None
-    # pre-match "3,2,1,fight" beat only - still wall-clock (see match_state module docstring)
-    countdown_kind = match.active_countdown_kind if match else None
-    countdown_remaining = match_state.countdown_remaining_seconds(match) if match else None
-    if countdown_remaining is None:
-        countdown_kind = None  # window elapsed (or nothing ever started) - nothing to show
-    # KO countdown is match-clock-driven, tracked separately from the pre-match beat above
-    ko_remaining = match_state.ko_countdown_remaining_seconds(match) if match else None
-    blocking_countdown = match_state.is_blocking_countdown_active(match) if match else False
-    release_remaining_by_robot = {}
-    if match:
-        release_remaining_by_robot = {
-            p.robot_id: match_state.release_timer_remaining(match, p) for p in match.participants
-        }
     return templates.TemplateResponse(
         request,
-        "judge_console.html",
+        "judge_queue.html",
+        {
+            "user": user,
+            "event": event,
+            "arena": arena,
+            "live_match": live_match,
+            "next_match": next_match,
+            "upcoming_matches": upcoming_matches,
+            "awaiting_matches": awaiting_matches,
+            "last_match": last_match,
+            **ctx,
+        },
+    )
+
+
+@router.get("/{event_id}/judge/{arena_id}/live")
+async def judge_live(request: Request, event_id: str, arena_id: str, user: User = Depends(require_user), db: AsyncSession = Depends(get_db)):
+    """Live view: the single currently-live match's timer and controls. Redirects back to the
+    queue view if there's no live match right now - the one rule every action route below
+    relies on to land back on the queue view once a match stops being live, for whatever
+    reason (cancelled, KO'd, timed out, ...)."""
+    event = await db.get(Event, event_id)
+    ctx = await _viewer_context(db, user, event)
+    if not ctx["is_judge"]:
+        return RedirectResponse(url=f"/events/{event_id}?error=not_authorized")
+    arena = await db.get(Arena, arena_id)
+    match = await _currently_live_match_for_arena(db, arena_id)
+    if not match:
+        return RedirectResponse(url=f"/events/{event_id}/judge/{arena_id}", status_code=303)
+    clock = match_state.current_clock_seconds(match)
+    # pre-match "3,2,1,fight" beat only - still wall-clock (see match_state module docstring)
+    countdown_remaining = match_state.countdown_remaining_seconds(match)
+    ko_remaining = match_state.ko_countdown_remaining_seconds(match)
+    blocking_countdown = match_state.is_blocking_countdown_active(match)
+    release_remaining_by_robot = {p.robot_id: match_state.release_timer_remaining(match, p) for p in match.participants}
+    return templates.TemplateResponse(
+        request,
+        "judge_live.html",
         {
             "user": user,
             "event": event,
             "arena": arena,
             "match": match,
-            "awaiting_matches": awaiting_matches,
-            "last_match": last_match,
             "clock": clock,
             "blocking_countdown": blocking_countdown,
-            "countdown_kind": countdown_kind,
             "countdown_remaining": countdown_remaining,
             "ko_remaining": ko_remaining,
             "release_remaining_by_robot": release_remaining_by_robot,
@@ -390,11 +463,12 @@ async def judge_console(request: Request, event_id: str, arena_id: str, user: Us
 @router.post("/{event_id}/judge/{arena_id}/start")
 async def action_start(event_id: str, arena_id: str, user: User = Depends(require_user), db: AsyncSession = Depends(get_db)):
     """Begins the "3, 2, 1, fight" beat - the match clock itself starts once that resolves
-    (see action_start_confirm)."""
+    (see action_start_confirm). Always redirects to the live view: if this no-ops (not everyone
+    ready), judge_live's own "redirect if not live" rule just bounces straight back."""
     match = await _live_match_for_arena(db, arena_id)
     if match:
         await match_state.begin_pre_match_countdown(db, match, user.id)
-    return RedirectResponse(url=f"/events/{event_id}/judge/{arena_id}", status_code=303)
+    return RedirectResponse(url=f"/events/{event_id}/judge/{arena_id}/live", status_code=303)
 
 
 @router.post("/{event_id}/judge/{arena_id}/start/confirm")
@@ -403,7 +477,7 @@ async def action_start_confirm(event_id: str, arena_id: str, user: User = Depend
     match = await _live_match_for_arena(db, arena_id)
     if match and match.state == "countdown":
         await match_state.start_timer(db, match, user.id)
-    return RedirectResponse(url=f"/events/{event_id}/judge/{arena_id}", status_code=303)
+    return RedirectResponse(url=f"/events/{event_id}/judge/{arena_id}/live", status_code=303)
 
 
 @router.post("/{event_id}/judge/{arena_id}/ready")
@@ -421,7 +495,7 @@ async def action_pause(event_id: str, arena_id: str, reason: str = Form(...), us
     match = await _live_match_for_arena(db, arena_id)
     if match:
         await match_state.pause_timer(db, match, reason, user.id)
-    return RedirectResponse(url=f"/events/{event_id}/judge/{arena_id}", status_code=303)
+    return RedirectResponse(url=f"/events/{event_id}/judge/{arena_id}/live", status_code=303)
 
 
 @router.post("/{event_id}/judge/{arena_id}/resume")
@@ -429,12 +503,15 @@ async def action_resume(event_id: str, arena_id: str, user: User = Depends(requi
     match = await _live_match_for_arena(db, arena_id)
     if match:
         await match_state.resume_timer(db, match, user.id)
-    return RedirectResponse(url=f"/events/{event_id}/judge/{arena_id}", status_code=303)
+    return RedirectResponse(url=f"/events/{event_id}/judge/{arena_id}/live", status_code=303)
 
 
 @router.post("/{event_id}/judge/{arena_id}/cancel")
 async def action_cancel(event_id: str, arena_id: str, user: User = Depends(require_user), db: AsyncSession = Depends(get_db)):
-    """Aborts the fight with no result recorded - back to scheduled, next up in the queue."""
+    """Aborts the fight with no result recorded - back to scheduled, next up in the queue.
+    Used both for the confirmed Cancel Fight (while active/paused) and the immediate one-click
+    Cancel shown in the live view during the pre-match countdown - either way, cancelling
+    always exits live mode, so this redirects straight to the queue view."""
     match = await _live_match_for_arena(db, arena_id)
     if match:
         await match_state.cancel_match(db, match, user.id)
@@ -450,7 +527,7 @@ async def action_release_timer(
     match = await _live_match_for_arena(db, arena_id)
     if match:
         await match_state.toggle_release_timer(db, match, robot_id, user.id)
-    return RedirectResponse(url=f"/events/{event_id}/judge/{arena_id}", status_code=303)
+    return RedirectResponse(url=f"/events/{event_id}/judge/{arena_id}/live", status_code=303)
 
 
 @router.post("/{event_id}/judge/{arena_id}/declare")
@@ -458,11 +535,15 @@ async def action_declare(
     event_id: str, arena_id: str, condition: str = Form(...), robot_id: str | None = Form(default=None),
     user: User = Depends(require_user), db: AsyncSession = Depends(get_db),
 ):
-    """tap_out / forfeit - a single robot's own action, declared directly (not via a countdown)."""
+    """tap_out / forfeit - a single robot's own action, declared directly (not via a countdown).
+    Forfeit only happens pre-start (queue view, before the clock ever runs); tap_out only
+    happens mid-fight (live view) - redirect back to whichever one this came from."""
     match = await _live_match_for_arena(db, arena_id)
     if match:
         await match_state.declare_end_condition(db, match, condition, [robot_id] if robot_id else [], user.id)
-    return RedirectResponse(url=f"/events/{event_id}/judge/{arena_id}", status_code=303)
+    if condition == "forfeit":
+        return RedirectResponse(url=f"/events/{event_id}/judge/{arena_id}", status_code=303)
+    return RedirectResponse(url=f"/events/{event_id}/judge/{arena_id}/live", status_code=303)
 
 
 @router.post("/{event_id}/judge/{arena_id}/countdown/ko")
@@ -474,17 +555,19 @@ async def action_ko_toggle(
     match = await _live_match_for_arena(db, arena_id)
     if match:
         await match_state.toggle_ko(db, match, robot_id, user.id)
-    return RedirectResponse(url=f"/events/{event_id}/judge/{arena_id}", status_code=303)
+    return RedirectResponse(url=f"/events/{event_id}/judge/{arena_id}/live", status_code=303)
 
 
 @router.post("/{event_id}/judge/{arena_id}/countdown/resolve")
 async def action_resolve_countdown(event_id: str, arena_id: str, user: User = Depends(require_user), db: AsyncSession = Depends(get_db)):
     """The KO countdown's own window (client-ticked) ran out - whoever is toggled 'being
-    counted' right now is ruled knocked out; nobody toggled means it was a false alarm."""
+    counted' right now is ruled knocked out; nobody toggled means it was a false alarm. If this
+    resolves the match (knockout/partial-elimination), judge_live's own redirect rule bounces
+    back to the queue view - no need to branch on the outcome here."""
     match = await _live_match_for_arena(db, arena_id)
     if match and match.ko_countdown_started_at_elapsed is not None:
         await match_state.resolve_countdown(db, match, user.id)
-    return RedirectResponse(url=f"/events/{event_id}/judge/{arena_id}", status_code=303)
+    return RedirectResponse(url=f"/events/{event_id}/judge/{arena_id}/live", status_code=303)
 
 
 @router.post("/{event_id}/judge/{arena_id}/time-expire")
@@ -492,7 +575,7 @@ async def action_time_expire(event_id: str, arena_id: str, user: User = Depends(
     match = await _live_match_for_arena(db, arena_id)
     if match:
         await match_state.time_expire(db, match, user.id)
-    return RedirectResponse(url=f"/events/{event_id}/judge/{arena_id}", status_code=303)
+    return RedirectResponse(url=f"/events/{event_id}/judge/{arena_id}/live", status_code=303)
 
 
 @router.post("/{event_id}/judge/{arena_id}/decision")
