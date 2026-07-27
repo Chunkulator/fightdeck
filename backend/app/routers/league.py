@@ -3,14 +3,16 @@ League landing + Roles management. See docs/ARCHITECTURE.md #4 for the capabilit
 the EO-resignation rule this enforces: an EO can't revoke another EO's eo capability, and may
 only resign their own once another logged-in EO exists in the league.
 """
-from fastapi import APIRouter, Depends, Form, Request
+from fastapi import APIRouter, Depends, File, Form, Request, UploadFile
 from fastapi.responses import RedirectResponse
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from app.core.auth import can_resign_eo, get_current_user, get_league_capabilities, get_my_leagues, require_user
+from app.core.auth import can_resign_eo, get_current_user, get_eo_league_id, get_league_capabilities, get_my_leagues, require_user
 from app.core.database import get_db
+from app.core.ids import generate_unique_short_id
+from app.core.storage import InvalidImageUpload, delete_image_upload, save_image_upload
 from app.core.templating import templates
 from app.models import Event, League, LeagueStaff, User
 
@@ -30,6 +32,29 @@ async def my_leagues(request: Request, user: User = Depends(require_user), db: A
     return templates.TemplateResponse(request, "leagues_list.html", {"user": user, "leagues": leagues})
 
 
+@router.get("/new")
+async def new_league_form(request: Request, user: User = Depends(require_user), db: AsyncSession = Depends(get_db)):
+    """Anybody can create a league - the only gate is the system-wide "EO of at most one league
+    at a time" rule (see app.core.auth), so this just tells them why if it applies."""
+    blocking_league_id = await get_eo_league_id(db, user.id)
+    return templates.TemplateResponse(request, "league_new.html", {"user": user, "blocking_league_id": blocking_league_id})
+
+
+@router.post("/new")
+async def create_league(
+    name: str = Form(...), weight_display_unit: str = Form("g"),
+    user: User = Depends(require_user), db: AsyncSession = Depends(get_db),
+):
+    if await get_eo_league_id(db, user.id) is not None:
+        return RedirectResponse(url="/league/new?error=already_eo", status_code=303)
+    league = League(id=await generate_unique_short_id(db, League), name=name, weight_display_unit=weight_display_unit)
+    db.add(league)
+    await db.flush()
+    db.add(LeagueStaff(league_id=league.id, user_id=user.id, capabilities=["eo"]))
+    await db.commit()
+    return RedirectResponse(url=f"/league/{league.id}", status_code=303)
+
+
 @router.get("/{league_id}")
 async def league_landing(request: Request, league_id: str, user: User | None = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
     league = await db.get(League, league_id)
@@ -39,6 +64,24 @@ async def league_landing(request: Request, league_id: str, user: User | None = D
     return templates.TemplateResponse(
         request, "league_landing.html", {"user": user, "league": league, "caps": caps, "is_eo": "eo" in caps, "events": events}
     )
+
+
+@router.post("/{league_id}/logo")
+async def upload_league_logo(
+    league_id: str, logo: UploadFile = File(...), user: User = Depends(require_user), db: AsyncSession = Depends(get_db)
+):
+    league = await db.get(League, league_id)
+    caps = await get_league_capabilities(db, user.id, league_id)
+    if "eo" not in caps:
+        return RedirectResponse(url=f"/league/{league_id}?error=not_authorized")
+    try:
+        url = await save_image_upload(logo, "leagues")
+    except InvalidImageUpload:
+        return RedirectResponse(url=f"/league/{league_id}?error=bad_upload", status_code=303)
+    delete_image_upload(league.logo_url)
+    league.logo_url = url
+    await db.commit()
+    return RedirectResponse(url=f"/league/{league_id}", status_code=303)
 
 
 @router.get("/{league_id}/events")
@@ -88,6 +131,11 @@ async def grant_role(
     caps = await get_league_capabilities(db, user.id, league_id)
     if "eo" not in caps:
         return RedirectResponse(url=f"/league/{league_id}?error=not_authorized")
+
+    if capability == "eo":
+        blocking_league_id = await get_eo_league_id(db, target_user_id)
+        if blocking_league_id is not None and blocking_league_id != league_id:
+            return RedirectResponse(url=f"/league/{league_id}/roles?error=already_eo_elsewhere", status_code=303)
 
     result = await db.execute(select(LeagueStaff).where(LeagueStaff.league_id == league_id, LeagueStaff.user_id == target_user_id))
     staff = result.scalar_one_or_none()

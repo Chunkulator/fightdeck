@@ -9,6 +9,8 @@
 <div class="error-banner">EOs can't revoke another EO's status — they can only resign it themselves.</div>
 {% elif err == 'no_other_eo' %}
 <div class="error-banner">You can't resign as EO yet — no other EO in this league has logged in. Get another EO to log in at least once first.</div>
+{% elif err == 'already_eo_elsewhere' %}
+<div class="error-banner">Can't grant EO — that person is already EO of another league. A person can only be EO of one league at a time.</div>
 {% endif %}
 
 <table>

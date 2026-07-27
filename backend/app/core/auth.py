@@ -12,6 +12,9 @@ the DB layer since they depend on cross-row state (has another EO ever logged in
   - an EO can't revoke another EO's eo capability (only self-resign)
   - an EO may only resign if at least one OTHER EO in the league has logged in at least once
     (prevents a league being orphaned with zero verified-active EOs)
+  - a person may hold 'eo' in at most one league at a time, system-wide - see get_eo_league_id.
+    Anyone can create a new league (no special permission needed), but only while they aren't
+    already EO elsewhere.
 """
 from fastapi import Cookie, Depends
 from sqlalchemy import select
@@ -55,6 +58,17 @@ async def get_my_leagues(db: AsyncSession, user_id: str) -> list[LeagueStaff]:
     """LeagueStaff rows (with any capability) for this user, used to populate the League nav."""
     result = await db.execute(select(LeagueStaff).where(LeagueStaff.user_id == user_id))
     return list(result.scalars().all())
+
+
+async def get_eo_league_id(db: AsyncSession, user_id: str) -> str | None:
+    """A person may be EO of at most one league at a time (system-wide, not just within a
+    league) - this is what gates both creating a new league and being granted 'eo' in an
+    existing one. Returns the one league they're currently EO of, if any."""
+    result = await db.execute(select(LeagueStaff).where(LeagueStaff.user_id == user_id))
+    for staff in result.scalars().all():
+        if "eo" in staff.capabilities:
+            return staff.league_id
+    return None
 
 
 async def can_resign_eo(db: AsyncSession, league_id: str, resigning_user_id: str) -> bool:

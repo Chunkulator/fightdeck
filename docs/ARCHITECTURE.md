@@ -84,11 +84,14 @@ this table handles authorization, since a single Clerk org-role field doesn't cl
 one person holding several combinable capabilities.
 
 - **`eo`** — create/manage Events and Sessions within the league; grant/revoke capabilities
-  (including `eo`) for others via the league's Roles page. Two special rules, since `eo` is
+  (including `eo`) for others via the league's Roles page. Three special rules, since `eo` is
   powerful enough to need its own governance: an EO **cannot revoke another EO's** `eo`
   capability (no power struggles/lockouts) — they can only **resign their own**, and only once
   at least one *other* EO in the league has logged in at least once (so a league can't be
-  orphaned with zero verified-active EOs).
+  orphaned with zero verified-active EOs). A person can also hold `eo` in **at most one league
+  at a time, system-wide** — this is what gates both granting `eo` to someone and creating a
+  new league at all: anyone can create a league (no special permission needed), but only while
+  they aren't already EO elsewhere.
 - **`admin`** — reorder running order, bump matches between sessions/arenas, manage
   registration/entry confirmation. Shares the event hub's **EO tab** with `eo` itself.
 - **`judge`** — match control: start timer, pause, countdowns, declare result. Any judge on

@@ -1,0 +1,25 @@
+{% extends "base.html" %}
+{% block title %}Create a league{% endblock %}
+{% block content %}
+<p><a href="/league" class="muted">&larr; My leagues</a></p>
+<h1>Create a league</h1>
+
+{% if request.query_params.get('error') == 'already_eo' %}
+<div class="error-banner">You're already EO of another league. A person can only be EO of one league at a time.</div>
+{% endif %}
+
+{% if blocking_league_id %}
+<p class="muted">You're already EO of <a href="/league/{{ blocking_league_id }}">a league</a> — resign that role first if you want to start a new one.</p>
+{% else %}
+<form method="post" action="/league/new" style="display:flex; flex-direction:column; gap:.5rem; max-width:400px;">
+  <input name="name" placeholder="League name" required>
+  <select name="weight_display_unit">
+    <option value="g">grams (g)</option>
+    <option value="kg">kilograms (kg)</option>
+    <option value="lb">pounds (lb)</option>
+  </select>
+  <button class="btn-success">Create league</button>
+</form>
+<p class="muted" style="margin-top:1rem">You'll become this league's EO.</p>
+{% endif %}
+{% endblock %}
