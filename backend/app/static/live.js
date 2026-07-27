@@ -7,11 +7,11 @@ function toggleCancelConfirm() {
   btn.style.display = btn.style.display === "none" ? "inline-block" : "none";
 }
 
-// Pages with a #judge-console-body zone (the judge console) patch just that zone in place
-// instead of a full page reload/navigation - avoids the visible reflow/glitch a real
-// navigation causes on mobile every time a judge toggles a KO/release timer, pauses, etc.
-// Every other page (event hub tabs, etc.) still just does a full reload on a live update -
-// they don't have this zone, so applyFreshHtml's fallback covers them.
+// Pages with a #ajax-zone element (judge console, scrutineering) patch just that zone in
+// place instead of a full page reload/navigation on every form submit - avoids the visible
+// reflow/glitch/scroll-jump a real navigation causes. Every other page (event hub tabs, etc.)
+// still just does a full reload on a live update - they don't have this zone, so
+// applyFreshHtml's fallback covers them.
 let _tickIntervals = [];
 
 // Any form submit - whether a native navigation (queue view) or AJAX-intercepted (live view,
@@ -43,12 +43,12 @@ function initTickers() {
 }
 
 function applyFreshHtml(html) {
-  const zone = document.getElementById("judge-console-body");
+  const zone = document.getElementById("ajax-zone");
   if (!zone) {
     location.reload();
     return;
   }
-  const fresh = new DOMParser().parseFromString(html, "text/html").getElementById("judge-console-body");
+  const fresh = new DOMParser().parseFromString(html, "text/html").getElementById("ajax-zone");
   if (!fresh) {
     location.reload();
     return;
@@ -57,7 +57,7 @@ function applyFreshHtml(html) {
   initTickers();
 }
 
-// Both the queue view and the live view have a #judge-console-body zone, but they're
+// Both the queue view and the live view have a #ajax-zone zone, but they're
 // different pages - an action can move you from one to the other (Start: queue -> live;
 // Cancel/resolve/time-expire: live -> queue). If the fetch's final URL (after following any
 // redirect) lands on a different path than the one we're currently on, that's a genuine mode
@@ -85,7 +85,7 @@ async function refreshDynamicZone() {
 // Delegated so it keeps working after applyFreshHtml swaps in new form elements - only takes
 // over forms inside the patchable zone; forms elsewhere (other pages) submit/navigate normally.
 document.addEventListener("submit", async (e) => {
-  const zone = document.getElementById("judge-console-body");
+  const zone = document.getElementById("ajax-zone");
   if (!zone || !zone.contains(e.target)) return;
   e.preventDefault();
   const form = e.target;
@@ -106,7 +106,7 @@ function connectLive(channel) {
   const ws = new WebSocket(`${proto}//${location.host}/ws/${channel}`);
   ws.onmessage = () => {
     if (Date.now() < _suppressLiveUpdatesUntil) return;
-    if (document.getElementById("judge-console-body")) {
+    if (document.getElementById("ajax-zone")) {
       refreshDynamicZone();
     } else {
       location.reload();

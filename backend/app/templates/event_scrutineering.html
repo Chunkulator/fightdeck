@@ -7,6 +7,7 @@
 <h1>{{ event.name }} — Scrutineering</h1>
 <p class="muted">Eligibility is a prominent warning here, not a hard block — judges/EOs can still run a match with an ineligible robot if they choose to. A robot needs a passing weigh-in and every checklist item passed to be eligible.</p>
 
+<div id="ajax-zone">
 {% for table in tables %}
 <div class="card" style="overflow-x:auto">
   <h3>{{ table.weight_class.name }}</h3>
@@ -59,4 +60,7 @@
 </div>
 {% endfor %}
 {% if not tables %}<p class="muted">No weight classes yet.</p>{% endif %}
+</div>
+
+<script src="{{ static_url('live.js') }}"></script>
 {% endblock %}

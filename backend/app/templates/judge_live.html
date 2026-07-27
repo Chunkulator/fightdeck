@@ -6,7 +6,7 @@
 <p><a href="/events/{{ event.id }}/judge/{{ arena.id }}" class="muted">&larr; Match queue</a></p>
 <h1>{{ arena.name }}</h1>
 
-<div id="judge-console-body">
+<div id="ajax-zone">
   <div class="card" id="match-card">
     <div class="matchup" style="margin-top:0">
       {% for p in match.participants %}{{ p.robot.name }}{% if not loop.last %} <span class="muted">vs</span> {% endif %}{% endfor %}

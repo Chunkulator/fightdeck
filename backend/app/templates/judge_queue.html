@@ -8,7 +8,7 @@
 
 {% macro colored_matchup(participants) %}{% for p in participants %}{% if p.robot_id in ineligible_robot_ids %}<span class="robot-name-ineligible">{{ p.robot.name }}</span>{% elif not p.ready %}<span class="robot-name-not-ready">{{ p.robot.name }}</span>{% else %}{{ p.robot.name }}{% endif %}{% if not loop.last %} <span class="muted">vs</span> {% endif %}{% endfor %}{% endmacro %}
 
-<div id="judge-console-body">
+<div id="ajax-zone">
 {% if last_match %}
 <div class="card">
   <h3 style="margin-top:0">Last match</h3>
