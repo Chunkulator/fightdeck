@@ -31,6 +31,7 @@ from app.models import (
     WeightClass,
 )
 from app.services import match_state
+from app.services.eligibility import get_weight_class_id_for_stage, is_robot_eligible
 
 router = APIRouter(prefix="/events")
 
@@ -403,6 +404,12 @@ async def judge_console(request: Request, event_id: str, arena_id: str, user: Us
     live_match = await _currently_live_match_for_arena(db, arena_id)
     live_match_clock = match_state.current_clock_seconds(live_match) if live_match else None
     next_match = None if live_match else await _next_up_match_for_arena(db, arena_id)
+    next_match_ineligible_robots = []
+    if next_match:
+        weight_class_id = await get_weight_class_id_for_stage(db, next_match.stage_id)
+        for p in next_match.participants:
+            if not await is_robot_eligible(db, p.robot_id, weight_class_id):
+                next_match_ineligible_robots.append(p.robot.name)
     upcoming_matches = await _upcoming_matches_for_arena(db, arena_id, exclude_id=next_match.id if next_match else None)
     awaiting_matches = await _awaiting_decision_matches_for_arena(db, arena_id)
     last_match = await _last_completed_match_for_arena(db, arena_id)
@@ -416,6 +423,7 @@ async def judge_console(request: Request, event_id: str, arena_id: str, user: Us
             "live_match": live_match,
             "live_match_clock": live_match_clock,
             "next_match": next_match,
+            "next_match_ineligible_robots": next_match_ineligible_robots,
             "upcoming_matches": upcoming_matches,
             "awaiting_matches": awaiting_matches,
             "last_match": last_match,

@@ -72,7 +72,9 @@
     <form method="post" action="/events/{{ event.id }}/judge/{{ arena.id }}/ready"><input type="hidden" name="robot_id" value="{{ p.robot.id }}"><button class="{{ 'btn-success' if p.ready else 'btn-outline' }}" style="width:100%">{{ p.robot.name }}: {{ 'Ready' if p.ready else 'Not Ready' }}</button></form>
     {% endfor %}
   </div>
-  {% if all_ready %}
+  {% if next_match_ineligible_robots %}
+  <p style="text-align:center; margin-top:1rem;"><span class="weight-over">Not eligible to fight: {{ next_match_ineligible_robots|join(', ') }}</span><br><span class="muted" style="font-size:.85rem;">must pass weigh-in and safety inspection first</span></p>
+  {% elif all_ready %}
   <form method="post" action="/events/{{ event.id }}/judge/{{ arena.id }}/start" style="margin-top:1rem;"><button class="btn-success" style="width:100%">Start Match Timer</button></form>
   {% else %}
   <p class="muted" style="text-align:center; margin-top:1rem;">Waiting for all robots to confirm ready.</p>

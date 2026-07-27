@@ -10,8 +10,10 @@ This document is the canonical architecture reference. Update it as decisions ch
 
 Combat robotics events are stressful to run. Where the system can either **hard-block** an
 action or **warn prominently and let staff override**, default to the warning — help EOs,
-judges, admins, and scrutineers, don't get in their way. (Established for robot-eligibility
-checks; apply the same judgment elsewhere unless a specific case clearly needs a hard stop.)
+judges, admins, and scrutineers, don't get in their way. Apply the same judgment elsewhere
+unless a specific case clearly needs a hard stop. **Robot eligibility is one such case**: a
+judge cannot start a match with an ineligible competitor (see §9) - the risk of an
+unscrutineered robot actually fighting outweighs the inconvenience of a hard block.
 
 ## 2. Technology stack
 
@@ -233,8 +235,11 @@ item independently per robot per event. A **scrutineer** can reset any single it
 overall eligibility.
 
 **Eligibility** = weigh-in compliant AND all applicable safety items passed. Live-computed,
-surfaced as a **prominent warning** (not a hard block — see §1) to judges/admins when
-a robot isn't currently eligible.
+surfaced as a prominent warning on the Scrutineering table itself - but a judge's Start Match
+Timer button on the judge console is **hard-blocked** (both the button hidden and the action
+rejected server-side) if any participant is currently ineligible (see §1). A robot can still
+`Ready` up and the judges can still Forfeit it before the clock ever runs; it just can't
+actually fight.
 
 **Competitor readiness** — competitors confirm their own robot is ready to fight via the
 Competitor view (`readiness_status`: `unconfirmed`/`ready`/`not_ready`), visible live to
