@@ -401,6 +401,7 @@ async def judge_console(request: Request, event_id: str, arena_id: str, user: Us
         return RedirectResponse(url=f"/events/{event_id}?error=not_authorized")
     arena = await db.get(Arena, arena_id)
     live_match = await _currently_live_match_for_arena(db, arena_id)
+    live_match_clock = match_state.current_clock_seconds(live_match) if live_match else None
     next_match = None if live_match else await _next_up_match_for_arena(db, arena_id)
     upcoming_matches = await _upcoming_matches_for_arena(db, arena_id, exclude_id=next_match.id if next_match else None)
     awaiting_matches = await _awaiting_decision_matches_for_arena(db, arena_id)
@@ -413,6 +414,7 @@ async def judge_console(request: Request, event_id: str, arena_id: str, user: Us
             "event": event,
             "arena": arena,
             "live_match": live_match,
+            "live_match_clock": live_match_clock,
             "next_match": next_match,
             "upcoming_matches": upcoming_matches,
             "awaiting_matches": awaiting_matches,

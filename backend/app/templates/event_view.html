@@ -38,6 +38,6 @@
 </div>
 {% endfor %}
 
-<script src="/static/live.js"></script>
+<script src="{{ static_url('live.js') }}"></script>
 <script>connectLive("event:{{ event.id }}");</script>
 {% endblock %}

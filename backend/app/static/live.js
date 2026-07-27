@@ -35,6 +35,7 @@ function stopTickers() {
 function initTickers() {
   stopTickers();
   tickClock();
+  tickQueueClock();
   tickCountdown();
   tickReleaseTimers();
   tickPrematch();
@@ -55,10 +56,26 @@ function applyFreshHtml(html) {
   initTickers();
 }
 
+// Both the queue view and the live view have a #judge-console-body zone, but they're
+// different pages - an action can move you from one to the other (Start: queue -> live;
+// Cancel/resolve/time-expire: live -> queue). If the fetch's final URL (after following any
+// redirect) lands on a different path than the one we're currently on, that's a genuine mode
+// change - do a real navigation instead of patching the current page's zone with the other
+// page's content, which would produce a broken hybrid (e.g. live-view timer controls stuffed
+// inside the queue view's shell).
+function applyFetchResult(resp, html) {
+  const finalPath = new URL(resp.url, location.href).pathname;
+  if (finalPath !== location.pathname) {
+    location.href = resp.url;
+    return;
+  }
+  applyFreshHtml(html);
+}
+
 async function refreshDynamicZone() {
   try {
     const resp = await fetch(location.href, { credentials: "same-origin", cache: "no-store" });
-    applyFreshHtml(await resp.text());
+    applyFetchResult(resp, await resp.text());
   } catch {
     location.reload();
   }
@@ -77,7 +94,7 @@ document.addEventListener("submit", async (e) => {
       body: new FormData(form),
       credentials: "same-origin",
     });
-    applyFreshHtml(await resp.text());
+    applyFetchResult(resp, await resp.text());
   } catch {
     location.reload();
   }
@@ -125,6 +142,25 @@ function tickClock() {
       clearInterval(interval);
       timeExpireForm.requestSubmit ? timeExpireForm.requestSubmit() : timeExpireForm.submit();
     }
+  }, 1000);
+  _tickIntervals.push(interval);
+}
+
+// The queue view's "On now" tile shows the match clock too, in smaller print - just a
+// read-only preview (no time-expire auto-submit like tickClock's - that's the live view's
+// job), so it doesn't look frozen while a judge is sitting on the queue view.
+function tickQueueClock() {
+  const el = document.getElementById("queue-clock");
+  if (!el) return;
+  let remaining = parseInt(el.dataset.remaining, 10);
+  if (Number.isNaN(remaining)) return;
+  if (el.dataset.running !== "1") return;
+
+  const interval = setInterval(() => {
+    if (remaining > 0) remaining -= 1;
+    const m = Math.floor(remaining / 60).toString().padStart(2, "0");
+    const s = (remaining % 60).toString().padStart(2, "0");
+    el.textContent = `${m}:${s}`;
   }, 1000);
   _tickIntervals.push(interval);
 }

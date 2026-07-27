@@ -6,6 +6,7 @@
 <p><a href="/events/{{ event.id }}/judge" class="muted">&larr; Change arena</a></p>
 <h1>{{ arena.name }}</h1>
 
+<div id="judge-console-body">
 {% if last_match %}
 <div class="card">
   <h3 style="margin-top:0">Last match</h3>
@@ -36,13 +37,28 @@
 {% endif %}
 
 {% if live_match %}
-<a class="card" href="/events/{{ event.id }}/judge/{{ arena.id }}/live" style="display:block; text-decoration:none; color:inherit;">
-  <h3 style="margin-top:0">On now</h3>
-  <div class="matchup">
-    {% for p in live_match.participants %}{{ p.robot.name }}{% if not loop.last %} <span class="muted">vs</span> {% endif %}{% endfor %}
+<div class="card">
+  <a href="/events/{{ event.id }}/judge/{{ arena.id }}/live" style="display:block; text-decoration:none; color:inherit;">
+    <h3 style="margin-top:0">On now</h3>
+    <div class="matchup">
+      {% for p in live_match.participants %}{{ p.robot.name }}{% if not loop.last %} <span class="muted">vs</span> {% endif %}{% endfor %}
+    </div>
+    <p style="text-align:center"><span class="badge badge-{{ live_match.state }}">{{ live_match.state.replace('_',' ') }}</span></p>
+    {% if live_match_clock is not none %}
+    <p class="muted" id="queue-clock" data-remaining="{{ live_match_clock }}" data-running="{{ '1' if live_match.state == 'active' else '0' }}" style="text-align:center; font-size:1.3rem; font-variant-numeric: tabular-nums; margin:0 0 .5rem;">{{ '%02d:%02d' % (live_match_clock // 60, live_match_clock % 60) }}</p>
+    {% endif %}
+  </a>
+  <div style="text-align:center; margin-top:.5rem;">
+    {% if live_match.state == 'countdown' %}
+    <form method="post" action="/events/{{ event.id }}/judge/{{ arena.id }}/cancel"><button class="btn-danger">Cancel</button></form>
+    {% else %}
+    <button type="button" class="btn-outline" onclick="toggleCancelConfirm()">Cancel Fight</button>
+    <form method="post" action="/events/{{ event.id }}/judge/{{ arena.id }}/cancel" style="display:inline;">
+      <button type="submit" id="cancel-confirm-btn" class="btn-danger" style="display:none;">Confirm</button>
+    </form>
+    {% endif %}
   </div>
-  <p style="text-align:center; margin-bottom:0"><span class="badge badge-{{ live_match.state }}">{{ live_match.state.replace('_',' ') }}</span></p>
-</a>
+</div>
 {% elif next_match %}
 <div class="card">
   <h3 style="margin-top:0">Next up</h3>
@@ -87,7 +103,8 @@
   </div>
 </div>
 {% endif %}
+</div>
 
-<script src="/static/live.js"></script>
+<script src="{{ static_url('live.js') }}"></script>
 <script>connectLive("arena:{{ arena.id }}");</script>
 {% endblock %}
