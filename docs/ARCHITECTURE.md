@@ -84,14 +84,20 @@ this table handles authorization, since a single Clerk org-role field doesn't cl
 one person holding several combinable capabilities.
 
 - **`eo`** — create/manage Events and Sessions within the league; grant/revoke capabilities
-  (including `eo`) for others via the league's Roles page. Three special rules, since `eo` is
-  powerful enough to need its own governance: an EO **cannot revoke another EO's** `eo`
-  capability (no power struggles/lockouts) — they can only **resign their own**, and only once
-  at least one *other* EO in the league has logged in at least once (so a league can't be
-  orphaned with zero verified-active EOs). A person can also hold `eo` in **at most one league
-  at a time, system-wide** — this is what gates both granting `eo` to someone and creating a
-  new league at all: anyone can create a league (no special permission needed), but only while
-  they aren't already EO elsewhere.
+  (including `eo`) for others via the league's Roles page. Four special rules, since `eo` is
+  powerful enough to need its own governance:
+  - Granting `eo` is only an **offer** until the recipient explicitly **accepts** it (they see
+    an Accept/Decline prompt on the league page) — it doesn't take effect, and doesn't count as
+    them holding the role, until then.
+  - An EO **cannot revoke another EO's `eo` once it's been accepted** (no power struggles/
+    lockouts) — they can only **resign their own** accepted role, and only once at least one
+    *other accepted* EO exists in the league (so a league can't be orphaned with zero active
+    EOs). An unaccepted offer has none of this protection - any current EO can rescind it,
+    theirs or someone else's, since it's just an offer.
+  - A person can hold `eo` (offered or accepted) in **at most one league at a time,
+    system-wide** — this is what gates both granting `eo` to someone and creating a new league
+    at all: anyone can create a league (no special permission needed, and it's auto-accepted
+    since they chose it themselves), but only while they aren't already EO elsewhere.
 - **`admin`** — reorder running order, bump matches between sessions/arenas, manage
   registration/entry confirmation. Shares the event hub's **EO tab** with `eo` itself.
 - **`judge`** — match control: start timer, pause, countdowns, declare result. Any judge on

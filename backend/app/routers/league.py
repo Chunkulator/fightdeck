@@ -1,15 +1,26 @@
 """
 League landing + Roles management. See docs/ARCHITECTURE.md #4 for the capability model and
-the EO-resignation rule this enforces: an EO can't revoke another EO's eo capability, and may
-only resign their own once another logged-in EO exists in the league.
+the EO governance rules this enforces: granting 'eo' is just an offer until accepted, an EO
+can't revoke another EO's *accepted* eo capability, and may only resign their own accepted role
+once another accepted EO exists in the league.
 """
+from datetime import datetime
+
 from fastapi import APIRouter, Depends, File, Form, Request, UploadFile
 from fastapi.responses import RedirectResponse
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from app.core.auth import can_resign_eo, get_current_user, get_eo_league_id, get_league_capabilities, get_my_leagues, require_user
+from app.core.auth import (
+    can_resign_eo,
+    get_current_user,
+    get_eo_league_id,
+    get_league_capabilities,
+    get_my_leagues,
+    get_pending_eo_offer,
+    require_user,
+)
 from app.core.database import get_db
 from app.core.ids import generate_unique_short_id
 from app.core.storage import InvalidImageUpload, delete_image_upload, save_image_upload
@@ -50,7 +61,8 @@ async def create_league(
     league = League(id=await generate_unique_short_id(db, League), name=name, weight_display_unit=weight_display_unit)
     db.add(league)
     await db.flush()
-    db.add(LeagueStaff(league_id=league.id, user_id=user.id, capabilities=["eo"]))
+    # the creator is choosing this, not being offered it - no separate accept step needed
+    db.add(LeagueStaff(league_id=league.id, user_id=user.id, capabilities=["eo"], eo_accepted_at=datetime.utcnow()))
     await db.commit()
     return RedirectResponse(url=f"/league/{league.id}", status_code=303)
 
@@ -59,11 +71,45 @@ async def create_league(
 async def league_landing(request: Request, league_id: str, user: User | None = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
     league = await db.get(League, league_id)
     caps = await get_league_capabilities(db, user.id, league_id) if user else set()
+    pending_eo_offer = await get_pending_eo_offer(db, user.id, league_id) if user else False
     events_result = await db.execute(select(Event).where(Event.league_id == league_id).order_by(Event.start_date))
     events = events_result.scalars().all()
     return templates.TemplateResponse(
-        request, "league_landing.html", {"user": user, "league": league, "caps": caps, "is_eo": "eo" in caps, "events": events}
+        request,
+        "league_landing.html",
+        {
+            "user": user,
+            "league": league,
+            "caps": caps,
+            "is_eo": "eo" in caps,
+            "pending_eo_offer": pending_eo_offer,
+            "events": events,
+        },
     )
+
+
+@router.post("/{league_id}/eo/accept")
+async def accept_eo(league_id: str, user: User = Depends(require_user), db: AsyncSession = Depends(get_db)):
+    result = await db.execute(select(LeagueStaff).where(LeagueStaff.league_id == league_id, LeagueStaff.user_id == user.id))
+    staff = result.scalar_one_or_none()
+    if staff and "eo" in staff.capabilities and staff.eo_accepted_at is None:
+        staff.eo_accepted_at = datetime.utcnow()
+        await db.commit()
+    return RedirectResponse(url=f"/league/{league_id}", status_code=303)
+
+
+@router.post("/{league_id}/eo/decline")
+async def decline_eo(league_id: str, user: User = Depends(require_user), db: AsyncSession = Depends(get_db)):
+    result = await db.execute(select(LeagueStaff).where(LeagueStaff.league_id == league_id, LeagueStaff.user_id == user.id))
+    staff = result.scalar_one_or_none()
+    if staff and "eo" in staff.capabilities and staff.eo_accepted_at is None:
+        remaining = [c for c in staff.capabilities if c != "eo"]
+        if remaining:
+            staff.capabilities = remaining
+        else:
+            await db.delete(staff)
+        await db.commit()
+    return RedirectResponse(url=f"/league/{league_id}", status_code=303)
 
 
 @router.post("/{league_id}/logo")
@@ -145,6 +191,8 @@ async def grant_role(
         await db.flush()
     if capability not in staff.capabilities:
         staff.capabilities = [*staff.capabilities, capability]
+        if capability == "eo":
+            staff.eo_accepted_at = None  # a fresh grant is always a pending offer, not yet effective
     await db.commit()
     return RedirectResponse(url=f"/league/{league_id}/roles", status_code=303)
 
@@ -158,14 +206,18 @@ async def revoke_role(
     if "eo" not in caps:
         return RedirectResponse(url=f"/league/{league_id}?error=not_authorized")
 
-    if capability == "eo":
+    result = await db.execute(select(LeagueStaff).where(LeagueStaff.league_id == league_id, LeagueStaff.user_id == target_user_id))
+    staff = result.scalar_one_or_none()
+
+    if capability == "eo" and staff and staff.eo_accepted_at is not None:
+        # already accepted - the strong protection applies: only self-resign, and only once
+        # another accepted EO exists. An unaccepted offer (eo_accepted_at is None) skips all of
+        # this - it's just an offer, and any current EO can rescind it, theirs or someone else's.
         if target_user_id != user.id:
             return RedirectResponse(url=f"/league/{league_id}/roles?error=cant_revoke_other_eo", status_code=303)
         if not await can_resign_eo(db, league_id, user.id):
             return RedirectResponse(url=f"/league/{league_id}/roles?error=no_other_eo", status_code=303)
 
-    result = await db.execute(select(LeagueStaff).where(LeagueStaff.league_id == league_id, LeagueStaff.user_id == target_user_id))
-    staff = result.scalar_one_or_none()
     if staff and capability in staff.capabilities:
         remaining = [c for c in staff.capabilities if c != capability]
         if remaining:
@@ -174,5 +226,7 @@ async def revoke_role(
             # no capabilities left - this row no longer represents any role, drop it so the
             # person stops appearing on the Roles page at all
             await db.delete(staff)
+        if capability == "eo" and remaining:
+            staff.eo_accepted_at = None
         await db.commit()
     return RedirectResponse(url=f"/league/{league_id}/roles", status_code=303)

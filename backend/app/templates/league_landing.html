@@ -13,6 +13,16 @@
 <div class="error-banner">That file couldn't be uploaded — use a PNG/JPEG/WEBP/GIF under 5MB.</div>
 {% endif %}
 
+{% if pending_eo_offer %}
+<div class="card" style="border-color: var(--blue);">
+  <p style="margin-top:0">You've been offered the <strong>EO</strong> role for this league.</p>
+  <div class="upload-row">
+    <form method="post" action="/league/{{ league.id }}/eo/accept"><button class="btn-success">Accept</button></form>
+    <form method="post" action="/league/{{ league.id }}/eo/decline"><button class="btn-outline">Decline</button></form>
+  </div>
+</div>
+{% endif %}
+
 {% if is_eo %}
 <form method="post" action="/league/{{ league.id }}/logo" enctype="multipart/form-data" class="upload-row" style="margin-top:1rem">
   <input type="file" name="logo" accept="image/png,image/jpeg,image/webp,image/gif" required>

@@ -6,16 +6,24 @@ reads it back. No passwords, no tokens - this only exists so every role's view (
 judge, director, admin, scrutineer, competitor, public) can be exercised locally.
 
 Capabilities (eo/judge/director/admin/scrutineer) are granted league-wide via LeagueStaff -
-see docs/ARCHITECTURE.md #4. 'eo' carries two special rules, enforced here rather than in
-the DB layer since they depend on cross-row state (has another EO ever logged in):
+see docs/ARCHITECTURE.md #4. 'eo' carries special rules, enforced here rather than in the DB
+layer since they depend on cross-row state:
 
-  - an EO can't revoke another EO's eo capability (only self-resign)
-  - an EO may only resign if at least one OTHER EO in the league has logged in at least once
-    (prevents a league being orphaned with zero verified-active EOs)
-  - a person may hold 'eo' in at most one league at a time, system-wide - see get_eo_league_id.
-    Anyone can create a new league (no special permission needed), but only while they aren't
-    already EO elsewhere.
+  - granting 'eo' is only an *offer* until the recipient explicitly accepts it
+    (LeagueStaff.eo_accepted_at) - get_league_capabilities only treats 'eo' as effective once
+    accepted, so a pending offer can't yet act as EO.
+  - an EO can't revoke another EO's eo capability once it's been accepted (only self-resign) -
+    but an unaccepted offer is just that, an offer, and any current EO can rescind it (their
+    own or someone else's).
+  - an EO may only resign an *accepted* eo role once at least one OTHER accepted EO exists in
+    the league (prevents a league being orphaned with zero active EOs) - declining an offer
+    you never accepted has no such restriction.
+  - a person may hold 'eo' (offered or accepted) in at most one league at a time, system-wide -
+    see get_eo_league_id. Anyone can create a new league (no special permission needed), but
+    only while they aren't already EO elsewhere.
 """
+from datetime import datetime
+
 from fastapi import Cookie, Depends
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -47,11 +55,28 @@ async def require_user(user: User | None = Depends(get_current_user)) -> User:
 
 
 async def get_league_capabilities(db: AsyncSession, user_id: str, league_id: str) -> set[str]:
+    """The *effective* capability set - 'eo' is only included once it's been accepted
+    (LeagueStaff.eo_accepted_at is set), so a pending offer can't yet act as EO."""
     result = await db.execute(
         select(LeagueStaff).where(LeagueStaff.league_id == league_id, LeagueStaff.user_id == user_id)
     )
     staff = result.scalar_one_or_none()
-    return set(staff.capabilities) if staff else set()
+    if not staff:
+        return set()
+    caps = set(staff.capabilities)
+    if "eo" in caps and staff.eo_accepted_at is None:
+        caps.discard("eo")
+    return caps
+
+
+async def get_pending_eo_offer(db: AsyncSession, user_id: str, league_id: str) -> bool:
+    """True if this user has been offered 'eo' in this league but hasn't accepted (or
+    declined) it yet - used to show the accept/decline prompt on the league landing page."""
+    result = await db.execute(
+        select(LeagueStaff).where(LeagueStaff.league_id == league_id, LeagueStaff.user_id == user_id)
+    )
+    staff = result.scalar_one_or_none()
+    return bool(staff and "eo" in staff.capabilities and staff.eo_accepted_at is None)
 
 
 async def get_my_leagues(db: AsyncSession, user_id: str) -> list[LeagueStaff]:
@@ -72,17 +97,13 @@ async def get_eo_league_id(db: AsyncSession, user_id: str) -> str | None:
 
 
 async def can_resign_eo(db: AsyncSession, league_id: str, resigning_user_id: str) -> bool:
-    """True if at least one OTHER EO in this league has logged in at least once."""
+    """True if at least one OTHER EO in this league has actually accepted the role (not just
+    been offered it) - only relevant to resigning an *accepted* eo role; declining a pending
+    offer you never accepted isn't gated by this at all (see revoke_role)."""
     result = await db.execute(
-        select(LeagueStaff)
-        .join(User, User.id == LeagueStaff.user_id)
-        .where(
-            LeagueStaff.league_id == league_id,
-            LeagueStaff.user_id != resigning_user_id,
-            User.last_login_at.is_not(None),
-        )
+        select(LeagueStaff).where(LeagueStaff.league_id == league_id, LeagueStaff.user_id != resigning_user_id)
     )
     for staff in result.scalars().all():
-        if "eo" in staff.capabilities:
+        if "eo" in staff.capabilities and staff.eo_accepted_at is not None:
             return True
     return False

@@ -69,7 +69,8 @@ async def main():
 
         db.add_all(
             [
-                LeagueStaff(league_id=league.id, user_id=alice.id, capabilities=["eo"]),
+                LeagueStaff(league_id=league.id, user_id=alice.id, capabilities=["eo"], eo_accepted_at=datetime.utcnow()),
+                # Priya's eo offer is still pending - she's never logged in to accept it (see persona note)
                 LeagueStaff(league_id=league.id, user_id=priya.id, capabilities=["eo"]),
                 LeagueStaff(league_id=league.id, user_id=bob.id, capabilities=["admin", "judge"]),
                 LeagueStaff(league_id=league.id, user_id=carla.id, capabilities=["judge"]),

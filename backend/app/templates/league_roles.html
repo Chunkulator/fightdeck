@@ -22,10 +22,11 @@
       {% for cap in capabilities %}
       <td style="text-align:center">
         {% if cap in s.capabilities %}
+          {% set eo_pending = cap == 'eo' and s.eo_accepted_at is none %}
           <form class="inline" method="post" action="/league/{{ league.id }}/roles/revoke">
             <input type="hidden" name="target_user_id" value="{{ s.user.id }}">
             <input type="hidden" name="capability" value="{{ cap }}">
-            <button class="role-toggle role-toggle-on" title="Revoke {{ cap }}">✓</button>
+            <button class="role-toggle {{ 'role-toggle-fail' if eo_pending else 'role-toggle-on' }}" title="{{ 'Rescind offer (not yet accepted)' if eo_pending else 'Revoke ' + cap }}">{{ '?' if eo_pending else '✓' }}</button>
           </form>
         {% else %}
           <form class="inline" method="post" action="/league/{{ league.id }}/roles/grant">

@@ -67,8 +67,9 @@ class LeagueStaff(Base):
 
     Granted league-wide (not per-event) since in practice the same pool of people fulfils
     these roles across all of a league's events. 'eo' carries special rules enforced in
-    app.core.auth: an EO can't revoke another EO's eo capability, and can only resign their
-    own once another logged-in EO exists (see docs/ARCHITECTURE.md #4)."""
+    app.core.auth: an EO can't revoke another EO's eo capability once it's been *accepted*
+    (before that it's just a pending offer, freely rescindable), and can only resign their own
+    accepted role once another accepted EO exists (see docs/ARCHITECTURE.md #4)."""
 
     __tablename__ = "league_staff"
     __table_args__ = (UniqueConstraint("league_id", "user_id", name="uq_league_staff_league_user"),)
@@ -77,6 +78,10 @@ class LeagueStaff(Base):
     league_id: Mapped[str] = mapped_column(ForeignKey("leagues.id"))
     user_id: Mapped[str] = mapped_column(ForeignKey("users.id"))
     capabilities: Mapped[list[str]] = mapped_column(ARRAY(String), default=list)
+    eo_accepted_at: Mapped[datetime | None] = mapped_column(nullable=True)
+    # 'eo' is granted immediately into `capabilities` but is only *effective* once accepted -
+    # see app.core.auth.get_league_capabilities. None means "eo" (if present at all) is still
+    # just a pending offer; other capabilities have no such two-step flow.
 
     user: Mapped["User"] = relationship()
 
