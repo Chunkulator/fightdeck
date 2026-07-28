@@ -119,14 +119,16 @@ th { color: var(--muted); font-weight: 600; font-size: .85rem; text-transform: u
 .radio-group label:has(input:checked) { border-color: var(--blue); background: var(--panel2); }
 .radio-group input[type="radio"] { width: 1.15rem; height: 1.15rem; accent-color: var(--blue); }
 
-/* The Load In tile's 6-state readiness picker - square tiles, 3 rows of 2 (fits mobile widths
-   better than 2 rows of 3), no visible radio dot (the tile's own border/background is the
-   only selection indicator). */
-.readiness-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: .5rem; }
+/* The Load In tile's 6-state readiness picker - square tiles, no visible radio dot (the
+   tile's own border/background is the only selection indicator). auto-fit/minmax cascades
+   from 1 row of 6 down to 2 of 3 down to 3 of 2 as available width shrinks (same technique as
+   .robot-columns), rather than a single fixed breakpoint - keeps the tiles a sensible size
+   instead of stretching them to fill whatever space is there. */
+.readiness-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(3.4rem, 1fr)); gap: .4rem; max-width: 26rem; }
 .readiness-grid label {
   display: flex; align-items: center; justify-content: center; text-align: center;
-  aspect-ratio: 1; padding: .4rem; border: 1px solid var(--border); border-radius: 8px;
-  cursor: pointer; font-size: .8rem; font-weight: 600; line-height: 1.2;
+  aspect-ratio: 1; padding: .3rem; border: 1px solid var(--border); border-radius: 8px;
+  cursor: pointer; font-size: .7rem; font-weight: 600; line-height: 1.15;
 }
 .readiness-grid label:has(input:checked) { border-color: var(--blue); background: var(--panel2); color: var(--blue); }
 .readiness-grid input[type="radio"] { position: absolute; opacity: 0; pointer-events: none; }
