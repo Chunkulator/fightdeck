@@ -314,17 +314,15 @@ QUEUED_STATES = ["scheduled", "loading"]
 
 
 async def _live_match_for_arena(db: AsyncSession, arena_id: str) -> Match | None:
-    """The match currently occupying the arena for action purposes - covers both "queued, being
-    readied" and "actually live" states, since at most one such match exists per arena at a
-    time and POST actions don't need to distinguish (each action only makes sense in one state
-    or the other anyway)."""
-    result = await db.execute(
-        select(Match)
-        .where(Match.arena_id == arena_id, Match.state.in_(QUEUED_STATES + LIVE_STATES))
-        .options(selectinload(Match.participants).selectinload(MatchParticipant.robot))
-        .order_by(Match.queue_position)
-    )
-    return result.scalars().first()
+    """The match that action routes (ready/start/pause/cancel/KO/etc.) apply to - whichever
+    match is currently live (countdown/active/paused) if one exists, else the front of the
+    queue (scheduled/loading). Deliberately resolved by *state* rather than by ordering both
+    groups together by queue_position and taking the lowest: at most one match is ever live at
+    a time by construction, so there's no ordering ambiguity to resolve there, and mixing the
+    two previously let a queued match's position drift below the live match's (e.g. from
+    repeated cancels re-fronting it - see cancel_match) and silently steal actions meant for the
+    real live match."""
+    return await _currently_live_match_for_arena(db, arena_id) or await _next_up_match_for_arena(db, arena_id)
 
 
 async def _currently_live_match_for_arena(db: AsyncSession, arena_id: str) -> Match | None:

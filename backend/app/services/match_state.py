@@ -359,13 +359,16 @@ async def resolve_countdown(db: AsyncSession, match: Match, user_id: str | None 
 async def cancel_match(db: AsyncSession, match: Match, user_id: str | None = None) -> Match:
     """Aborts the fight entirely - no result recorded, no decided_by. The match goes back to
     'scheduled' with all in-progress state wiped (clock, countdowns, readiness, any partial
-    participant results), and is repositioned to the front of its arena's queue so it's the
-    next match up rather than wherever it happened to be originally."""
+    participant results), and is repositioned to the front of its arena's *queue* so it's the
+    next match up rather than wherever it happened to be originally. Scoped to only compete
+    with other scheduled/loading matches, not whatever's currently live - if this ever raced a
+    truly live match's position, app.routers.events._live_match_for_arena (which every action
+    route uses to find "the match to act on") could end up resolving to this one instead."""
     participants = await _load_participants(db, match.id)
 
     min_position_result = await db.execute(
         select(func.min(Match.queue_position)).where(
-            Match.arena_id == match.arena_id, Match.id != match.id, Match.state != "complete"
+            Match.arena_id == match.arena_id, Match.id != match.id, Match.state.in_(["scheduled", "loading"])
         )
     )
     min_position = min_position_result.scalar_one_or_none()
