@@ -18,9 +18,9 @@
     {% if match.state == 'countdown' %}
       <div id="prematch-countdown" class="clock" data-remaining="{{ countdown_remaining if countdown_remaining is not none else 0 }}" style="text-align:center; font-size:6rem;">{{ countdown_remaining if countdown_remaining is not none else 'FIGHT!' }}</div>
       <form id="prematch-confirm-form" method="post" action="/events/{{ event.id }}/judge/{{ arena.id }}/start/confirm" style="display:none"></form>
-      <p style="text-align:center;">
+      <div style="display:flex; justify-content:center;">
         <form method="post" action="/events/{{ event.id }}/judge/{{ arena.id }}/cancel"><button class="btn-danger">Cancel</button></form>
-      </p>
+      </div>
     {% endif %}
 
     {% if clock is not none %}
@@ -31,10 +31,7 @@
       {% elif match.state == 'paused' %}
       <form method="post" action="/events/{{ event.id }}/judge/{{ arena.id }}/resume"><button class="btn-success">Resume</button></form>
       <form method="post" action="/events/{{ event.id }}/judge/{{ arena.id }}/judges-decision"><button class="btn-outline">Judge's Decision</button></form>
-      <button type="button" class="btn-outline" onclick="toggleCancelConfirm()">Cancel Match</button>
-      <form method="post" action="/events/{{ event.id }}/judge/{{ arena.id }}/cancel" style="display:inline;">
-        <button type="submit" id="cancel-confirm-btn" class="btn-danger" style="display:none;">Confirm</button>
-      </form>
+      <form method="post" action="/events/{{ event.id }}/judge/{{ arena.id }}/cancel"><button class="btn-danger">Cancel Match</button></form>
       {% endif %}
     </div>
     <form id="time-expire-form" method="post" action="/events/{{ event.id }}/judge/{{ arena.id }}/time-expire" style="display:none"></form>
