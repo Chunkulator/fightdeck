@@ -427,6 +427,24 @@ async def cancel_match(db: AsyncSession, match: Match, user_id: str | None = Non
     return match
 
 
+async def request_judges_decision(db: AsyncSession, match: Match, user_id: str | None = None) -> Match:
+    """Judge-initiated early stoppage, while paused - ends the fight right now and moves
+    straight to the judges' decision instead of resuming and waiting for time to expire.
+    Unlike the automatic time-expire transition, this isn't gated on a live KO countdown - the
+    judge is making a deliberate call to stop here, not letting the clock decide. Only valid
+    while paused (matching where the button is shown) - a judge stops the clock first, then
+    decides, rather than yanking a still-running fight to a decision."""
+    if match.state != "paused":
+        return match
+    match.state = "awaiting_decision"
+    match.active_countdown_kind = None
+    match.ko_countdown_started_at_elapsed = None
+    await log_event(db, match, "judges_decision_requested", user_id=user_id)
+    await db.commit()
+    await _broadcast_match(db, match)
+    return match
+
+
 async def time_expire(db: AsyncSession, match: Match, user_id: str | None = None) -> Match:
     """Main clock hit zero with no clear finish - frees the arena for the next match while the
     informal judges' decision is pending. No-ops if a KO countdown is still live: a call could

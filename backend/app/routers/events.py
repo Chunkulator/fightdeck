@@ -668,6 +668,16 @@ async def action_time_expire(event_id: str, arena_id: str, user: User = Depends(
     return RedirectResponse(url=f"/events/{event_id}/judge/{arena_id}/live", status_code=303)
 
 
+@router.post("/{event_id}/judge/{arena_id}/judges-decision")
+async def action_judges_decision(event_id: str, arena_id: str, user: User = Depends(require_user), db: AsyncSession = Depends(get_db)):
+    """Live view's paused-state "Judge's Decision" button - ends the fight now instead of
+    resuming and waiting for time to expire."""
+    match = await _live_match_for_arena(db, arena_id)
+    if match:
+        await match_state.request_judges_decision(db, match, user.id)
+    return RedirectResponse(url=f"/events/{event_id}/judge/{arena_id}/live", status_code=303)
+
+
 @router.post("/{event_id}/judge/{arena_id}/decision")
 async def action_decision(
     event_id: str, arena_id: str, match_id: str = Form(...), winner_robot_id: str | None = Form(default=None),
