@@ -81,7 +81,7 @@
     {% for p in next_match.participants %}
     <div class="robot-column">
       <h4>{{ p.robot.name }}</h4>
-      <form method="post" action="/events/{{ event.id }}/judge/{{ arena.id }}/readiness/set" class="radio-group">
+      <form method="post" action="/events/{{ event.id }}/judge/{{ arena.id }}/readiness/set" class="readiness-grid">
         <input type="hidden" name="robot_id" value="{{ p.robot.id }}">
         {% for state in ['dns', 'unknown', 'ready_to_load', 'loading_in', 'loaded_in', 'ready_to_fight'] %}
         <label><input type="radio" name="readiness" value="{{ state }}" onchange="this.form.requestSubmit()" {{ 'checked' if p.readiness == state }}> {{ readiness_labels[state] }}</label>
