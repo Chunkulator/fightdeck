@@ -228,7 +228,6 @@ class Entry(Base):
     robot_id: Mapped[str] = mapped_column(ForeignKey("robots.id"))
     weight_class_id: Mapped[str] = mapped_column(ForeignKey("weight_classes.id"))
     status: Mapped[str] = mapped_column(default="waitlisted")  # waitlisted|confirmed|withdrawn
-    readiness_status: Mapped[str] = mapped_column(default="unconfirmed")  # unconfirmed|ready|not_ready
 
     robot: Mapped["Robot"] = relationship()
     weight_class: Mapped["WeightClass"] = relationship(back_populates="entries")
@@ -294,9 +293,12 @@ class MatchParticipant(Base):
     # holds at 0 rather than disappearing, until the judge resets it with another click. Like
     # the KO countdown, this is a match-elapsed-seconds value (see match_state.match_elapsed_seconds)
     # so pausing the match freezes it in place.
-    ready: Mapped[bool] = mapped_column(default=False)
-    # confirmed on the pre-match tile - the Start Match Timer button only appears once every
-    # participant is ready
+    readiness: Mapped[str] = mapped_column(default="unknown")
+    # dns|unknown|ready_to_load|loading_in|loaded_in|ready_to_fight - a robot's progress toward
+    # actually fighting. The team captain can only toggle unknown<->ready_to_load (their own
+    # confirmation); a judge can do that too, or advance/cycle through the rest, or mark dns
+    # independently (see app.services.match_state). Start Match Timer only appears once every
+    # participant is ready_to_fight; Forfeit appears once all-but-one (or all) are dns.
 
     match: Mapped["Match"] = relationship(back_populates="participants")
     robot: Mapped["Robot"] = relationship()

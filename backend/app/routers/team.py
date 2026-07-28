@@ -124,7 +124,7 @@ async def enter_event(
     team_id: str, robot_id: str, weight_class_id: str = Form(...), user: User = Depends(require_user), db: AsyncSession = Depends(get_db)
 ):
     try:
-        db.add(Entry(robot_id=robot_id, weight_class_id=weight_class_id, status="waitlisted", readiness_status="unconfirmed"))
+        db.add(Entry(robot_id=robot_id, weight_class_id=weight_class_id, status="waitlisted"))
         await db.commit()
     except IntegrityError:
         await db.rollback()  # already entered - fine, no-op

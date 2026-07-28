@@ -6,7 +6,7 @@
 <p><a href="/events/{{ event.id }}/judge" class="muted">&larr; Change arena</a></p>
 <h1>{{ arena.name }}</h1>
 
-{% macro colored_matchup(participants) %}{% for p in participants %}{% if p.robot_id in ineligible_robot_ids %}<span class="robot-name-ineligible">{{ p.robot.name }}</span>{% elif not p.ready %}<span class="robot-name-not-ready">{{ p.robot.name }}</span>{% else %}{{ p.robot.name }}{% endif %}{% if not loop.last %} <span class="muted">vs</span> {% endif %}{% endfor %}{% endmacro %}
+{% macro colored_matchup(participants) %}{% for p in participants %}{% if p.robot_id in ineligible_robot_ids %}<span class="robot-name-ineligible">{{ p.robot.name }}</span>{% elif p.readiness == 'unknown' %}<span class="robot-name-not-ready">{{ p.robot.name }}</span>{% else %}{{ p.robot.name }}{% endif %}{% if not loop.last %} <span class="muted">vs</span> {% endif %}{% endfor %}{% endmacro %}
 
 <div id="ajax-zone">
 {% if last_match %}
@@ -72,29 +72,34 @@
     {% endif %}
   </div>
   <div class="matchup">{{ colored_matchup(next_match.participants) }}</div>
-  {% set all_ready = next_match.participants|selectattr('ready')|list|length == next_match.participants|length %}
+  {% set all_ready_to_fight = next_match.participants|selectattr('readiness', 'equalto', 'ready_to_fight')|list|length == next_match.participants|length %}
+  {% set dns_participants = next_match.participants|selectattr('readiness', 'equalto', 'dns')|list %}
+  {% set can_forfeit = dns_participants|length > 0 and dns_participants|length >= next_match.participants|length - 1 %}
   {% set ineligible_here = next_match.participants|selectattr('robot_id', 'in', ineligible_robot_ids)|list %}
-  <p class="muted" style="text-align:center; font-size:.85rem;">Each robot confirms ready before the timer can start.</p>
+  <p class="muted" style="text-align:center; font-size:.85rem;">Click a robot's state to advance it (unknown → ready to load → loading in → loaded in → ready to fight). DNS is independent.</p>
   <div class="btn-grid">
     {% for p in next_match.participants %}
-    <form method="post" action="/events/{{ event.id }}/judge/{{ arena.id }}/ready"><input type="hidden" name="robot_id" value="{{ p.robot.id }}"><button class="{{ 'btn-success' if p.ready else 'btn-outline' }}" style="width:100%">{{ p.robot.name }}: {{ 'Ready' if p.ready else 'Not Ready' }}</button></form>
+    <div>
+      <form method="post" action="/events/{{ event.id }}/judge/{{ arena.id }}/readiness/cycle"><input type="hidden" name="robot_id" value="{{ p.robot.id }}"><button class="{{ 'btn-success' if p.readiness == 'ready_to_fight' else 'btn-outline' }}" style="width:100%">{{ p.robot.name }}: {{ readiness_labels[p.readiness] }}</button></form>
+      <form method="post" action="/events/{{ event.id }}/judge/{{ arena.id }}/readiness/dns" style="margin-top:.35rem;"><input type="hidden" name="robot_id" value="{{ p.robot.id }}"><button class="{{ 'btn-danger' if p.readiness == 'dns' else 'btn-outline' }}" style="width:100%">{{ 'Undo DNS' if p.readiness == 'dns' else 'DNS' }}</button></form>
+    </div>
     {% endfor %}
   </div>
   {% if ineligible_here %}
   <p style="text-align:center; margin-top:1rem;"><span class="weight-over">⚠ Not eligible: {{ ineligible_here|map(attribute='robot.name')|join(', ') }}</span><br><span class="muted" style="font-size:.85rem;">hasn't passed weigh-in/safety inspection - starting anyway is a judge override</span></p>
   {% endif %}
-  {% if all_ready %}
+  {% if all_ready_to_fight %}
   <form method="post" action="/events/{{ event.id }}/judge/{{ arena.id }}/start" style="margin-top:1rem;"><button class="btn-success" style="width:100%">Start Match Timer</button></form>
   {% else %}
-  <p class="muted" style="text-align:center; margin-top:1rem;">Waiting for all robots to confirm ready.</p>
+  <p class="muted" style="text-align:center; margin-top:1rem;">Waiting for every robot to reach ready to fight.</p>
   {% endif %}
-  {% if 'forfeit' in next_match.ruleset_snapshot.get('end_conditions', []) %}
-  <p class="muted" style="font-size:.85rem; margin-top:1rem;">A robot that can't start at all forfeits here, before the clock ever runs.</p>
-  <div class="btn-grid">
-    {% for p in next_match.participants %}
-    <form method="post" action="/events/{{ event.id }}/judge/{{ arena.id }}/declare"><input type="hidden" name="condition" value="forfeit"><input type="hidden" name="robot_id" value="{{ p.robot.id }}"><button class="btn-outline" style="width:100%">Forfeit: {{ p.robot.name }}</button></form>
-    {% endfor %}
-  </div>
+  {% if can_forfeit %}
+  <p class="muted" style="font-size:.85rem; margin-top:1rem;">{{ dns_participants|map(attribute='robot.name')|join(', ') }} did not start.</p>
+  <form method="post" action="/events/{{ event.id }}/judge/{{ arena.id }}/declare">
+    <input type="hidden" name="condition" value="forfeit">
+    {% for p in dns_participants %}<input type="hidden" name="robot_id" value="{{ p.robot.id }}">{% endfor %}
+    <button class="btn-danger" style="width:100%">Forfeit</button>
+  </form>
   {% endif %}
 </div>
 {% else %}

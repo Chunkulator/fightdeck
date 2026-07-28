@@ -48,17 +48,12 @@
 <div class="card">
   <h3>{{ wc.name }} <span class="muted">· max {{ wc.max_entrants or "∞" }} entrants · {{ wc.admission_mode.replace('_',' ') }}</span></h3>
   <table>
-    <thead><tr><th>Robot</th><th>Status</th><th>Ready?</th><th></th></tr></thead>
+    <thead><tr><th>Robot</th><th>Status</th><th></th></tr></thead>
     <tbody>
       {% for entry in wc.entries %}
       <tr>
         <td>{{ entry.robot.name }}</td>
         <td><span class="badge badge-{{ 'active' if entry.status == 'confirmed' else 'scheduled' }}">{{ entry.status }}</span></td>
-        <td>
-          {% if entry.readiness_status == 'ready' %}<span class="badge badge-eligible">ready</span>
-          {% elif entry.readiness_status == 'not_ready' %}<span class="badge badge-warn">not ready</span>
-          {% else %}<span class="badge badge-scheduled">unconfirmed</span>{% endif %}
-        </td>
         <td>
           {% if entry.status != 'confirmed' %}
           <form class="inline" method="post" action="/events/{{ event.id }}/eo/entry/{{ entry.id }}/status"><input type="hidden" name="status" value="confirmed"><button class="btn-success">Confirm</button></form>

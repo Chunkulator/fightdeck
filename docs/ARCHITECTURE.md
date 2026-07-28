@@ -239,11 +239,25 @@ on the judge console's queue view, where an ineligible robot's name is shown in 
 appears (Load In tile, Up Next list) - a judge can still choose to Start the fight anyway, it's
 an override, not a dead end.
 
-**Competitor readiness** — competitors confirm their own robot is ready to fight via the
-Competitor view (`readiness_status`: `unconfirmed`/`ready`/`not_ready`), visible live to
-`admin`s so they know whether to proceed or bump a match — this is what makes
-"bump instead of forfeit" actually workable in practice. Forfeit remains a real end-state for
-when a robot never becomes ready by event end.
+**Match readiness** (`MatchParticipant.readiness`) is per-*match*, not per-robot-per-event - it
+resets to `unknown` after each of a robot's fights (or before its first), since being ready for
+one match says nothing about the next. Six states: `dns`, `unknown`, `ready_to_load`,
+`loading_in`, `loaded_in`, `ready_to_fight`.
+
+- The **team captain**, on their own Compete tab, can only toggle `unknown` ⇄ `ready_to_load`
+  for their robot's next scheduled match - "repaired, in working order, safe to load in
+  whenever called." That's the whole of their control; once a judge advances it further they
+  can't toggle it back.
+- A **judge**, on the Load In tile, can do that same toggle, or cycle a robot forward through
+  the full progression (`unknown → ready_to_load → loading_in → loaded_in → ready_to_fight`,
+  wrapping back to `unknown`), or mark/unmark `dns` independently - `dns` is an exception, not
+  a step in the cycle.
+- **Start Match Timer** only appears once every participant is `ready_to_fight`.
+- **Forfeit** appears once all participants, or all but one, are `dns` - declares the non-`dns`
+  robot(s) the winner, or a tie if literally everyone is `dns` (see `declare_end_condition` in
+  §6 - the same "everyone loses = tie" rule a full-house knockout already used).
+- Robots in `unknown` state are shown in yellow on the judge queue view (on top of the existing
+  red for ineligible - see above; ineligible takes priority if both apply).
 
 ## 10. Real-time architecture
 

@@ -173,7 +173,7 @@ async def main():
             await db.flush()
             robot_ids.append(robot.id)
 
-            entry = Entry(robot_id=robot.id, weight_class_id=antweight.id, status="confirmed", readiness_status="unconfirmed")
+            entry = Entry(robot_id=robot.id, weight_class_id=antweight.id, status="confirmed")
             db.add(entry)
 
             db.add(

@@ -128,12 +128,52 @@ async def log_event(
     return ev
 
 
-async def toggle_ready(db: AsyncSession, match: Match, robot_id: str, user_id: str | None = None) -> Match:
-    """Pre-match tile: each robot confirms ready before Start Match Timer appears."""
+RTF = "ready_to_fight"
+READINESS_CYCLE = ["unknown", "ready_to_load", "loading_in", "loaded_in", RTF]
+# the forward progression a judge can cycle a robot through. DNS is deliberately not part of
+# this cycle - it's an exception (the robot isn't fighting at all), toggled independently via
+# toggle_dns, not a step on the way to being ready.
+
+
+async def toggle_captain_readiness(db: AsyncSession, match: Match, robot_id: str, user_id: str | None = None) -> Match:
+    """The team captain's own confirmation - unknown <-> ready_to_load only. A judge can do
+    this same toggle too (see judge_console_readiness_labels in app.routers.events), or advance
+    further via cycle_readiness. No-ops if a judge has already moved this robot further along
+    (loading_in/loaded_in/ready_to_fight) or marked it dns - a captain can't undo that."""
     participants = await _load_participants(db, match.id)
     participant = next(p for p in participants if p.robot_id == robot_id)
-    participant.ready = not participant.ready
-    await log_event(db, match, "robot_ready_toggled", robot_id=robot_id, data={"ready": participant.ready}, user_id=user_id)
+    if participant.readiness in ("unknown", "ready_to_load"):
+        participant.readiness = "unknown" if participant.readiness == "ready_to_load" else "ready_to_load"
+        await log_event(db, match, "readiness_changed", robot_id=robot_id, data={"readiness": participant.readiness}, user_id=user_id)
+        await db.commit()
+        await _broadcast_match(db, match)
+    return match
+
+
+async def cycle_readiness(db: AsyncSession, match: Match, robot_id: str, user_id: str | None = None) -> Match:
+    """Judge-only: advances one robot through the full readiness progression (unknown -> ready
+    to load -> loading in -> loaded in -> ready to fight -> back to unknown). Reaches every
+    non-dns state, including the same unknown/ready_to_load pair the captain's own toggle uses."""
+    participants = await _load_participants(db, match.id)
+    participant = next(p for p in participants if p.robot_id == robot_id)
+    try:
+        idx = READINESS_CYCLE.index(participant.readiness)
+    except ValueError:
+        idx = -1  # e.g. currently dns - cycling starts it over from the front
+    participant.readiness = READINESS_CYCLE[(idx + 1) % len(READINESS_CYCLE)]
+    await log_event(db, match, "readiness_changed", robot_id=robot_id, data={"readiness": participant.readiness}, user_id=user_id)
+    await db.commit()
+    await _broadcast_match(db, match)
+    return match
+
+
+async def toggle_dns(db: AsyncSession, match: Match, robot_id: str, user_id: str | None = None) -> Match:
+    """Judge-only: marks (or un-marks, back to unknown) a robot as dns - did not start.
+    Independent of the normal readiness progression - see READINESS_CYCLE."""
+    participants = await _load_participants(db, match.id)
+    participant = next(p for p in participants if p.robot_id == robot_id)
+    participant.readiness = "unknown" if participant.readiness == "dns" else "dns"
+    await log_event(db, match, "readiness_changed", robot_id=robot_id, data={"readiness": participant.readiness}, user_id=user_id)
     await db.commit()
     await _broadcast_match(db, match)
     return match
@@ -141,11 +181,11 @@ async def toggle_ready(db: AsyncSession, match: Match, robot_id: str, user_id: s
 
 async def begin_pre_match_countdown(db: AsyncSession, match: Match, user_id: str | None = None) -> Match:
     """The "3, 2, 1, fight" beat before the match clock actually starts. No-ops unless every
-    participant has confirmed ready. Ineligible competitors (failed weigh-in/inspection) are
+    participant is ready_to_fight. Ineligible competitors (failed weigh-in/inspection) are
     surfaced as a prominent warning on the judge console, not a hard block here - a judge can
     still choose to start the fight anyway (see docs/ARCHITECTURE.md #1)."""
     participants = await _load_participants(db, match.id)
-    if not all(p.ready for p in participants):
+    if not all(p.readiness == RTF for p in participants):
         return match
     duration = match.ruleset_snapshot.get("pre_match_countdown_seconds", 4)
     match.state = "countdown"
@@ -279,21 +319,21 @@ async def declare_end_condition(
     losing_robot_ids: list[str],
     user_id: str | None = None,
 ) -> Match:
-    """tap_out / forfeit: a single robot loses, everyone else in the match wins.
-    knockout: whoever is in losing_robot_ids is eliminated, the rest win - unless that's
-    *everyone* in the match, in which case it's a full-house KO and they all tie instead
-    (this is what used to be a separate 'double_knockout' declare button; now it just falls
-    out of how many participants were being counted when the KO countdown resolved).
-    These are clear-cut so we go straight to 'complete' - no separate awaiting_decision step
-    needed, unlike a time-expiry judges' decision."""
+    """tap_out / forfeit: whoever's in losing_robot_ids loses (or is eliminated for knockout),
+    everyone else in the match wins - unless that's *everyone*, in which case there's no winner
+    and it's a tie instead (a full-house knockout - historically 'double_knockout' - or an
+    all-dns forfeit; either way nobody's left standing to award the win to). These are
+    clear-cut so we go straight to 'complete' - no separate awaiting_decision step needed,
+    unlike a time-expiry judges' decision."""
     participants = await _load_participants(db, match.id)
     losing_set = set(losing_robot_ids)
     decided_by = condition
-    if condition == "knockout" and len(participants) > 1 and losing_set == {p.robot_id for p in participants}:
+    if len(participants) > 1 and losing_set == {p.robot_id for p in participants}:
         for p in participants:
             p.result = "tie"
             p.placement = 1
-        decided_by = "double_knockout"
+        if condition == "knockout":
+            decided_by = "double_knockout"
     else:
         for p in participants:
             if p.robot_id in losing_set:
@@ -393,7 +433,7 @@ async def cancel_match(db: AsyncSession, match: Match, user_id: str | None = Non
         p.elimination_reason = None
         p.being_counted = False
         p.release_timer_started_at_elapsed = None
-        p.ready = False
+        p.readiness = "unknown"
 
     await log_event(db, match, "match_cancelled", user_id=user_id)
     await db.commit()

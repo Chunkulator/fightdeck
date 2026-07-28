@@ -12,14 +12,19 @@
   <p>Entry status: <span class="badge badge-{{ 'active' if row.entry.status == 'confirmed' else 'scheduled' }}">{{ row.entry.status }}</span></p>
   {% if row.next_match %}
     <p>Next match: <strong>{{ row.next_match.state.replace('_',' ') }}</strong>{% if row.next_match.round_label %} · {{ row.next_match.round_label }}{% endif %}</p>
+    {% if row.participant %}
+      {% if row.participant.readiness in ('unknown', 'ready_to_load') %}
+      <p class="muted" style="font-size:.85rem;">Confirm once {{ row.robot.name }} is repaired and in working order - safe to load in whenever called.</p>
+      <form method="post" action="/events/{{ event.id }}/compete/match/{{ row.next_match.id }}/robot/{{ row.robot.id }}/readiness">
+        <button class="{{ 'btn-success' if row.participant.readiness == 'ready_to_load' else 'btn-outline' }}" style="width:100%">{{ row.robot.name }}: {{ 'Ready to Load' if row.participant.readiness == 'ready_to_load' else 'Not Ready' }}</button>
+      </form>
+      {% else %}
+      <p class="muted">Readiness: <strong>{{ row.participant.readiness.replace('_',' ') }}</strong> — being managed by the judge now.</p>
+      {% endif %}
+    {% endif %}
   {% else %}
     <p class="muted">No upcoming match scheduled right now.</p>
   {% endif %}
-  <p>Is {{ row.robot.name }} ready to fight?</p>
-  <div class="btn-grid">
-    <form method="post" action="/events/{{ event.id }}/compete/entry/{{ row.entry.id }}/readiness"><input type="hidden" name="readiness" value="ready"><button class="btn-success" style="width:100%">Ready</button></form>
-    <form method="post" action="/events/{{ event.id }}/compete/entry/{{ row.entry.id }}/readiness"><input type="hidden" name="readiness" value="not_ready"><button class="btn-warn" style="width:100%">Not Ready</button></form>
-  </div>
 </div>
 {% endfor %}
 {% if not rows %}<p class="muted">No entries here yet.</p>{% endif %}
