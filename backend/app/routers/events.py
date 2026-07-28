@@ -459,6 +459,24 @@ async def action_load_in(
     return RedirectResponse(url=f"/events/{event_id}/judge/{arena_id}", status_code=303)
 
 
+@router.post("/{event_id}/judge/{arena_id}/delay")
+async def action_delay_match(event_id: str, arena_id: str, user: User = Depends(require_user), db: AsyncSession = Depends(get_db)):
+    """The opposite of load-in: pushes the current Load In match to the back of the queue and
+    promotes whatever was next in Up Next to Load In instead - for a team that isn't ready yet
+    and needs more time without holding up the arena. No-ops if there's nothing else queued to
+    promote in its place (the UI hides the button in that case too)."""
+    result = await db.execute(
+        select(Match).where(Match.arena_id == arena_id, Match.state.in_(QUEUED_STATES)).order_by(Match.queue_position)
+    )
+    queued = list(result.scalars().all())
+    if len(queued) > 1:
+        reordered = queued[1:] + [queued[0]]
+        for i, m in enumerate(reordered):
+            m.queue_position = i
+        await db.commit()
+    return RedirectResponse(url=f"/events/{event_id}/judge/{arena_id}", status_code=303)
+
+
 @router.post("/{event_id}/judge/{arena_id}/reorder")
 async def action_reorder_queue(
     event_id: str, arena_id: str, match_id: list[str] = Form(...), user: User = Depends(require_user), db: AsyncSession = Depends(get_db)

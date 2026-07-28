@@ -258,7 +258,10 @@ the arena's queue, or move to a different arena/session entirely). The matchmaki
 auto-suggests an initial order; any `admin` can modify it before or during a session. The judge
 console's own queue view has its own lightweight version of this scoped to what a judge needs
 mid-event: click any match in Up Next to load it straight in (promotes it to the front of the
-arena's queue), or drag to reorder the rest.
+arena's queue), drag to reorder the rest, or - the other direction - Delay the current Load In
+match to send it to the back of the queue and promote whichever was next instead, for a team
+that isn't ready yet without holding up the arena. Delay only shows when there's another match
+queued to promote in its place.
 
 ## 11. Broadcast & overlay
 

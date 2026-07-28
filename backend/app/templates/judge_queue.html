@@ -63,7 +63,14 @@
 </div>
 {% elif next_match %}
 <div class="card">
-  <h3 style="margin-top:0">Load In</h3>
+  <div style="display:flex; justify-content:space-between; align-items:center;">
+    <h3 style="margin:0">Load In</h3>
+    {% if upcoming_matches %}
+    <form method="post" action="/events/{{ event.id }}/judge/{{ arena.id }}/delay">
+      <button type="submit" class="btn-outline" style="padding:.3rem .6rem; font-size:.85rem;">Delay</button>
+    </form>
+    {% endif %}
+  </div>
   <div class="matchup">{{ colored_matchup(next_match.participants) }}</div>
   {% set all_ready = next_match.participants|selectattr('ready')|list|length == next_match.participants|length %}
   {% set ineligible_here = next_match.participants|selectattr('robot_id', 'in', ineligible_robot_ids)|list %}
