@@ -277,6 +277,17 @@ match to send it to the back of the queue and promote whichever was next instead
 that isn't ready yet without holding up the arena. Delay only shows when there's another match
 queued to promote in its place.
 
+**Client-side clock sync** — the match/queue clocks (`#clock`, `#queue-clock`) are rendered
+server-side with an absolute reference point, not just a "seconds remaining" snapshot: each page
+load also carries `clock_started_at_ms` (epoch ms of `Match.clock_started_at`) and `server_now_ms`
+(epoch ms of the server's clock at render time). The client computes `offset = server_now_ms -
+Date.now()` once, then recomputes `remaining = remaining_at_start - (Date.now() + offset -
+clock_started_at_ms) / 1000` fresh on every tick (4×/second), instead of decrementing a counter
+once per `setInterval`. Two devices watching the same match no longer drift apart from their own
+tick-phase timing (previously up to ~2s apart) — both derive the same value from the same
+server-anchored instant regardless of when their own interval callbacks happen to fire, and each
+corrects for its own local clock skew independently via its own `offset`.
+
 ## 11. Broadcast & overlay
 
 - **Stream** — an OBS browser-source instance, decoupled from Arena. A **director** can rebind

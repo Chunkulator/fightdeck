@@ -117,6 +117,28 @@ function connectLive(channel) {
   };
 }
 
+// Builds a function that computes "remaining seconds" fresh from an absolute reference point
+// on every call, instead of decrementing a counter once per tick. Two devices ticking their own
+// setInterval independently drift apart by however far their tick phases happen to land within
+// each second (up to ~2s observed) - anchoring every computation to the *server's* clock_started_at
+// timestamp (adjusted by this device's own clock offset from the server) means both devices
+// compute the same value at the same real-world instant, regardless of when their own interval
+// callbacks fire.
+function makeRemainingClock(el, remainingAtStart) {
+  const startedAtMs = parseInt(el.dataset.startedAtMs, 10);
+  const serverNowMs = parseInt(el.dataset.serverNowMs, 10);
+  const hasSync = Number.isFinite(startedAtMs) && Number.isFinite(serverNowMs);
+  const offsetMs = hasSync ? serverNowMs - Date.now() : 0;
+  const pageLoadMs = Date.now();
+
+  return () => {
+    const elapsedS = hasSync
+      ? (Date.now() + offsetMs - startedAtMs) / 1000
+      : (Date.now() - pageLoadMs) / 1000;
+    return Math.max(0, remainingAtStart - elapsedS);
+  };
+}
+
 // Main match clock. Auto-advances to the judges' decision when it hits zero, unless a KO
 // countdown was blocking at page-load time - if one resolves while this page is open, the
 // resulting DOM patch (see applyFreshHtml) re-renders this element fresh with an up-to-date
@@ -124,18 +146,22 @@ function connectLive(channel) {
 function tickClock() {
   const el = document.getElementById("clock");
   if (!el) return;
-  let remaining = parseInt(el.dataset.remaining, 10);
   const running = el.dataset.running === "1";
   if (!running) return;
 
+  const remainingAtStart = parseInt(el.dataset.remaining, 10);
+  const getRemaining = makeRemainingClock(el, remainingAtStart);
   const blocking = el.dataset.blocking === "1";
   const timeExpireForm = document.getElementById("time-expire-form");
   let submitted = false;
 
+  // Ticks 4x/second so the displayed second-boundary transition lands close to the real
+  // instant it's computed to happen, rather than only checking once a second like before.
   const interval = setInterval(() => {
-    if (remaining > 0) remaining -= 1;
-    const m = Math.floor(remaining / 60).toString().padStart(2, "0");
-    const s = (remaining % 60).toString().padStart(2, "0");
+    const remaining = getRemaining();
+    const flooredRemaining = Math.floor(remaining);
+    const m = Math.floor(flooredRemaining / 60).toString().padStart(2, "0");
+    const s = (flooredRemaining % 60).toString().padStart(2, "0");
     el.textContent = `${m}:${s}`;
 
     if (remaining <= 0 && !blocking && !submitted && timeExpireForm) {
@@ -143,7 +169,7 @@ function tickClock() {
       clearInterval(interval);
       timeExpireForm.requestSubmit ? timeExpireForm.requestSubmit() : timeExpireForm.submit();
     }
-  }, 1000);
+  }, 250);
   _tickIntervals.push(interval);
 }
 
@@ -153,16 +179,17 @@ function tickClock() {
 function tickQueueClock() {
   const el = document.getElementById("queue-clock");
   if (!el) return;
-  let remaining = parseInt(el.dataset.remaining, 10);
-  if (Number.isNaN(remaining)) return;
+  const remainingAtStart = parseInt(el.dataset.remaining, 10);
+  if (Number.isNaN(remainingAtStart)) return;
   if (el.dataset.running !== "1") return;
 
+  const getRemaining = makeRemainingClock(el, remainingAtStart);
   const interval = setInterval(() => {
-    if (remaining > 0) remaining -= 1;
+    const remaining = Math.floor(getRemaining());
     const m = Math.floor(remaining / 60).toString().padStart(2, "0");
     const s = (remaining % 60).toString().padStart(2, "0");
     el.textContent = `${m}:${s}`;
-  }, 1000);
+  }, 250);
   _tickIntervals.push(interval);
 }
 

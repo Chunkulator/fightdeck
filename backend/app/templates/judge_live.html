@@ -25,7 +25,7 @@
 
     {% if clock is not none %}
     <div style="display:flex; align-items:center; justify-content:center; gap:1rem; flex-wrap:wrap;">
-      <div class="clock" id="clock" data-remaining="{{ clock }}" data-running="{{ '1' if match.state == 'active' else '0' }}" data-blocking="{{ '1' if blocking_countdown else '0' }}">{{ '%02d:%02d' % (clock // 60, clock % 60) }}</div>
+      <div class="clock" id="clock" data-remaining="{{ clock }}" data-running="{{ '1' if match.state == 'active' else '0' }}" data-blocking="{{ '1' if blocking_countdown else '0' }}" data-started-at-ms="{{ clock_started_at_ms if clock_started_at_ms is not none else '' }}" data-server-now-ms="{{ server_now_ms }}">{{ '%02d:%02d' % (clock // 60, clock % 60) }}</div>
       {% if match.state == 'active' %}
       <form method="post" action="/events/{{ event.id }}/judge/{{ arena.id }}/pause"><input type="hidden" name="reason" value="paused"><button class="btn-warn">Pause</button></form>
       {% elif match.state == 'paused' %}

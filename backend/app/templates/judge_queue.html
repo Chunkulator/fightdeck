@@ -47,7 +47,7 @@
     </div>
     <p style="text-align:center"><span class="badge badge-{{ live_match.state }}">{{ live_match.state.replace('_',' ') }}</span></p>
     {% if live_match_clock is not none %}
-    <p class="muted" id="queue-clock" data-remaining="{{ live_match_clock }}" data-running="{{ '1' if live_match.state == 'active' else '0' }}" style="text-align:center; font-size:1.3rem; font-variant-numeric: tabular-nums; margin:0 0 .5rem;">{{ '%02d:%02d' % (live_match_clock // 60, live_match_clock % 60) }}</p>
+    <p class="muted" id="queue-clock" data-remaining="{{ live_match_clock }}" data-running="{{ '1' if live_match.state == 'active' else '0' }}" data-started-at-ms="{{ live_match_clock_started_at_ms if live_match_clock_started_at_ms is not none else '' }}" data-server-now-ms="{{ server_now_ms }}" style="text-align:center; font-size:1.3rem; font-variant-numeric: tabular-nums; margin:0 0 .5rem;">{{ '%02d:%02d' % (live_match_clock // 60, live_match_clock % 60) }}</p>
     {% endif %}
   </a>
   <div style="text-align:center; margin-top:.5rem;">

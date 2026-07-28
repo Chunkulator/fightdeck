@@ -5,6 +5,8 @@ View tab), but which other tabs are visible depends on the viewer's league-wide 
 whether any of their teams have a robot entered here (-> Compete). See
 docs/ARCHITECTURE.md #4 and #14.
 """
+from datetime import datetime, timezone
+
 from fastapi import APIRouter, Depends, File, Form, Request, UploadFile
 from fastapi.responses import RedirectResponse
 from sqlalchemy import select
@@ -43,6 +45,18 @@ READINESS_LABELS = {
     "ready_to_fight": "Ready to Fight",
     "dns": "DNS",
 }
+
+
+def _epoch_ms(dt: datetime | None) -> int | None:
+    """Every stored datetime in this codebase is naive UTC (datetime.utcnow()) - attach that
+    explicitly before converting, since a naive .timestamp() call assumes local time and would
+    give the wrong epoch value otherwise. Used so the client can compute a running clock's
+    remaining time from this absolute instant instead of a locally-ticked counter, which is
+    what let two devices watching the same match drift up to ~2s apart (see live.js tickClock -
+    each device's own setInterval phase, not the actual elapsed time, was driving the display)."""
+    if dt is None:
+        return None
+    return int(dt.replace(tzinfo=timezone.utc).timestamp() * 1000)
 
 
 async def _viewer_context(db: AsyncSession, user: User | None, event: Event) -> dict:
@@ -279,8 +293,6 @@ async def set_weighin(
     weighin.measured_weight_g = measured_weight_g
     weighin.status = "compliant" if measured_weight_g <= threshold else "overweight"
     weighin.checked_by = user.id
-    from datetime import datetime
-
     weighin.checked_at = datetime.utcnow()
     await db.commit()
     return RedirectResponse(url=f"/events/{event_id}/scrutineering", status_code=303)
@@ -297,8 +309,6 @@ async def cycle_inspection_status(
     row = await db.get(RobotEventInspectionStatus, status_id)
     row.status = _NEXT_INSPECTION_STATUS[row.status]
     row.checked_by = user.id
-    from datetime import datetime
-
     row.checked_at = datetime.utcnow()
     await db.commit()
     return RedirectResponse(url=f"/events/{event_id}/scrutineering", status_code=303)
@@ -422,6 +432,9 @@ async def judge_console(request: Request, event_id: str, arena_id: str, user: Us
     arena = await db.get(Arena, arena_id)
     live_match = await _currently_live_match_for_arena(db, arena_id)
     live_match_clock = match_state.current_clock_seconds(live_match) if live_match else None
+    live_match_clock_started_at_ms = (
+        _epoch_ms(live_match.clock_started_at) if live_match and live_match.state == "active" else None
+    )
     next_match = None if live_match else await _next_up_match_for_arena(db, arena_id)
     upcoming_matches = await _upcoming_matches_for_arena(db, arena_id, exclude_id=next_match.id if next_match else None)
     ineligible_robot_ids = await _ineligible_robot_ids_for_matches(
@@ -438,6 +451,8 @@ async def judge_console(request: Request, event_id: str, arena_id: str, user: Us
             "arena": arena,
             "live_match": live_match,
             "live_match_clock": live_match_clock,
+            "live_match_clock_started_at_ms": live_match_clock_started_at_ms,
+            "server_now_ms": _epoch_ms(datetime.utcnow()),
             "next_match": next_match,
             "upcoming_matches": upcoming_matches,
             "ineligible_robot_ids": ineligible_robot_ids,
@@ -537,6 +552,8 @@ async def judge_live(request: Request, event_id: str, arena_id: str, user: User 
             "arena": arena,
             "match": match,
             "clock": clock,
+            "clock_started_at_ms": _epoch_ms(match.clock_started_at) if match.state == "active" else None,
+            "server_now_ms": _epoch_ms(datetime.utcnow()),
             "blocking_countdown": blocking_countdown,
             "countdown_remaining": countdown_remaining,
             "ko_remaining": ko_remaining,
