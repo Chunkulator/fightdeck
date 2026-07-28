@@ -15,8 +15,9 @@
     {% if row.participant %}
       {% if row.participant.readiness in ('unknown', 'ready_to_load') %}
       <p class="muted" style="font-size:.85rem;">Confirm once {{ row.robot.name }} is repaired and in working order - safe to load in whenever called.</p>
-      <form method="post" action="/events/{{ event.id }}/compete/match/{{ row.next_match.id }}/robot/{{ row.robot.id }}/readiness">
-        <button class="{{ 'btn-success' if row.participant.readiness == 'ready_to_load' else 'btn-outline' }}" style="width:100%">{{ row.robot.name }}: {{ 'Ready to Load' if row.participant.readiness == 'ready_to_load' else 'Not Ready' }}</button>
+      <form method="post" action="/events/{{ event.id }}/compete/match/{{ row.next_match.id }}/robot/{{ row.robot.id }}/readiness" class="radio-group">
+        <label><input type="radio" name="readiness" value="unknown" onchange="this.form.requestSubmit()" {{ 'checked' if row.participant.readiness == 'unknown' }}> Not Ready</label>
+        <label><input type="radio" name="readiness" value="ready_to_load" onchange="this.form.requestSubmit()" {{ 'checked' if row.participant.readiness == 'ready_to_load' }}> Ready to Load</label>
       </form>
       {% else %}
       <p class="muted">Readiness: <strong>{{ row.participant.readiness.replace('_',' ') }}</strong> — being managed by the judge now.</p>

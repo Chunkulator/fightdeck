@@ -566,37 +566,16 @@ async def action_start_confirm(event_id: str, arena_id: str, user: User = Depend
     return RedirectResponse(url=f"/events/{event_id}/judge/{arena_id}/live", status_code=303)
 
 
-@router.post("/{event_id}/judge/{arena_id}/readiness/toggle")
-async def action_readiness_toggle(
-    event_id: str, arena_id: str, robot_id: str = Form(...), user: User = Depends(require_user), db: AsyncSession = Depends(get_db)
+@router.post("/{event_id}/judge/{arena_id}/readiness/set")
+async def action_readiness_set(
+    event_id: str, arena_id: str, robot_id: str = Form(...), readiness: str = Form(...),
+    user: User = Depends(require_user), db: AsyncSession = Depends(get_db),
 ):
-    """The simple unknown<->ready_to_load toggle - same one the team captain has on their own
-    Compete tab, also available to a judge."""
+    """Judge-only: the Load In tile's radio buttons - sets a robot's readiness directly to any
+    of the 6 states."""
     match = await _live_match_for_arena(db, arena_id)
     if match:
-        await match_state.toggle_captain_readiness(db, match, robot_id, user.id)
-    return RedirectResponse(url=f"/events/{event_id}/judge/{arena_id}", status_code=303)
-
-
-@router.post("/{event_id}/judge/{arena_id}/readiness/cycle")
-async def action_readiness_cycle(
-    event_id: str, arena_id: str, robot_id: str = Form(...), user: User = Depends(require_user), db: AsyncSession = Depends(get_db)
-):
-    """Judge-only: advances a robot through the full readiness progression."""
-    match = await _live_match_for_arena(db, arena_id)
-    if match:
-        await match_state.cycle_readiness(db, match, robot_id, user.id)
-    return RedirectResponse(url=f"/events/{event_id}/judge/{arena_id}", status_code=303)
-
-
-@router.post("/{event_id}/judge/{arena_id}/readiness/dns")
-async def action_readiness_dns(
-    event_id: str, arena_id: str, robot_id: str = Form(...), user: User = Depends(require_user), db: AsyncSession = Depends(get_db)
-):
-    """Judge-only: marks/unmarks a robot as dns (did not start)."""
-    match = await _live_match_for_arena(db, arena_id)
-    if match:
-        await match_state.toggle_dns(db, match, robot_id, user.id)
+        await match_state.set_readiness(db, match, robot_id, readiness, user.id)
     return RedirectResponse(url=f"/events/{event_id}/judge/{arena_id}", status_code=303)
 
 
@@ -744,12 +723,13 @@ async def compete(request: Request, event_id: str, user: User = Depends(require_
 
 
 @router.post("/{event_id}/compete/match/{match_id}/robot/{robot_id}/readiness")
-async def toggle_match_readiness(
-    event_id: str, match_id: str, robot_id: str, user: User = Depends(require_user), db: AsyncSession = Depends(get_db)
+async def set_match_readiness(
+    event_id: str, match_id: str, robot_id: str, readiness: str = Form(...),
+    user: User = Depends(require_user), db: AsyncSession = Depends(get_db),
 ):
-    """The captain's "ready to load in at the next scheduled match" toggle - unknown <->
-    ready_to_load only (see match_state.toggle_captain_readiness). Only the robot's own team
-    can set it - checked here rather than relying on the UI only showing their own robots."""
+    """The captain's "ready to load in at the next scheduled match" control - unknown <->
+    ready_to_load only (see match_state.set_captain_readiness). Only the robot's own team can
+    set it - checked here rather than relying on the UI only showing their own robots."""
     is_member_result = await db.execute(
         select(TeamMember.id)
         .join(Robot, Robot.team_id == TeamMember.team_id)
@@ -759,7 +739,7 @@ async def toggle_match_readiness(
         return RedirectResponse(url=f"/events/{event_id}/compete?error=not_authorized", status_code=303)
     match = await db.get(Match, match_id)
     if match:
-        await match_state.toggle_captain_readiness(db, match, robot_id, user.id)
+        await match_state.set_captain_readiness(db, match, robot_id, readiness, user.id)
     return RedirectResponse(url=f"/events/{event_id}/compete", status_code=303)
 
 

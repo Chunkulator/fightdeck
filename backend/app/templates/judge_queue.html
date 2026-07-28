@@ -76,12 +76,17 @@
   {% set dns_participants = next_match.participants|selectattr('readiness', 'equalto', 'dns')|list %}
   {% set can_forfeit = dns_participants|length > 0 and dns_participants|length >= next_match.participants|length - 1 %}
   {% set ineligible_here = next_match.participants|selectattr('robot_id', 'in', ineligible_robot_ids)|list %}
-  <p class="muted" style="text-align:center; font-size:.85rem;">Click a robot's state to advance it (unknown → ready to load → loading in → loaded in → ready to fight). DNS is independent.</p>
-  <div class="btn-grid">
+  <p class="muted" style="text-align:center; font-size:.85rem;">Select each robot's current readiness.</p>
+  <div class="robot-columns">
     {% for p in next_match.participants %}
-    <div>
-      <form method="post" action="/events/{{ event.id }}/judge/{{ arena.id }}/readiness/cycle"><input type="hidden" name="robot_id" value="{{ p.robot.id }}"><button class="{{ 'btn-success' if p.readiness == 'ready_to_fight' else 'btn-outline' }}" style="width:100%">{{ p.robot.name }}: {{ readiness_labels[p.readiness] }}</button></form>
-      <form method="post" action="/events/{{ event.id }}/judge/{{ arena.id }}/readiness/dns" style="margin-top:.35rem;"><input type="hidden" name="robot_id" value="{{ p.robot.id }}"><button class="{{ 'btn-danger' if p.readiness == 'dns' else 'btn-outline' }}" style="width:100%">{{ 'Undo DNS' if p.readiness == 'dns' else 'DNS' }}</button></form>
+    <div class="robot-column">
+      <h4>{{ p.robot.name }}</h4>
+      <form method="post" action="/events/{{ event.id }}/judge/{{ arena.id }}/readiness/set" class="radio-group">
+        <input type="hidden" name="robot_id" value="{{ p.robot.id }}">
+        {% for state in ['dns', 'unknown', 'ready_to_load', 'loading_in', 'loaded_in', 'ready_to_fight'] %}
+        <label><input type="radio" name="readiness" value="{{ state }}" onchange="this.form.requestSubmit()" {{ 'checked' if p.readiness == state }}> {{ readiness_labels[state] }}</label>
+        {% endfor %}
+      </form>
     </div>
     {% endfor %}
   </div>

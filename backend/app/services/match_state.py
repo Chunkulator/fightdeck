@@ -129,51 +129,37 @@ async def log_event(
 
 
 RTF = "ready_to_fight"
-READINESS_CYCLE = ["unknown", "ready_to_load", "loading_in", "loaded_in", RTF]
-# the forward progression a judge can cycle a robot through. DNS is deliberately not part of
-# this cycle - it's an exception (the robot isn't fighting at all), toggled independently via
-# toggle_dns, not a step on the way to being ready.
+READINESS_STATES = ["dns", "unknown", "ready_to_load", "loading_in", "loaded_in", RTF]
+CAPTAIN_READINESS_STATES = ("unknown", "ready_to_load")
 
 
-async def toggle_captain_readiness(db: AsyncSession, match: Match, robot_id: str, user_id: str | None = None) -> Match:
-    """The team captain's own confirmation - unknown <-> ready_to_load only. A judge can do
-    this same toggle too (see judge_console_readiness_labels in app.routers.events), or advance
-    further via cycle_readiness. No-ops if a judge has already moved this robot further along
-    (loading_in/loaded_in/ready_to_fight) or marked it dns - a captain can't undo that."""
+async def set_captain_readiness(db: AsyncSession, match: Match, robot_id: str, readiness: str, user_id: str | None = None) -> Match:
+    """The team captain's own control, on their Compete tab - can only move between unknown and
+    ready_to_load, and only while the robot is currently in one of those two - a judge who's
+    already progressed it further (loading_in/loaded_in/ready_to_fight) or marked it dns can't
+    be overridden by the captain."""
+    if readiness not in CAPTAIN_READINESS_STATES:
+        return match
     participants = await _load_participants(db, match.id)
     participant = next(p for p in participants if p.robot_id == robot_id)
-    if participant.readiness in ("unknown", "ready_to_load"):
-        participant.readiness = "unknown" if participant.readiness == "ready_to_load" else "ready_to_load"
-        await log_event(db, match, "readiness_changed", robot_id=robot_id, data={"readiness": participant.readiness}, user_id=user_id)
+    if participant.readiness in CAPTAIN_READINESS_STATES:
+        participant.readiness = readiness
+        await log_event(db, match, "readiness_changed", robot_id=robot_id, data={"readiness": readiness}, user_id=user_id)
         await db.commit()
         await _broadcast_match(db, match)
     return match
 
 
-async def cycle_readiness(db: AsyncSession, match: Match, robot_id: str, user_id: str | None = None) -> Match:
-    """Judge-only: advances one robot through the full readiness progression (unknown -> ready
-    to load -> loading in -> loaded in -> ready to fight -> back to unknown). Reaches every
-    non-dns state, including the same unknown/ready_to_load pair the captain's own toggle uses."""
+async def set_readiness(db: AsyncSession, match: Match, robot_id: str, readiness: str, user_id: str | None = None) -> Match:
+    """Judge-only: sets a robot's readiness directly to any of the 6 states (the Load In tile's
+    radio buttons) - no progression to enforce, a judge can jump straight to any state
+    including back to dns/unknown."""
+    if readiness not in READINESS_STATES:
+        return match
     participants = await _load_participants(db, match.id)
     participant = next(p for p in participants if p.robot_id == robot_id)
-    try:
-        idx = READINESS_CYCLE.index(participant.readiness)
-    except ValueError:
-        idx = -1  # e.g. currently dns - cycling starts it over from the front
-    participant.readiness = READINESS_CYCLE[(idx + 1) % len(READINESS_CYCLE)]
-    await log_event(db, match, "readiness_changed", robot_id=robot_id, data={"readiness": participant.readiness}, user_id=user_id)
-    await db.commit()
-    await _broadcast_match(db, match)
-    return match
-
-
-async def toggle_dns(db: AsyncSession, match: Match, robot_id: str, user_id: str | None = None) -> Match:
-    """Judge-only: marks (or un-marks, back to unknown) a robot as dns - did not start.
-    Independent of the normal readiness progression - see READINESS_CYCLE."""
-    participants = await _load_participants(db, match.id)
-    participant = next(p for p in participants if p.robot_id == robot_id)
-    participant.readiness = "unknown" if participant.readiness == "dns" else "dns"
-    await log_event(db, match, "readiness_changed", robot_id=robot_id, data={"readiness": participant.readiness}, user_id=user_id)
+    participant.readiness = readiness
+    await log_event(db, match, "readiness_changed", robot_id=robot_id, data={"readiness": readiness}, user_id=user_id)
     await db.commit()
     await _broadcast_match(db, match)
     return match
