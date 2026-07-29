@@ -124,17 +124,28 @@ function connectLive(channel) {
 // timestamp (adjusted by this device's own clock offset from the server) means both devices
 // compute the same value at the same real-world instant, regardless of when their own interval
 // callbacks fire.
+//
+// remainingAtStart is already net of elapsed-since-match-start (that's what
+// current_clock_seconds computes server-side), while elapsed-since-match-start is exactly what
+// gets measured again below against clock_started_at - subtracting it a second time overstates
+// how much time has passed by however long the match had already been running at render time,
+// so every DOM patch well into a match (KO count, release timer, pause/resume...) made the clock
+// visibly skip ahead. Reconstructing the full match duration up front avoids counting that same
+// stretch of elapsed time twice.
 function makeRemainingClock(el, remainingAtStart) {
   const startedAtMs = parseInt(el.dataset.startedAtMs, 10);
   const serverNowMs = parseInt(el.dataset.serverNowMs, 10);
   const hasSync = Number.isFinite(startedAtMs) && Number.isFinite(serverNowMs);
+  const durationS = hasSync ? remainingAtStart + (serverNowMs - startedAtMs) / 1000 : null;
   const offsetMs = hasSync ? serverNowMs - Date.now() : 0;
   const pageLoadMs = Date.now();
 
   return () => {
-    const elapsedS = hasSync
-      ? (Date.now() + offsetMs - startedAtMs) / 1000
-      : (Date.now() - pageLoadMs) / 1000;
+    if (hasSync) {
+      const elapsedS = (Date.now() + offsetMs - startedAtMs) / 1000;
+      return Math.max(0, durationS - elapsedS);
+    }
+    const elapsedS = (Date.now() - pageLoadMs) / 1000;
     return Math.max(0, remainingAtStart - elapsedS);
   };
 }
@@ -154,10 +165,15 @@ function tickClock() {
   const blocking = el.dataset.blocking === "1";
   const timeExpireForm = document.getElementById("time-expire-form");
   let submitted = false;
+  let interval;
 
-  // Ticks 4x/second so the displayed second-boundary transition lands close to the real
-  // instant it's computed to happen, rather than only checking once a second like before.
-  const interval = setInterval(() => {
+  // Runs immediately (not just on the interval) so the display is correct the instant this
+  // element exists, rather than showing the stale server-rendered text until the first tick
+  // fires - a newly-created setInterval's first callback isn't guaranteed to land at exactly
+  // +250ms (a backgrounded/throttled tab can delay it far longer), and every DOM patch (see
+  // applyFreshHtml) tears down and recreates this element, so that gap would otherwise recur
+  // on every KO/release/pause/resume action, not just on page load.
+  const render = () => {
     const remaining = getRemaining();
     const flooredRemaining = Math.floor(remaining);
     const m = Math.floor(flooredRemaining / 60).toString().padStart(2, "0");
@@ -169,7 +185,11 @@ function tickClock() {
       clearInterval(interval);
       timeExpireForm.requestSubmit ? timeExpireForm.requestSubmit() : timeExpireForm.submit();
     }
-  }, 250);
+  };
+  render();
+  // Ticks 4x/second so the displayed second-boundary transition lands close to the real
+  // instant it's computed to happen, rather than only checking once a second like before.
+  interval = setInterval(render, 250);
   _tickIntervals.push(interval);
 }
 
@@ -184,12 +204,14 @@ function tickQueueClock() {
   if (el.dataset.running !== "1") return;
 
   const getRemaining = makeRemainingClock(el, remainingAtStart);
-  const interval = setInterval(() => {
+  const render = () => {
     const remaining = Math.floor(getRemaining());
     const m = Math.floor(remaining / 60).toString().padStart(2, "0");
     const s = (remaining % 60).toString().padStart(2, "0");
     el.textContent = `${m}:${s}`;
-  }, 250);
+  };
+  render();
+  const interval = setInterval(render, 250);
   _tickIntervals.push(interval);
 }
 
