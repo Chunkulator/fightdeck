@@ -346,6 +346,7 @@ function initUpNextInteractions() {
   if (!container) return;
 
   container.addEventListener("click", async (e) => {
+    if (e.target.closest(".drag-handle")) return; // handle is for dragging, not loading in
     const item = e.target.closest(".up-next-item");
     const url = container.dataset.loadInUrl;
     if (!item || !url) return;
@@ -361,6 +362,19 @@ function initUpNextInteractions() {
     }
   });
 
+  async function submitReorder() {
+    const url = container.dataset.reorderUrl;
+    if (!url) return;
+    const params = new URLSearchParams();
+    container.querySelectorAll(".up-next-item").forEach((el) => params.append("match_id", el.dataset.matchId));
+    try {
+      const resp = await fetch(url, { method: "POST", body: params, credentials: "same-origin" });
+      applyFetchResult(resp, await resp.text());
+    } catch {
+      location.reload();
+    }
+  }
+
   let dragEl = null;
   container.querySelectorAll(".up-next-item").forEach((item) => {
     item.addEventListener("dragstart", () => {
@@ -370,16 +384,7 @@ function initUpNextInteractions() {
     item.addEventListener("dragend", async () => {
       item.classList.remove("dragging");
       dragEl = null;
-      const url = container.dataset.reorderUrl;
-      if (!url) return;
-      const params = new URLSearchParams();
-      container.querySelectorAll(".up-next-item").forEach((el) => params.append("match_id", el.dataset.matchId));
-      try {
-        const resp = await fetch(url, { method: "POST", body: params, credentials: "same-origin" });
-        applyFetchResult(resp, await resp.text());
-      } catch {
-        location.reload();
-      }
+      await submitReorder();
     });
   });
 
@@ -392,6 +397,47 @@ function initUpNextInteractions() {
     } else {
       container.insertBefore(dragEl, after);
     }
+  });
+
+  // The HTML5 drag-and-drop above never fires from touch input at all - on a phone, dragging a
+  // `draggable` element just pans the page instead of reordering anything. A dedicated small
+  // handle (rather than the whole row) keeps that touch-drag gesture from swallowing normal
+  // list scrolling everywhere else, and from fighting the row's own tap-to-load-in click.
+  let touchDragEl = null;
+  container.querySelectorAll(".drag-handle").forEach((handle) => {
+    const item = handle.closest(".up-next-item");
+    handle.addEventListener(
+      "touchstart",
+      (e) => {
+        touchDragEl = item;
+        item.classList.add("dragging");
+        e.preventDefault();
+      },
+      { passive: false }
+    );
+  });
+
+  container.addEventListener(
+    "touchmove",
+    (e) => {
+      if (!touchDragEl) return;
+      e.preventDefault();
+      const touch = e.touches[0];
+      const after = getDragAfterElement(container, touch.clientY);
+      if (after == null) {
+        container.appendChild(touchDragEl);
+      } else {
+        container.insertBefore(touchDragEl, after);
+      }
+    },
+    { passive: false }
+  );
+
+  container.addEventListener("touchend", async () => {
+    if (!touchDragEl) return;
+    touchDragEl.classList.remove("dragging");
+    touchDragEl = null;
+    await submitReorder();
   });
 }
 

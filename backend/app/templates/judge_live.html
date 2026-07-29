@@ -8,9 +8,6 @@
 
 <div id="ajax-zone">
   <div class="card" id="match-card">
-    <div class="matchup" style="margin-top:0">
-      {% for p in match.participants %}{{ p.robot.name }}{% if not loop.last %} <span class="muted">vs</span> {% endif %}{% endfor %}
-    </div>
     <p style="text-align:center">
       <span class="badge badge-{{ match.state }}">{{ match.state.replace('_',' ') }}</span>
     </p>
@@ -45,6 +42,7 @@
     <div class="robot-columns">
       {% for p in match.participants %}
       <div class="robot-column">
+        {% if p.robot.photo_url %}<img src="{{ p.robot.photo_url }}" alt="" style="align-self:center; width:120px; height:120px; object-fit:cover; border-radius:8px;">{% endif %}
         <h4>{{ p.robot.name }}</h4>
         {% if ko_enabled %}
         <form method="post" action="/events/{{ event.id }}/judge/{{ arena.id }}/countdown/ko">
