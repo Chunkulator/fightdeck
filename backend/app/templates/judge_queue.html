@@ -100,7 +100,7 @@
   <p style="text-align:center; margin-top:1rem;"><span class="weight-over">⚠ Not eligible: {{ ineligible_here|map(attribute='robot.name')|join(', ') }}</span><br><span class="muted" style="font-size:.85rem;">hasn't passed weigh-in/safety inspection - starting anyway is a judge override</span></p>
   {% endif %}
   {% if all_ready_to_fight %}
-  <form method="post" action="/events/{{ event.id }}/judge/{{ arena.id }}/start" style="margin-top:1rem;"><button class="btn-success" style="width:100%">Start Match Timer</button></form>
+  <form method="post" action="/events/{{ event.id }}/judge/{{ arena.id }}/start" style="margin-top:1rem;"><button class="btn-success" style="width:100%; padding:1rem; font-size:1.05rem;">Start Match</button></form>
   {% else %}
   <p class="muted" style="text-align:center; margin-top:1rem;">Waiting for every robot to reach ready to fight.</p>
   {% endif %}
