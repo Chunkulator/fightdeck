@@ -22,6 +22,7 @@ from app.models import (
     Entry,
     Event,
     InspectionItemDefinition,
+    League,
     Match,
     MatchParticipant,
     Robot,
@@ -59,6 +60,13 @@ def _epoch_ms(dt: datetime | None) -> int | None:
     return int(dt.replace(tzinfo=timezone.utc).timestamp() * 1000)
 
 
+async def _is_demo_league(db: AsyncSession, league_id: str) -> bool:
+    """True for a league auto-created by app.services.demo for a try-it-out session - the judge
+    console shows a Reset button instead of nothing changing here at all otherwise."""
+    league = await db.get(League, league_id)
+    return bool(league and league.demo_session_id is not None)
+
+
 async def _viewer_context(db: AsyncSession, user: User | None, event: Event) -> dict:
     caps = await get_league_capabilities(db, user.id, event.league_id) if user else set()
     can_compete = False
@@ -88,7 +96,12 @@ async def _viewer_context(db: AsyncSession, user: User | None, event: Event) -> 
 
 @router.get("")
 async def list_events(request: Request, q: str = "", user: User | None = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
-    stmt = select(Event).order_by(Event.start_date)
+    stmt = (
+        select(Event)
+        .join(League, League.id == Event.league_id)
+        .where(League.demo_session_id.is_(None))
+        .order_by(Event.start_date)
+    )
     if q:
         stmt = stmt.where(Event.location.ilike(f"%{q}%"))
     result = await db.execute(stmt)
@@ -442,6 +455,7 @@ async def judge_console(request: Request, event_id: str, arena_id: str, user: Us
     )
     awaiting_matches = await _awaiting_decision_matches_for_arena(db, arena_id)
     last_match = await _last_completed_match_for_arena(db, arena_id)
+    is_demo = await _is_demo_league(db, event.league_id)
     return templates.TemplateResponse(
         request,
         "judge_queue.html",
@@ -459,6 +473,7 @@ async def judge_console(request: Request, event_id: str, arena_id: str, user: Us
             "readiness_labels": READINESS_LABELS,
             "awaiting_matches": awaiting_matches,
             "last_match": last_match,
+            "is_demo": is_demo,
             **ctx,
         },
     )
@@ -697,15 +712,16 @@ async def action_judges_decision(event_id: str, arena_id: str, user: User = Depe
 
 @router.post("/{event_id}/judge/{arena_id}/decision")
 async def action_decision(
-    event_id: str, arena_id: str, match_id: str = Form(...), winner_robot_id: str | None = Form(default=None),
-    tie: str | None = Form(default=None), user: User = Depends(require_user), db: AsyncSession = Depends(get_db),
+    event_id: str, arena_id: str, match_id: str = Form(...), winner_robot_id: str = Form(...),
+    user: User = Depends(require_user), db: AsyncSession = Depends(get_db),
 ):
     """Targets a specific match_id rather than 'the live match' - there can be more than one
     match sitting in awaiting_decision on an arena if the judge starts a new match before
-    resolving an earlier one (that's expected, not a bug - see docs/ARCHITECTURE.md #6)."""
+    resolving an earlier one (that's expected, not a bug - see docs/ARCHITECTURE.md #6). A
+    judge's decision always names a winner - no tie option (see match_state.submit_informal_decision)."""
     match = await db.get(Match, match_id)
     if match and match.state == "awaiting_decision":
-        await match_state.submit_informal_decision(db, match, winner_robot_id, tie == "1", user.id)
+        await match_state.submit_informal_decision(db, match, winner_robot_id, user.id)
     return RedirectResponse(url=f"/events/{event_id}/judge/{arena_id}", status_code=303)
 
 

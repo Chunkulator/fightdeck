@@ -377,3 +377,30 @@ and write permissions:
 - **Deferred / designed-for-but-not-built**: panel judging (multi-judge per-criteria scoring),
   Swiss format, YouTube auto-upload, payments/ticketing/merch, geofencing or stronger
   anti-spoofing for voting.
+
+## 16. Demo / try-it-out sandboxes
+
+`/demo/judge` lets anyone try the judge console without an account. Rather than a parallel mock
+UI, a demo session is a real League/Team/Robot/Event/Arena/Match tree (tagged
+`League.demo_session_id`) that the visitor is auto-logged into with `LeagueStaff(capabilities=
+["judge"])` scoped to just that one league - every existing judge route/template/permission
+check then runs completely unmodified.
+
+- **Identity**: a logged-in visitor acts as themselves (`DemoSession.owner_user_id`) - no cookie
+  change, so leaving the demo doesn't strand them logged in as someone else, and returning to
+  `/demo/judge` resumes the same sandbox by `owner_user_id`. An anonymous visitor has no real
+  account to grant capability to, so a throwaway `User` is auto-created (`demo_user_id`) and
+  `fd_dev_session` is set to it directly; since there's no login to key off of on their next
+  visit, the browser stores the session's own id in `localStorage` and round-trips it back as a
+  token (`/demo/judge/enter?token=...`).
+- **Reset**: wipes the session's existing league tree (explicit ordered delete, not DB cascade -
+  real leagues never want an accidental cascading delete) and reseeds a fresh copy of the same
+  fixture, minting a new League/Event/Arena each time (so the URL changes on reset).
+- **Expiry**: Postgres has no Redis-style per-row TTL. `DemoSession.expires_at` is just a column,
+  checked at lookup time (`get_or_create_judge_session` treats an expired session as if it
+  doesn't exist and creates a fresh one) - a background `asyncio` loop in `app.main`'s lifespan
+  actually deletes expired sessions (+ their league tree + throwaway user) every 15 minutes, so
+  they don't just accumulate. TTL is 2 hours from creation, refreshed on Reset.
+- Demo leagues/events are excluded from public listings (`Event` query joins `League` and
+  filters `demo_session_id IS NULL`).
+- Planned: the same pattern for scrutineer/admin/EO demos, each its own `DemoSession.kind`.

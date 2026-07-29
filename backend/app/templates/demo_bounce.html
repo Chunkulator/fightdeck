@@ -1,0 +1,11 @@
+{% extends "base.html" %}
+{% block title %}Entering the demo&hellip;{% endblock %}
+{% block content %}
+<div class="card" style="max-width: 30rem; margin: 3rem auto; text-align: center;">
+  <h1>Loading your sandbox&hellip;</h1>
+</div>
+<script>
+  localStorage.setItem('fd_demo_judge_token', {{ token|tojson }});
+  location.replace({{ redirect_url|tojson }});
+</script>
+{% endblock %}

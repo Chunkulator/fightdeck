@@ -1,5 +1,6 @@
 from app.models.models import (
     Arena,
+    DemoSession,
     Entry,
     Event,
     EventSession,
@@ -22,6 +23,7 @@ from app.models.models import (
 
 __all__ = [
     "Arena",
+    "DemoSession",
     "Entry",
     "Event",
     "EventSession",

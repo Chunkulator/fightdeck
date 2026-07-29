@@ -464,25 +464,23 @@ async def time_expire(db: AsyncSession, match: Match, user_id: str | None = None
 
 
 async def submit_informal_decision(
-    db: AsyncSession, match: Match, winner_robot_id: str | None, tie: bool, user_id: str | None = None
+    db: AsyncSession, match: Match, winner_robot_id: str, user_id: str | None = None
 ) -> Match:
     """Only touches participants still pending (result == 'unknown') - if a KO countdown already
     eliminated some robots before handing off here (resolve_countdown, 2+ survivors), those
-    stay eliminated and the judges only decide among whoever's left."""
+    stay eliminated and the judges only decide among whoever's left. No tie option here - a
+    judge's decision always resolves to a single winner among the pending survivors (unlike
+    declare_end_condition's double_knockout/all-dns tie, which is a different situation: nobody
+    left standing to award a win to at all)."""
     participants = await _load_participants(db, match.id)
     pending = [p for p in participants if p.result == "unknown"]
-    if tie or winner_robot_id is None:
-        for p in pending:
-            p.result = "tie"
+    for p in pending:
+        if p.robot_id == winner_robot_id:
+            p.result = "win"
             p.placement = 1
-    else:
-        for p in pending:
-            if p.robot_id == winner_robot_id:
-                p.result = "win"
-                p.placement = 1
-            else:
-                p.result = "loss"
-                p.placement = 2
+        else:
+            p.result = "loss"
+            p.placement = 2
     match.state = "complete"
     match.decided_by = "judges_decision"
     match.completed_at = datetime.utcnow()

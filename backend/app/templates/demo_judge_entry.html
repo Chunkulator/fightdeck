@@ -1,0 +1,12 @@
+{% extends "base.html" %}
+{% block title %}Try the Judge Console{% endblock %}
+{% block content %}
+<div class="card" style="max-width: 30rem; margin: 3rem auto; text-align: center;">
+  <h1>Setting up your sandbox&hellip;</h1>
+  <p class="muted">A fresh set of demo robots and matches is being prepared for you to try.</p>
+</div>
+<script>
+  const token = localStorage.getItem('fd_demo_judge_token');
+  location.replace('/demo/judge/enter' + (token ? ('?token=' + encodeURIComponent(token)) : ''));
+</script>
+{% endblock %}

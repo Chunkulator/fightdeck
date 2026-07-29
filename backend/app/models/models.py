@@ -48,6 +48,33 @@ class User(Base):
     # used by the EO self-resignation rule: you may only resign if another EO has logged in at least once
 
 
+class DemoSession(Base):
+    """One "try it out" sandbox - owns exactly one auto-generated League (Team/Robot/Event/
+    Arena/Match tree included) that a visitor can freely mangle without touching real data.
+
+    Reuses the real judge console end-to-end rather than a parallel mock: whichever user is
+    "acting" for this session (see app.services.demo) is granted LeagueStaff(capabilities=
+    ["judge"]) on that one league - every existing route/template/permission check then works
+    completely unchanged (see app.routers.demo).
+
+    A *logged-in* visitor acts as themselves (owner_user_id set, demo_user_id left None) - their
+    own fd_dev_session cookie never changes, so leaving the demo doesn't strand them logged in
+    as someone else. An anonymous visitor has no real account to grant capability to, so one is
+    auto-created for them (demo_user_id) and their browser is logged into it directly; since
+    there's no login to key off of on their next visit, they're instead identified by this row's
+    own id, round-tripped through localStorage (see app.routers.demo).
+    """
+
+    __tablename__ = "demo_sessions"
+
+    id: Mapped[str] = mapped_column(UUID(as_uuid=False), primary_key=True, default=uid)
+    kind: Mapped[str] = mapped_column(String)  # "judge" for now - scrutineer/admin/eo later
+    owner_user_id: Mapped[str | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    demo_user_id: Mapped[str | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(default=datetime.utcnow)
+    expires_at: Mapped[datetime] = mapped_column()
+
+
 class League(Base):
     __tablename__ = "leagues"
 
@@ -56,6 +83,10 @@ class League(Base):
     weight_display_unit: Mapped[str] = mapped_column(String, default="g")  # g | kg | lb
     leaderboard_strategy: Mapped[str] = mapped_column(String, default="none")  # none|points|elo|trueskill|bradley_terry
     logo_url: Mapped[str | None] = mapped_column(String, nullable=True)
+    demo_session_id: Mapped[str | None] = mapped_column(ForeignKey("demo_sessions.id"), nullable=True)
+    # set only for a league auto-created by app.services.demo for a "try it out" session -
+    # excluded from public league/event listings and swept away with the rest of that
+    # session's data once it expires (see app.services.demo)
 
     events: Mapped[list["Event"]] = relationship(back_populates="league")
     teams: Mapped[list["Team"]] = relationship(back_populates="league")

@@ -6,6 +6,13 @@
 <p><a href="/events/{{ event.id }}/judge" class="muted">&larr; Change arena</a></p>
 <h1>{{ arena.name }}</h1>
 
+{% if is_demo %}
+<div class="card" style="display:flex; align-items:center; justify-content:space-between; gap:1rem; flex-wrap:wrap; background:rgba(59,130,246,.12); border-color:var(--blue);">
+  <span>You're trying the judge console with demo data - free to click around. It resets itself after 2 hours either way.</span>
+  <form method="post" action="/demo/judge/reset"><button type="submit" class="btn-outline">Reset Demo</button></form>
+</div>
+{% endif %}
+
 {% macro colored_matchup(participants) %}{% for p in participants %}{% if p.robot_id in ineligible_robot_ids %}<span class="robot-name-ineligible">{{ p.robot.name }}</span>{% elif p.readiness == 'unknown' %}<span class="robot-name-not-ready">{{ p.robot.name }}</span>{% else %}{{ p.robot.name }}{% endif %}{% if not loop.last %} <span class="muted">vs</span> {% endif %}{% endfor %}{% endmacro %}
 
 <div id="ajax-zone">
@@ -31,7 +38,6 @@
       {% for p in survivors %}
       <form method="post" action="/events/{{ event.id }}/judge/{{ arena.id }}/decision"><input type="hidden" name="match_id" value="{{ m.id }}"><input type="hidden" name="winner_robot_id" value="{{ p.robot.id }}"><button class="btn-success" style="width:100%">Winner: {{ p.robot.name }}</button></form>
       {% endfor %}
-      <form method="post" action="/events/{{ event.id }}/judge/{{ arena.id }}/decision" style="grid-column: 1 / -1;"><input type="hidden" name="match_id" value="{{ m.id }}"><input type="hidden" name="tie" value="1"><button class="btn-outline" style="width:100%">Declare Tie</button></form>
     </div>
   </div>
   {% endfor %}
