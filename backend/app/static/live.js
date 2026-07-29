@@ -13,6 +13,9 @@ function toggleCancelConfirm() {
 // still just does a full reload on a live update - they don't have this zone, so
 // applyFreshHtml's fallback covers them.
 let _tickIntervals = [];
+// Self-correcting schedulers (see scheduleSecondTicks) - a plain setInterval id isn't enough to
+// cancel these, since each one reschedules itself via a fresh setTimeout every tick.
+let _tickTimers = [];
 
 // Any form submit - whether a native navigation (queue view) or AJAX-intercepted (live view,
 // see below) - already means we're about to have fresh state one way or another (a real
@@ -30,6 +33,11 @@ document.addEventListener("submit", () => {
 function stopTickers() {
   _tickIntervals.forEach((id) => clearInterval(id));
   _tickIntervals = [];
+  _tickTimers.forEach((t) => {
+    t.cancelled = true;
+    clearTimeout(t.timeoutId);
+  });
+  _tickTimers = [];
 }
 
 function initTickers() {
@@ -117,13 +125,39 @@ function connectLive(channel) {
   };
 }
 
+// This device's best current estimate of (server clock) - (its own Date.now()). A page
+// load/DOM patch's own server_now_ms seeds it immediately (see makeRemainingClock below), and
+// resyncServerClockOffset refreshes it every SERVER_TIME_RESYNC_MS after that - a one-time
+// correction only accounts for this device's clock skew *at that instant*; system clocks drift
+// at their own rate afterward (cheap oscillators run a few to a few dozen ppm fast/slow), which
+// is unnoticeable within one 3-minute match but real for a match paused/idle for longer, or a
+// live view left open across several fights with no DOM patch to re-seed it in the meantime.
+let _serverClockOffsetMs = 0;
+
+function updateServerClockOffset(serverNowMs) {
+  _serverClockOffsetMs = serverNowMs - Date.now();
+}
+
+const SERVER_TIME_RESYNC_MS = 10000;
+
+async function resyncServerClockOffset() {
+  try {
+    const resp = await fetch("/api/server-time", { cache: "no-store", credentials: "same-origin" });
+    const data = await resp.json();
+    updateServerClockOffset(data.now_ms);
+  } catch {
+    // transient fetch failure - leave the existing offset in place rather than disrupt the clock
+  }
+}
+setInterval(resyncServerClockOffset, SERVER_TIME_RESYNC_MS);
+
 // Builds a function that computes "remaining seconds" fresh from an absolute reference point
 // on every call, instead of decrementing a counter once per tick. Two devices ticking their own
 // setInterval independently drift apart by however far their tick phases happen to land within
 // each second (up to ~2s observed) - anchoring every computation to the *server's* clock_started_at
-// timestamp (adjusted by this device's own clock offset from the server) means both devices
-// compute the same value at the same real-world instant, regardless of when their own interval
-// callbacks fire.
+// timestamp (adjusted by this device's own clock offset from the server, kept fresh by the
+// periodic resync above) means both devices compute the same value at the same real-world
+// instant, regardless of when their own interval callbacks fire.
 //
 // remainingAtStart is already net of elapsed-since-match-start (that's what
 // current_clock_seconds computes server-side), while elapsed-since-match-start is exactly what
@@ -137,17 +171,40 @@ function makeRemainingClock(el, remainingAtStart) {
   const serverNowMs = parseInt(el.dataset.serverNowMs, 10);
   const hasSync = Number.isFinite(startedAtMs) && Number.isFinite(serverNowMs);
   const durationS = hasSync ? remainingAtStart + (serverNowMs - startedAtMs) / 1000 : null;
-  const offsetMs = hasSync ? serverNowMs - Date.now() : 0;
+  if (hasSync) updateServerClockOffset(serverNowMs);
   const pageLoadMs = Date.now();
 
   return () => {
     if (hasSync) {
-      const elapsedS = (Date.now() + offsetMs - startedAtMs) / 1000;
+      const elapsedS = (Date.now() + _serverClockOffsetMs - startedAtMs) / 1000;
       return Math.max(0, durationS - elapsedS);
     }
     const elapsedS = (Date.now() - pageLoadMs) / 1000;
     return Math.max(0, remainingAtStart - elapsedS);
   };
+}
+
+// Schedules `onTick` to fire exactly once per real second, landing right on the instant the
+// displayed value should change - rather than sampling on a fixed interval (e.g. every 250ms),
+// which only notices a whole-second crossing up to that interval's length late, so the visible
+// number sits on screen anywhere from ~750ms to ~1250ms instead of a clean, even 1000ms. Each
+// firing recomputes the delay to the *next* crossing from onTick's own fresh reading (rather
+// than just waiting a flat 1000ms again), so approximation error can't accumulate into drift
+// over a long-running clock. onTick must return the current "remaining" float; its fractional
+// part is exactly how far off the next whole-second boundary is.
+function scheduleSecondTicks(onTick) {
+  const canceler = { cancelled: false };
+  const loop = () => {
+    if (canceler.cancelled) return;
+    const remaining = onTick();
+    const fractionalMs = (remaining - Math.floor(remaining)) * 1000;
+    // guard against a near-zero delay (e.g. remaining lands almost exactly on a whole second)
+    // re-firing immediately and busy-looping
+    const delay = fractionalMs > 5 ? fractionalMs : 1000;
+    canceler.timeoutId = setTimeout(loop, delay);
+  };
+  loop();
+  return canceler;
 }
 
 // Main match clock. Auto-advances to the judges' decision when it hits zero, unless a KO
@@ -165,14 +222,7 @@ function tickClock() {
   const blocking = el.dataset.blocking === "1";
   const timeExpireForm = document.getElementById("time-expire-form");
   let submitted = false;
-  let interval;
 
-  // Runs immediately (not just on the interval) so the display is correct the instant this
-  // element exists, rather than showing the stale server-rendered text until the first tick
-  // fires - a newly-created setInterval's first callback isn't guaranteed to land at exactly
-  // +250ms (a backgrounded/throttled tab can delay it far longer), and every DOM patch (see
-  // applyFreshHtml) tears down and recreates this element, so that gap would otherwise recur
-  // on every KO/release/pause/resume action, not just on page load.
   const render = () => {
     const remaining = getRemaining();
     const flooredRemaining = Math.floor(remaining);
@@ -182,15 +232,11 @@ function tickClock() {
 
     if (remaining <= 0 && !blocking && !submitted && timeExpireForm) {
       submitted = true;
-      clearInterval(interval);
       timeExpireForm.requestSubmit ? timeExpireForm.requestSubmit() : timeExpireForm.submit();
     }
+    return remaining;
   };
-  render();
-  // Ticks 4x/second so the displayed second-boundary transition lands close to the real
-  // instant it's computed to happen, rather than only checking once a second like before.
-  interval = setInterval(render, 250);
-  _tickIntervals.push(interval);
+  _tickTimers.push(scheduleSecondTicks(render));
 }
 
 // The queue view's "On now" tile shows the match clock too, in smaller print - just a
@@ -205,14 +251,14 @@ function tickQueueClock() {
 
   const getRemaining = makeRemainingClock(el, remainingAtStart);
   const render = () => {
-    const remaining = Math.floor(getRemaining());
-    const m = Math.floor(remaining / 60).toString().padStart(2, "0");
-    const s = (remaining % 60).toString().padStart(2, "0");
+    const remaining = getRemaining();
+    const floored = Math.floor(remaining);
+    const m = Math.floor(floored / 60).toString().padStart(2, "0");
+    const s = (floored % 60).toString().padStart(2, "0");
     el.textContent = `${m}:${s}`;
+    return remaining;
   };
-  render();
-  const interval = setInterval(render, 250);
-  _tickIntervals.push(interval);
+  _tickTimers.push(scheduleSecondTicks(render));
 }
 
 // KO countdown - one shared match-level clock, driven off match-elapsed-time server-side (see

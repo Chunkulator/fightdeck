@@ -1,6 +1,7 @@
 import asyncio
 import logging
 from contextlib import asynccontextmanager
+from datetime import datetime, timezone
 from pathlib import Path
 
 from fastapi import FastAPI, Request
@@ -57,3 +58,14 @@ app.include_router(websocket.router)
 @app.exception_handler(NotLoggedInError)
 async def not_logged_in_handler(request: Request, exc: NotLoggedInError) -> RedirectResponse:
     return RedirectResponse(url="/login")
+
+
+@app.get("/api/server-time")
+async def server_time():
+    """Polled periodically by live.js to re-sync each device's clock offset over the course of
+    a long-running match - a page load or DOM patch only captures that offset at one instant,
+    and a device's own system clock can drift away from the server's at its own rate afterward
+    (cheap oscillators run a few to a few dozen ppm fast/slow) - unnoticeable within a single
+    3-minute match, but real over a match that's paused/idle for longer, or a live view left
+    open across several fights."""
+    return {"now_ms": int(datetime.now(timezone.utc).timestamp() * 1000)}

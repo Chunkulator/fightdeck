@@ -279,14 +279,28 @@ queued to promote in its place.
 
 **Client-side clock sync** — the match/queue clocks (`#clock`, `#queue-clock`) are rendered
 server-side with an absolute reference point, not just a "seconds remaining" snapshot: each page
-load also carries `clock_started_at_ms` (epoch ms of `Match.clock_started_at`) and `server_now_ms`
-(epoch ms of the server's clock at render time). The client computes `offset = server_now_ms -
-Date.now()` once, then recomputes `remaining = remaining_at_start - (Date.now() + offset -
-clock_started_at_ms) / 1000` fresh on every tick (4×/second), instead of decrementing a counter
-once per `setInterval`. Two devices watching the same match no longer drift apart from their own
-tick-phase timing (previously up to ~2s apart) — both derive the same value from the same
-server-anchored instant regardless of when their own interval callbacks happen to fire, and each
-corrects for its own local clock skew independently via its own `offset`.
+load/DOM patch carries `clock_started_at_ms` (epoch ms of `Match.clock_started_at`, from which the
+full match duration is reconstructed — see `makeRemainingClock`'s comment for why the raw
+"remaining" value can't be used as that duration directly) and `server_now_ms` (epoch ms of the
+server's clock at render time). The client recomputes `remaining = duration - (Date.now() + offset
+- clock_started_at_ms) / 1000` fresh on every tick, instead of decrementing a counter. Two devices
+watching the same match no longer drift apart from their own tick-phase timing — both derive the
+same value from the same server-anchored instant regardless of when their own callbacks fire.
+
+`offset` (this device's clock skew from the server) isn't just captured once at page load: it's
+kept in a shared `_serverClockOffsetMs`, re-seeded by every DOM patch's own `server_now_ms` and
+independently refreshed every 10s via `GET /api/server-time` (`resyncServerClockOffset`) — a
+one-time correction only accounts for skew *at that instant*, and a device's system clock can
+drift away from the server's at its own rate afterward (negligible within one 3-minute match, but
+real for a match paused/idle longer, or a live view left open across several fights with no patch
+to re-seed it).
+
+Ticks themselves are scheduled with `scheduleSecondTicks`, not a fixed-interval `setInterval`: each
+firing computes exactly how many ms remain until the *next* whole-second boundary (from the
+fractional part of the freshly computed `remaining`) and schedules one `setTimeout` for precisely
+that gap, then repeats. Sampling on a fixed interval (e.g. every 250ms) only notices a
+whole-second crossing up to that interval's length late, so the displayed number would sit on
+screen anywhere from ~750ms to ~1250ms instead of an even, consistent 1000ms.
 
 ## 11. Broadcast & overlay
 
