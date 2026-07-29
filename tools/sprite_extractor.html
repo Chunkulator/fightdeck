@@ -1,0 +1,668 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Sprite Sheet Extractor</title>
+<style>
+  body { font-family: -apple-system, sans-serif; background: #1a1a1a; color: #eee; margin: 0; padding: 16px; }
+  #controls, .controlsRow { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; margin-bottom: 12px; }
+  #controls label, .controlsRow label { display: flex; gap: 6px; align-items: center; font-size: 14px; }
+  input[type="number"] { width: 70px; }
+  button { padding: 8px 14px; font-size: 14px; cursor: pointer; border-radius: 6px; border: 1px solid #555; background: #333; color: #eee; }
+  button:hover { background: #444; }
+  button.primary { background: #2a6df0; border-color: #2a6df0; }
+  button.primary:hover { background: #3b7dff; }
+  #canvasWrap { border: 1px solid #444; display: inline-block; position: relative; overflow: auto; max-width: 100%; }
+  canvas { display: block; cursor: crosshair; }
+  #legend, .legendText { margin: 10px 0; font-size: 13px; color: #aaa; line-height: 1.6; }
+  .swatch { display: inline-block; width: 12px; height: 12px; margin-right: 4px; vertical-align: middle; border-radius: 2px; }
+  #status { margin-top: 10px; font-size: 13px; color: #9c9; min-height: 20px; }
+  #fileInput { color: #eee; }
+  fieldset { border: 1px solid #444; border-radius: 6px; }
+  legend { font-size: 12px; color: #999; }
+  #galleryView { display: none; }
+  #galleryGrid { display: flex; flex-wrap: wrap; gap: 14px; margin-top: 12px; }
+  .galleryCell { text-align: center; }
+  .galleryCell canvas {
+    cursor: grab;
+    background-image: linear-gradient(45deg, #333 25%, transparent 25%), linear-gradient(-45deg, #333 25%, transparent 25%), linear-gradient(45deg, transparent 75%, #333 75%), linear-gradient(-45deg, transparent 75%, #333 75%);
+    background-size: 16px 16px;
+    background-position: 0 0, 0 8px, 8px -8px, -8px 0px;
+    background-color: #222;
+  }
+  .galleryCell .label { font-size: 12px; color: #aaa; margin-top: 4px; }
+  #colorSwatch { display: inline-block; width: 24px; height: 24px; border-radius: 4px; border: 1px solid #666; vertical-align: middle; background: repeating-conic-gradient(#444 0% 25%, #2a2a2a 0% 50%) 50% / 8px 8px; }
+  button.active { background: #b45309; border-color: #b45309; }
+</style>
+</head>
+<body>
+
+<h2>Sprite Sheet Extractor</h2>
+<div id="gridView">
+<div id="controls">
+  <input type="file" id="fileInput" accept="image/*">
+  <label>Rows <input type="number" id="rows" value="4" min="1" max="12"></label>
+  <label>Cols <input type="number" id="cols" value="5" min="1" max="12"></label>
+  <fieldset>
+    <legend>Fixed crop size (px, original image scale)</legend>
+    <label>Column width <input type="number" id="colWidth" value="550"></label>
+    <label>Logo height <input type="number" id="logoHeight" value="180"></label>
+    <label>Robot height <input type="number" id="robotHeight" value="320"></label>
+  </fieldset>
+  <button id="resetGrid">Reset centers to even spacing</button>
+  <button id="resetNudges">Reset per-box nudges</button>
+  <button id="extractBtn" class="primary">Extract all crops</button>
+  <button id="toGalleryBtn" class="primary">Gallery mode (frame in 400x400) →</button>
+</div>
+<div id="chromaControls" class="controlsRow">
+  <fieldset>
+    <legend>Chroma key (removes background, previewed on white in Gallery mode)</legend>
+    <button id="pickColorBtn">Eyedropper: click sheet to pick color</button>
+    <span id="colorSwatch"></span>
+    <span id="colorLabel" style="font-size:13px;color:#aaa;">no color picked</span>
+    <label>Distance <input type="number" id="colorDistance" value="40" min="0" max="450"></label>
+    <button id="clearColorBtn">Clear key</button>
+  </fieldset>
+  <fieldset>
+    <legend>ML background removal (runs a local model, applied before the chroma key)</legend>
+    <label><input type="checkbox" id="useMlRemoval"> Use ML background removal</label>
+    <label>Server <input type="text" id="mlServerUrl" value="http://localhost:8765/remove-bg" style="width:220px;"></label>
+    <button id="testMlBtn">Test connection</button>
+    <span id="mlStatus" style="font-size:13px;color:#aaa;"></span>
+  </fieldset>
+</div>
+<div id="legend">
+  <span class="swatch" style="background:#3b82f6"></span>logo box (drag its center line to move) &nbsp;
+  <span class="swatch" style="background:#22c55e"></span>robot box (drag its center line to move) &nbsp;
+  <span class="swatch" style="background:#f59e0b"></span>column center (drag left/right)
+  <br>Set the fixed sizes first, click "Reset centers", then just drag each center line onto the right spot - the box follows at the fixed size.
+  <br>To fine-tune one box without moving the whole row/column, drag inside that box away from the line - each box can be nudged up to ±20px on each axis from its row/column center.
+</div>
+<div id="canvasWrap">
+  <canvas id="cv"></canvas>
+</div>
+<div id="status"></div>
+</div>
+
+<div id="galleryView">
+  <div id="galleryControls" class="controlsRow">
+    <button id="backToGridBtn">&larr; Back to grid</button>
+    <label>Frame size <input type="number" id="frameSize" value="400"></label>
+    <label>Preview bg
+      <select id="galleryBgSelect">
+        <option value="white">White</option>
+        <option value="green">Green</option>
+      </select>
+    </label>
+    <button id="refreshKeyBtn">Refresh chroma key / ML key</button>
+    <button id="rebuildGalleryBtn">Rebuild from grid</button>
+    <button id="galleryExtractBtn" class="primary">Extract all crops (framed)</button>
+  </div>
+  <div id="galleryLegend" class="legendText">Drag any thumbnail to reposition its crop within the frame. Defaults to centered, scaled to fit.</div>
+  <div id="galleryGrid"></div>
+  <div id="galleryStatus" style="margin-top:10px; font-size:13px; color:#9c9;"></div>
+</div>
+
+<script>
+let img = null;
+let fullResCanvas = null; // native-resolution copy of img, for accurate eyedropper sampling
+let fullResCtx = null;
+let scale = 1;
+let rows = 4, cols = 5;
+let logoCenters = []; // per row, Y in original px - shared row position
+let robotCenters = []; // per row, Y in original px - shared row position
+let colCenters = []; // per col, X in original px - shared column position
+let cellOffsets = []; // [row][col] = {logoDx, logoDy, robotDx, robotDy} - per-box nudge, px, clamped to +-NUDGE_LIMIT
+const NUDGE_LIMIT = 20;
+
+const canvas = document.getElementById('cv');
+const ctx = canvas.getContext('2d');
+const fileInput = document.getElementById('fileInput');
+const rowsInput = document.getElementById('rows');
+const colsInput = document.getElementById('cols');
+const colWidthInput = document.getElementById('colWidth');
+const logoHeightInput = document.getElementById('logoHeight');
+const robotHeightInput = document.getElementById('robotHeight');
+const statusEl = document.getElementById('status');
+
+const MAX_DISPLAY_W = 1400;
+
+fileInput.addEventListener('change', (e) => {
+  const file = e.target.files[0];
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = (ev) => {
+    const image = new Image();
+    image.onload = () => {
+      img = image;
+      fullResCanvas = document.createElement('canvas');
+      fullResCanvas.width = img.width;
+      fullResCanvas.height = img.height;
+      fullResCtx = fullResCanvas.getContext('2d', { willReadFrequently: true });
+      fullResCtx.drawImage(img, 0, 0);
+
+      scale = Math.min(1, MAX_DISPLAY_W / img.width);
+      canvas.width = img.width * scale;
+      canvas.height = img.height * scale;
+      resetGrid();
+      draw();
+    };
+    image.src = ev.target.result;
+  };
+  reader.readAsDataURL(file);
+});
+
+function makeEmptyOffsets() {
+  const grid = [];
+  for (let r = 0; r < rows; r++) {
+    const row = [];
+    for (let c = 0; c < cols; c++) row.push({ logoDx: 0, logoDy: 0, robotDx: 0, robotDy: 0 });
+    grid.push(row);
+  }
+  return grid;
+}
+
+function resetGrid() {
+  if (!img) return;
+  rows = parseInt(rowsInput.value, 10);
+  cols = parseInt(colsInput.value, 10);
+  const rowH = img.height / rows;
+  logoCenters = [];
+  robotCenters = [];
+  for (let r = 0; r < rows; r++) {
+    const top = r * rowH;
+    logoCenters.push(top + rowH * 0.22);
+    robotCenters.push(top + rowH * 0.68);
+  }
+  const colW = img.width / cols;
+  colCenters = [];
+  for (let c = 0; c < cols; c++) colCenters.push(c * colW + colW / 2);
+  cellOffsets = makeEmptyOffsets();
+  galleryBuilt = false; // row/col layout changed - a stale gallery would have the wrong shape
+  draw();
+}
+
+document.getElementById('resetGrid').addEventListener('click', resetGrid);
+document.getElementById('resetNudges').addEventListener('click', () => { cellOffsets = makeEmptyOffsets(); draw(); });
+rowsInput.addEventListener('change', resetGrid);
+colsInput.addEventListener('change', resetGrid);
+[colWidthInput, logoHeightInput, robotHeightInput].forEach((el) => el.addEventListener('input', draw));
+
+// Single source of truth for where a given cell's logo/robot crop rect actually is: the
+// shared row/column center, plus that one cell's own nudge (clamped to +-NUDGE_LIMIT so a
+// fine-tune can't accidentally turn into a full second drag system).
+function getCellRect(r, c, kind) {
+  const colWidth = parseFloat(colWidthInput.value) || 0;
+  const height = kind === 'logo' ? (parseFloat(logoHeightInput.value) || 0) : (parseFloat(robotHeightInput.value) || 0);
+  const off = cellOffsets[r][c];
+  const dx = kind === 'logo' ? off.logoDx : off.robotDx;
+  const dy = kind === 'logo' ? off.logoDy : off.robotDy;
+  const cx = colCenters[c] + dx;
+  const cy = (kind === 'logo' ? logoCenters[r] : robotCenters[r]) + dy;
+  return { x0: cx - colWidth / 2, y0: cy - height / 2, w: colWidth, h: height };
+}
+
+function draw() {
+  if (!img) return;
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+
+  for (let r = 0; r < rows; r++) {
+    for (let c = 0; c < cols; c++) {
+      const lr = getCellRect(r, c, 'logo');
+      ctx.fillStyle = 'rgba(59,130,246,0.25)';
+      ctx.fillRect(lr.x0 * scale, lr.y0 * scale, lr.w * scale, lr.h * scale);
+      const rr = getCellRect(r, c, 'robot');
+      ctx.fillStyle = 'rgba(34,197,94,0.25)';
+      ctx.fillRect(rr.x0 * scale, rr.y0 * scale, rr.w * scale, rr.h * scale);
+    }
+  }
+
+  ctx.lineWidth = 2;
+  ctx.strokeStyle = '#f59e0b';
+  for (const x of colCenters) {
+    ctx.beginPath();
+    ctx.moveTo(x * scale, 0);
+    ctx.lineTo(x * scale, canvas.height);
+    ctx.stroke();
+  }
+  ctx.strokeStyle = '#3b82f6';
+  for (const y of logoCenters) {
+    ctx.beginPath();
+    ctx.moveTo(0, y * scale);
+    ctx.lineTo(canvas.width, y * scale);
+    ctx.stroke();
+  }
+  ctx.strokeStyle = '#22c55e';
+  for (const y of robotCenters) {
+    ctx.beginPath();
+    ctx.moveTo(0, y * scale);
+    ctx.lineTo(canvas.width, y * scale);
+    ctx.stroke();
+  }
+}
+
+// ---- Dragging: shared row/column lines, per-cell nudges, and the eyedropper all share
+// mousedown on the same canvas - checked in that priority order. ----
+let dragTarget = null; // {type:'col'|'logo'|'robot', index} or {type:'nudgeLogo'|'nudgeRobot', row, col, startDx, startDy, startMouseX, startMouseY}
+const HIT_TOLERANCE = 7;
+
+function findLineTarget(mx, my) {
+  for (let c = 0; c < colCenters.length; c++) {
+    if (Math.abs(colCenters[c] * scale - mx) <= HIT_TOLERANCE) return { type: 'col', index: c };
+  }
+  for (let r = 0; r < logoCenters.length; r++) {
+    if (Math.abs(logoCenters[r] * scale - my) <= HIT_TOLERANCE) return { type: 'logo', index: r };
+  }
+  for (let r = 0; r < robotCenters.length; r++) {
+    if (Math.abs(robotCenters[r] * scale - my) <= HIT_TOLERANCE) return { type: 'robot', index: r };
+  }
+  return null;
+}
+
+// mx,my in ORIGINAL image px (already divided by scale)
+function findCellTarget(mx, my) {
+  for (let r = 0; r < rows; r++) {
+    for (let c = 0; c < cols; c++) {
+      const lr = getCellRect(r, c, 'logo');
+      if (mx >= lr.x0 && mx <= lr.x0 + lr.w && my >= lr.y0 && my <= lr.y0 + lr.h) return { type: 'nudgeLogo', row: r, col: c };
+      const rr = getCellRect(r, c, 'robot');
+      if (mx >= rr.x0 && mx <= rr.x0 + rr.w && my >= rr.y0 && my <= rr.y0 + rr.h) return { type: 'nudgeRobot', row: r, col: c };
+    }
+  }
+  return null;
+}
+
+canvas.addEventListener('mousedown', (e) => {
+  const rect = canvas.getBoundingClientRect();
+  const mx = e.clientX - rect.left, my = e.clientY - rect.top;
+
+  if (pickingColor) {
+    pickColorAt(mx / scale, my / scale);
+    return;
+  }
+
+  const lineTarget = findLineTarget(mx, my);
+  if (lineTarget) { dragTarget = lineTarget; return; }
+
+  const cellTarget = findCellTarget(mx / scale, my / scale);
+  if (cellTarget) {
+    const off = cellOffsets[cellTarget.row][cellTarget.col];
+    dragTarget = {
+      ...cellTarget,
+      startMouseX: mx, startMouseY: my,
+      startDx: cellTarget.type === 'nudgeLogo' ? off.logoDx : off.robotDx,
+      startDy: cellTarget.type === 'nudgeLogo' ? off.logoDy : off.robotDy,
+    };
+  }
+});
+
+window.addEventListener('mousemove', (e) => {
+  if (!img) return;
+  const rect = canvas.getBoundingClientRect();
+  const mx = e.clientX - rect.left, my = e.clientY - rect.top;
+  if (dragTarget) {
+    if (dragTarget.type === 'col') colCenters[dragTarget.index] = Math.max(0, Math.min(img.width, mx / scale));
+    else if (dragTarget.type === 'logo') logoCenters[dragTarget.index] = Math.max(0, Math.min(img.height, my / scale));
+    else if (dragTarget.type === 'robot') robotCenters[dragTarget.index] = Math.max(0, Math.min(img.height, my / scale));
+    else if (dragTarget.type === 'nudgeLogo' || dragTarget.type === 'nudgeRobot') {
+      const dx = clamp(dragTarget.startDx + (mx - dragTarget.startMouseX) / scale, -NUDGE_LIMIT, NUDGE_LIMIT);
+      const dy = clamp(dragTarget.startDy + (my - dragTarget.startMouseY) / scale, -NUDGE_LIMIT, NUDGE_LIMIT);
+      const off = cellOffsets[dragTarget.row][dragTarget.col];
+      if (dragTarget.type === 'nudgeLogo') { off.logoDx = dx; off.logoDy = dy; }
+      else { off.robotDx = dx; off.robotDy = dy; }
+    }
+    draw();
+  } else if (!pickingColor) {
+    const t = findLineTarget(mx, my);
+    if (t) { canvas.style.cursor = t.type === 'col' ? 'ew-resize' : 'ns-resize'; return; }
+    const ct = findCellTarget(mx / scale, my / scale);
+    canvas.style.cursor = ct ? 'move' : 'default';
+  }
+});
+
+window.addEventListener('mouseup', () => { dragTarget = null; });
+
+function clamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
+
+// ---- Chroma key ----
+let pickingColor = false;
+let chromaKeyColor = null; // {r,g,b}
+const pickColorBtn = document.getElementById('pickColorBtn');
+const colorSwatch = document.getElementById('colorSwatch');
+const colorLabel = document.getElementById('colorLabel');
+const colorDistanceInput = document.getElementById('colorDistance');
+
+pickColorBtn.addEventListener('click', () => {
+  pickingColor = !pickingColor;
+  pickColorBtn.classList.toggle('active', pickingColor);
+  canvas.style.cursor = pickingColor ? 'copy' : 'default';
+});
+
+document.getElementById('clearColorBtn').addEventListener('click', () => {
+  chromaKeyColor = null;
+  colorSwatch.style.background = '';
+  colorLabel.textContent = 'no color picked';
+});
+
+function pickColorAt(origX, origY) {
+  const x = Math.max(0, Math.min(fullResCanvas.width - 1, Math.round(origX)));
+  const y = Math.max(0, Math.min(fullResCanvas.height - 1, Math.round(origY)));
+  const [r, g, b] = fullResCtx.getImageData(x, y, 1, 1).data;
+  chromaKeyColor = { r, g, b };
+  colorSwatch.style.background = `rgb(${r},${g},${b})`;
+  colorLabel.textContent = `rgb(${r}, ${g}, ${b})`;
+  pickingColor = false;
+  pickColorBtn.classList.remove('active');
+  canvas.style.cursor = 'default';
+}
+
+// Hard cutoff at `distance`, with a small feather band so the cut edge anti-aliases instead
+// of leaving a jagged hard-edged silhouette.
+const FEATHER = 24;
+function applyChromaKey(imageData, color, distance) {
+  const d = imageData.data;
+  for (let i = 0; i < d.length; i += 4) {
+    const dr = d[i] - color.r, dg = d[i + 1] - color.g, db = d[i + 2] - color.b;
+    const dist = Math.sqrt(dr * dr + dg * dg + db * db);
+    if (dist <= distance) {
+      d[i + 3] = 0;
+    } else if (dist < distance + FEATHER) {
+      d[i + 3] = Math.round((d[i + 3] * (dist - distance)) / FEATHER);
+    }
+  }
+}
+
+// ---- ML background removal (optional local server - see tools/bg_removal_server.py) ----
+const useMlRemovalInput = document.getElementById('useMlRemoval');
+const mlServerUrlInput = document.getElementById('mlServerUrl');
+const mlStatusEl = document.getElementById('mlStatus');
+
+document.getElementById('testMlBtn').addEventListener('click', async () => {
+  mlStatusEl.textContent = 'Testing...';
+  try {
+    const probe = document.createElement('canvas');
+    probe.width = 4; probe.height = 4;
+    probe.getContext('2d').fillRect(0, 0, 4, 4);
+    const blob = await new Promise((resolve) => probe.toBlob(resolve, 'image/png'));
+    const resp = await fetch(mlServerUrlInput.value.trim(), { method: 'POST', body: blob });
+    if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+    await resp.blob();
+    mlStatusEl.textContent = 'Server reachable ✓';
+  } catch (err) {
+    mlStatusEl.textContent = `Not reachable (${err.message}) - is bg_removal_server.py running?`;
+  }
+});
+
+// Sends a crop's PNG bytes to the local model server and swaps in the returned (already
+// background-cut) image, same pixel dimensions as the input.
+async function removeBackgroundML(cropCanvas) {
+  const blob = await new Promise((resolve) => cropCanvas.toBlob(resolve, 'image/png'));
+  const resp = await fetch(mlServerUrlInput.value.trim(), { method: 'POST', body: blob });
+  if (!resp.ok) throw new Error(`ML background removal failed: HTTP ${resp.status}`);
+  const outBlob = await resp.blob();
+  const outUrl = URL.createObjectURL(outBlob);
+  try {
+    const outImg = new Image();
+    await new Promise((resolve, reject) => { outImg.onload = resolve; outImg.onerror = reject; outImg.src = outUrl; });
+    const out = document.createElement('canvas');
+    out.width = cropCanvas.width;
+    out.height = cropCanvas.height;
+    out.getContext('2d').drawImage(outImg, 0, 0, out.width, out.height);
+    return out;
+  } finally {
+    URL.revokeObjectURL(outUrl);
+  }
+}
+
+// Crops (sx,sy,sw,sh) out of the source sheet into its own canvas at native resolution, then
+// runs whichever background-removal steps are enabled: the ML model first (it converts to
+// plain RGB internally and derives its own mask from scratch, so anything done to alpha
+// *before* it would just be discarded), then the chroma key as a cheap cleanup pass on top -
+// applyChromaKey multiplies into whatever alpha is already there, so a pixel the model already
+// keyed out stays keyed out either way.
+async function getProcessedCropCanvas(sx, sy, sw, sh) {
+  let c = document.createElement('canvas');
+  c.width = Math.max(1, Math.round(sw));
+  c.height = Math.max(1, Math.round(sh));
+  let cctx = c.getContext('2d');
+  cctx.drawImage(img, sx, sy, sw, sh, 0, 0, c.width, c.height);
+
+  if (useMlRemovalInput.checked) {
+    try {
+      c = await removeBackgroundML(c);
+      cctx = c.getContext('2d');
+    } catch (err) {
+      mlStatusEl.textContent = err.message;
+    }
+  }
+
+  if (chromaKeyColor) {
+    const distance = parseFloat(colorDistanceInput.value) || 0;
+    const imageData = cctx.getImageData(0, 0, c.width, c.height);
+    applyChromaKey(imageData, chromaKeyColor, distance);
+    cctx.putImageData(imageData, 0, 0);
+  }
+  return c;
+}
+
+// ---- Extraction (grid mode - raw crop, no framing) ----
+document.getElementById('extractBtn').addEventListener('click', async () => {
+  if (!img) { statusEl.textContent = 'Load an image first.'; return; }
+  statusEl.textContent = 'Extracting...';
+
+  let count = 0;
+  const total = rows * cols * 2;
+
+  for (let r = 0; r < rows; r++) {
+    for (let c = 0; c < cols; c++) {
+      const lr = getCellRect(r, c, 'logo');
+      await downloadCanvas(await getProcessedCropCanvas(lr.x0, lr.y0, lr.w, lr.h), `row${r + 1}_col${c + 1}_logo.png`);
+      count++;
+      statusEl.textContent = `Extracting... ${count}/${total}`;
+      await sleep(120);
+
+      const rr = getCellRect(r, c, 'robot');
+      await downloadCanvas(await getProcessedCropCanvas(rr.x0, rr.y0, rr.w, rr.h), `row${r + 1}_col${c + 1}_robot.png`);
+      count++;
+      statusEl.textContent = `Extracting... ${count}/${total}`;
+      await sleep(120);
+    }
+  }
+  statusEl.textContent = `Done - ${total} files sent to your downloads folder.`;
+});
+
+// ---- Gallery mode: frame every (optionally chroma-keyed) crop in a fixed-size square,
+// positioned by drag. Previewed on white so keying fringes are easy to spot; the exported
+// file itself stays transparent. ----
+const gridView = document.getElementById('gridView');
+const galleryView = document.getElementById('galleryView');
+const galleryGrid = document.getElementById('galleryGrid');
+const galleryStatus = document.getElementById('galleryStatus');
+const frameSizeInput = document.getElementById('frameSize');
+const GALLERY_DISPLAY_SIZE = 160;
+
+let galleryItems = []; // {label, sw, sh, keyedCanvas, fitScale, offsetX, offsetY, canvas}
+let galleryBuilt = false;
+const galleryBgSelect = document.getElementById('galleryBgSelect');
+
+// Entering gallery mode only builds the *first* time - after that, going back to the grid and
+// returning just re-shows the same items (positions and all). "Rebuild from grid" re-crops
+// from the current grid geometry (so it picks up any box you've since moved/resized/nudged),
+// but reuses each existing item's offsetX/offsetY by matching on label - a box you've already
+// framed keeps that framing across a rebuild; only a genuinely new box (row/col count grew)
+// starts out centered.
+document.getElementById('toGalleryBtn').addEventListener('click', async () => {
+  if (!img) { statusEl.textContent = 'Load an image first.'; return; }
+  if (!galleryBuilt) {
+    statusEl.textContent = 'Building gallery...';
+    await buildGalleryItems();
+    galleryBuilt = true;
+    statusEl.textContent = '';
+  }
+  gridView.style.display = 'none';
+  galleryView.style.display = 'block';
+  renderGallery();
+});
+
+document.getElementById('backToGridBtn').addEventListener('click', () => {
+  galleryView.style.display = 'none';
+  gridView.style.display = 'block';
+});
+
+document.getElementById('rebuildGalleryBtn').addEventListener('click', async () => {
+  galleryStatus.textContent = 'Rebuilding...';
+  await buildGalleryItems();
+  galleryBuilt = true;
+  renderGallery();
+  galleryStatus.textContent = '';
+});
+
+document.getElementById('refreshKeyBtn').addEventListener('click', async () => {
+  const frameSize = parseFloat(frameSizeInput.value) || 400;
+  const displayScale = GALLERY_DISPLAY_SIZE / frameSize;
+  for (let i = 0; i < galleryItems.length; i++) {
+    const item = galleryItems[i];
+    item.keyedCanvas = await getProcessedCropCanvas(item.sx, item.sy, item.sw, item.sh);
+    drawGalleryCell(item, displayScale);
+    galleryStatus.textContent = `Reprocessing... ${i + 1}/${galleryItems.length}`;
+  }
+  galleryStatus.textContent = 'Done.';
+});
+
+galleryBgSelect.addEventListener('change', () => {
+  const frameSize = parseFloat(frameSizeInput.value) || 400;
+  const displayScale = GALLERY_DISPLAY_SIZE / frameSize;
+  galleryItems.forEach((item) => drawGalleryCell(item, displayScale));
+});
+
+async function buildGalleryItems() {
+  const frameSize = parseFloat(frameSizeInput.value) || 400;
+  const previousByLabel = new Map(galleryItems.map((item) => [item.label, item]));
+  const newItems = [];
+  for (let r = 0; r < rows; r++) {
+    for (let c = 0; c < cols; c++) {
+      const lr = getCellRect(r, c, 'logo');
+      newItems.push(await makeItem(`row${r + 1}_col${c + 1}_logo.png`, lr, frameSize, previousByLabel));
+      const rr = getCellRect(r, c, 'robot');
+      newItems.push(await makeItem(`row${r + 1}_col${c + 1}_robot.png`, rr, frameSize, previousByLabel));
+    }
+  }
+  galleryItems = newItems;
+}
+
+async function makeItem(label, rect, frameSize, previousByLabel) {
+  const fitScale = Math.min(frameSize / rect.w, frameSize / rect.h);
+  const previous = previousByLabel.get(label);
+  return {
+    label, sx: rect.x0, sy: rect.y0, sw: rect.w, sh: rect.h, fitScale,
+    keyedCanvas: await getProcessedCropCanvas(rect.x0, rect.y0, rect.w, rect.h),
+    offsetX: previous ? previous.offsetX : (frameSize - rect.w * fitScale) / 2,
+    offsetY: previous ? previous.offsetY : (frameSize - rect.h * fitScale) / 2,
+  };
+}
+
+function renderGallery() {
+  galleryGrid.innerHTML = '';
+  const frameSize = parseFloat(frameSizeInput.value) || 400;
+  const displayScale = GALLERY_DISPLAY_SIZE / frameSize;
+
+  galleryItems.forEach((item) => {
+    const cell = document.createElement('div');
+    cell.className = 'galleryCell';
+    const c = document.createElement('canvas');
+    c.width = GALLERY_DISPLAY_SIZE;
+    c.height = GALLERY_DISPLAY_SIZE;
+    const label = document.createElement('div');
+    label.className = 'label';
+    label.textContent = item.label;
+    cell.appendChild(c);
+    cell.appendChild(label);
+    galleryGrid.appendChild(cell);
+    item.canvas = c;
+    drawGalleryCell(item, displayScale);
+    attachGalleryDrag(item, c, displayScale);
+  });
+}
+
+function drawGalleryCell(item, displayScale) {
+  const c = item.canvas;
+  const cctx = c.getContext('2d');
+  cctx.fillStyle = galleryBgSelect.value === 'green' ? '#00ff00' : '#ffffff';
+  cctx.fillRect(0, 0, c.width, c.height);
+  cctx.drawImage(
+    item.keyedCanvas, 0, 0, item.sw, item.sh,
+    item.offsetX * displayScale, item.offsetY * displayScale,
+    item.sw * item.fitScale * displayScale, item.sh * item.fitScale * displayScale
+  );
+}
+
+function attachGalleryDrag(item, canvasEl, displayScale) {
+  let dragging = false;
+  let startMouse = { x: 0, y: 0 };
+  let startOffset = { x: 0, y: 0 };
+
+  canvasEl.addEventListener('mousedown', (e) => {
+    dragging = true;
+    startMouse = { x: e.clientX, y: e.clientY };
+    startOffset = { x: item.offsetX, y: item.offsetY };
+    canvasEl.style.cursor = 'grabbing';
+  });
+
+  window.addEventListener('mousemove', (e) => {
+    if (!dragging) return;
+    const dx = (e.clientX - startMouse.x) / displayScale;
+    const dy = (e.clientY - startMouse.y) / displayScale;
+    item.offsetX = startOffset.x + dx;
+    item.offsetY = startOffset.y + dy;
+    drawGalleryCell(item, displayScale);
+  });
+
+  window.addEventListener('mouseup', () => {
+    dragging = false;
+    canvasEl.style.cursor = 'grab';
+  });
+}
+
+document.getElementById('galleryExtractBtn').addEventListener('click', async () => {
+  if (!galleryItems.length) return;
+  const frameSize = parseFloat(frameSizeInput.value) || 400;
+  const off = document.createElement('canvas');
+  off.width = frameSize;
+  off.height = frameSize;
+  const offCtx = off.getContext('2d');
+
+  for (let i = 0; i < galleryItems.length; i++) {
+    const item = galleryItems[i];
+    offCtx.clearRect(0, 0, frameSize, frameSize);
+    offCtx.drawImage(
+      item.keyedCanvas, 0, 0, item.sw, item.sh,
+      item.offsetX, item.offsetY,
+      item.sw * item.fitScale, item.sh * item.fitScale
+    );
+    await downloadCanvas(off, item.label);
+    galleryStatus.textContent = `Extracting... ${i + 1}/${galleryItems.length}`;
+    await sleep(120);
+  }
+  galleryStatus.textContent = `Done - ${galleryItems.length} framed ${frameSize}x${frameSize} files sent to your downloads folder.`;
+});
+
+function sleep(ms) { return new Promise((res) => setTimeout(res, ms)); }
+
+function downloadCanvas(c, filename) {
+  return new Promise((resolve) => {
+    c.toBlob((blob) => {
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      setTimeout(() => { URL.revokeObjectURL(url); resolve(); }, 50);
+    }, 'image/png');
+  });
+}
+</script>
+</body>
+</html>

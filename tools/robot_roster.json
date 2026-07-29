@@ -1,0 +1,174 @@
+{
+  "ruleset": {
+    "base_weight_limit_g": 150,
+    "shuffler_bonus_pct": 50,
+    "walker_bonus_pct": 100,
+    "weight_limits_g": {
+      "wheeled": 150,
+      "shuffler": 225,
+      "walker": 300
+    }
+  },
+  "robots": [
+    {
+      "robot_name": "Riftblade",
+      "team_name": "Fracture Point Robotics",
+      "locomotion": "wheeled",
+      "weight_g": 149,
+      "description": "Black and electric-blue wedge-shaped antweight with a vertical spinning blade disc mounted on top",
+      "logo_description": "A jagged lightning-blue crack shaped like a shard of glass, on a black circular badge"
+    },
+    {
+      "robot_name": "Copperhead",
+      "team_name": "Venom Circuit Works",
+      "locomotion": "wheeled",
+      "weight_g": 147,
+      "description": "Copper and bronze plated wedge robot with twin low side wedges and rivet detailing",
+      "logo_description": "A stylized snake head coiled into a circuit-board trace pattern, copper on black"
+    },
+    {
+      "robot_name": "Thresher",
+      "team_name": "Ironfield Dynamics",
+      "locomotion": "wheeled",
+      "weight_g": 150,
+      "description": "Olive-green agricultural-styled robot with a horizontal spinning drum weapon full of small blades",
+      "logo_description": "A wheat stalk crossed with a spinning blade, gold on dark green"
+    },
+    {
+      "robot_name": "Nightcrawler",
+      "team_name": "Nightshade Creations",
+      "locomotion": "shuffler",
+      "weight_g": 220,
+      "description": "Matte black low-profile shuffler that scoots on twin oscillating pontoons with no visible wheels, thin front wedge",
+      "logo_description": "A crescent moon with a spider silhouette crawling across it, purple and black"
+    },
+    {
+      "robot_name": "Clockwork Fury",
+      "team_name": "Glitch Robotics",
+      "locomotion": "wheeled",
+      "weight_g": 146,
+      "description": "Orange and black robot with exposed brass gears along the sides and a front spinning drum weapon",
+      "logo_description": "A glitched, digitally distorted gear shape in neon green on black"
+    },
+    {
+      "robot_name": "Grim Paws",
+      "team_name": "Ursidae Labs",
+      "locomotion": "walker",
+      "weight_g": 295,
+      "description": "Brown and black bear-themed four-legged walking robot with a small crushing claw weapon",
+      "logo_description": "A bear paw print with bared claws, brown and cream on a round badge"
+    },
+    {
+      "robot_name": "Voltcatcher",
+      "team_name": "Amped Robotics",
+      "locomotion": "wheeled",
+      "weight_g": 145,
+      "description": "Yellow and black warning-striped robot with an electric coil-shaped weapon mounted on top",
+      "logo_description": "A lightning bolt caught inside a net/circle, yellow on black"
+    },
+    {
+      "robot_name": "Sable Fang",
+      "team_name": "Obsidian Forge",
+      "locomotion": "wheeled",
+      "weight_g": 150,
+      "description": "Dark purple and black robot shaped like a wolf's head with two front fang-like spikes",
+      "logo_description": "A wolf fang silhouette in silver on a black shield badge"
+    },
+    {
+      "robot_name": "Tumbleweed",
+      "team_name": "Dustbowl Dynamics",
+      "locomotion": "shuffler",
+      "weight_g": 210,
+      "description": "Tan and rust colored round low-profile shuffler robot that scoots side to side, no wheels visible",
+      "logo_description": "A rolling tumbleweed silhouette in orange on a sun-bleached tan badge"
+    },
+    {
+      "robot_name": "Ferrofluid",
+      "team_name": "Magnetar Robotics",
+      "locomotion": "wheeled",
+      "weight_g": 144,
+      "description": "Silver and black robot with a swirling liquid-metal paint pattern and a front hydraulic pincer",
+      "logo_description": "A swirling magnetic field pattern in silver and blue on black"
+    },
+    {
+      "robot_name": "Waspsting",
+      "team_name": "Hivemind Creations",
+      "locomotion": "wheeled",
+      "weight_g": 143,
+      "description": "Yellow and black striped robot with a thin vertical spike weapon mounted at the front",
+      "logo_description": "A wasp silhouette with a sharp raised stinger, yellow and black"
+    },
+    {
+      "robot_name": "Clawdius",
+      "team_name": "Roman Ruin Robotics",
+      "locomotion": "walker",
+      "weight_g": 298,
+      "description": "Bronze and red six-legged walking robot styled like a scorpion with a raised tail-hammer weapon",
+      "logo_description": "A laurel wreath wrapped around a scorpion tail, bronze and red"
+    },
+    {
+      "robot_name": "Slagheap",
+      "team_name": "Foundry Forty Robotics",
+      "locomotion": "wheeled",
+      "weight_g": 149,
+      "description": "Rust-orange and black industrial robot with a chunky riveted wedge front",
+      "logo_description": "A molten drip falling onto an anvil, orange and black"
+    },
+    {
+      "robot_name": "Petrichor",
+      "team_name": "Stormfront Engineering",
+      "locomotion": "wheeled",
+      "weight_g": 142,
+      "description": "Slate-gray and teal robot with a raindrop-shaped shell and a front flipper weapon",
+      "logo_description": "A raindrop with a lightning bolt inside it, teal and gray"
+    },
+    {
+      "robot_name": "Bramblebite",
+      "team_name": "Thornwood Robotics",
+      "locomotion": "shuffler",
+      "weight_g": 225,
+      "description": "Dark green low-profile shuffler robot with thorny spike decorations along its front edge",
+      "logo_description": "A thorny vine wrapped into a circle, dark green on black"
+    },
+    {
+      "robot_name": "Chromewing",
+      "team_name": "Aerodyne Robotics",
+      "locomotion": "wheeled",
+      "weight_g": 148,
+      "description": "Chrome and white robot with wing-like side fairings and a front spinning disc weapon",
+      "logo_description": "A stylized metallic wing shape, chrome on white"
+    },
+    {
+      "robot_name": "Mudslinger",
+      "team_name": "Backwater Bots",
+      "locomotion": "wheeled",
+      "weight_g": 150,
+      "description": "Brown and camo off-road-truck styled robot with a plow-style front wedge",
+      "logo_description": "A splash of mud over a tire track, brown on tan"
+    },
+    {
+      "robot_name": "Static Cling",
+      "team_name": "Fuzzlogic Robotics",
+      "locomotion": "walker",
+      "weight_g": 290,
+      "description": "Pink and white fuzzy-textured six-legged walking robot with small pincer arms",
+      "logo_description": "A pink lightning bolt inside a fuzzy cloud shape"
+    },
+    {
+      "robot_name": "Ashfall",
+      "team_name": "Cinderpath Creations",
+      "locomotion": "wheeled",
+      "weight_g": 147,
+      "description": "Charcoal-gray and red robot with an ash-and-ember paint texture and a hammer weapon",
+      "logo_description": "Falling ash flakes over a glowing red ember, charcoal and red"
+    },
+    {
+      "robot_name": "Rickshaw Ruin",
+      "team_name": "Backalley Robotics",
+      "locomotion": "shuffler",
+      "weight_g": 215,
+      "description": "Yellow and black taxi-cab themed low-profile shuffler with a checker pattern and small front scoop",
+      "logo_description": "A checkered taxi light shape on a black circular badge"
+    }
+  ]
+}

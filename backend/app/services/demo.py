@@ -8,6 +8,8 @@ just a column, checked at lookup time (an expired session is treated as if it do
 and sweep_expired_sessions actually deletes the rows - wired into app.main's lifespan to run
 periodically so expired demo data doesn't just accumulate forever.
 """
+import random
+import re
 from datetime import datetime, timedelta
 
 from sqlalchemy import delete, or_, select
@@ -50,12 +52,65 @@ DEMO_RULESET_CONFIG = {
     "crowd_vote_authoritative": False,
 }
 
+# The full 20-robot roster shared across every demo kind (judge today; scrutineer/EO demos are
+# planned to reuse this same pool - see docs/ARCHITECTURE.md #16). Every entrant is seeded as a
+# real Team/Robot/Entry/WeighIn/InspectionStatus row so a scrutineer or EO demo would have a
+# full, realistic roster to work with even though only the judge queue actually schedules
+# matches for a subset of them (see _seed_judge_fixture's ROUND_ROBIN_SIZE) - round-robining
+# all 20 would be 190 matches, unworkable for a "try it out in a few minutes" queue.
+# weight_g values were hand-picked to respect the league's real weigh-in formula
+# (base_max_weight_g * locomotion multiplier - see events.py's _weight_threshold_g): 150g flat
+# for wheeled, 225g for shuffler (150 * 1.5), 300g for walker (150 * 2.0).
 DEMO_ROBOTS = [
-    ("Team Widowmaker", "Widowmaker", "wheeled", "Horizontal spinner, hardened steel tooth bar."),
-    ("Team ScrapHeap", "Scrap Heap Jr", "walker", "Four-legged walker, low profile wedge."),
-    ("Team Ironclad", "Ironclad Mk2", "wheeled", "Full-body spinner, polycarbonate armour."),
-    ("Team Nightshade", "Nightshade", "shuffler", "Shuffler drive, vertical crusher weapon."),
+    {"robot_name": "Riftblade", "team_name": "Fracture Point Robotics", "locomotion": "wheeled", "weight_g": 149,
+     "description": "Black and electric-blue wedge-shaped antweight with a vertical spinning blade disc mounted on top"},
+    {"robot_name": "Copperhead", "team_name": "Venom Circuit Works", "locomotion": "wheeled", "weight_g": 147,
+     "description": "Copper and bronze plated wedge robot with twin low side wedges and rivet detailing"},
+    {"robot_name": "Thresher", "team_name": "Ironfield Dynamics", "locomotion": "wheeled", "weight_g": 150,
+     "description": "Olive-green agricultural-styled robot with a horizontal spinning drum weapon full of small blades"},
+    {"robot_name": "Nightcrawler", "team_name": "Nightshade Creations", "locomotion": "shuffler", "weight_g": 220,
+     "description": "Matte black low-profile shuffler that scoots on twin oscillating pontoons, thin front wedge"},
+    {"robot_name": "Clockwork Fury", "team_name": "Glitch Robotics", "locomotion": "wheeled", "weight_g": 146,
+     "description": "Orange and black robot with exposed brass gears along the sides and a front spinning drum weapon"},
+    {"robot_name": "Grim Paws", "team_name": "Ursidae Labs", "locomotion": "walker", "weight_g": 295,
+     "description": "Brown and black bear-themed four-legged walking robot with a small crushing claw weapon"},
+    {"robot_name": "Voltcatcher", "team_name": "Amped Robotics", "locomotion": "wheeled", "weight_g": 145,
+     "description": "Yellow and black warning-striped robot with an electric coil-shaped weapon mounted on top"},
+    {"robot_name": "Sable Fang", "team_name": "Obsidian Forge", "locomotion": "wheeled", "weight_g": 150,
+     "description": "Dark purple and black robot shaped like a wolf's head with two front fang-like spikes"},
+    {"robot_name": "Tumbleweed", "team_name": "Dustbowl Dynamics", "locomotion": "shuffler", "weight_g": 210,
+     "description": "Tan and rust colored round low-profile shuffler robot that scoots side to side"},
+    {"robot_name": "Ferrofluid", "team_name": "Magnetar Robotics", "locomotion": "wheeled", "weight_g": 144,
+     "description": "Silver and black robot with a swirling liquid-metal paint pattern and a front hydraulic pincer"},
+    {"robot_name": "Waspsting", "team_name": "Hivemind Creations", "locomotion": "wheeled", "weight_g": 143,
+     "description": "Yellow and black striped robot with a thin vertical spike weapon mounted at the front"},
+    {"robot_name": "Clawdius", "team_name": "Roman Ruin Robotics", "locomotion": "walker", "weight_g": 298,
+     "description": "Bronze and red six-legged walking robot styled like a scorpion with a raised tail-hammer weapon"},
+    {"robot_name": "Slagheap", "team_name": "Foundry Forty Robotics", "locomotion": "wheeled", "weight_g": 149,
+     "description": "Rust-orange and black industrial robot with a chunky riveted wedge front"},
+    {"robot_name": "Petrichor", "team_name": "Stormfront Engineering", "locomotion": "wheeled", "weight_g": 142,
+     "description": "Slate-gray and teal robot with a raindrop-shaped shell and a front flipper weapon"},
+    {"robot_name": "Bramblebite", "team_name": "Thornwood Robotics", "locomotion": "shuffler", "weight_g": 225,
+     "description": "Dark green low-profile shuffler robot with thorny spike decorations along its front edge"},
+    {"robot_name": "Chromewing", "team_name": "Aerodyne Robotics", "locomotion": "wheeled", "weight_g": 148,
+     "description": "Chrome and white robot with wing-like side fairings and a front spinning disc weapon"},
+    {"robot_name": "Mudslinger", "team_name": "Backwater Bots", "locomotion": "wheeled", "weight_g": 150,
+     "description": "Brown and camo off-road-truck styled robot with a plow-style front wedge"},
+    {"robot_name": "Static Cling", "team_name": "Fuzzlogic Robotics", "locomotion": "walker", "weight_g": 290,
+     "description": "Pink and white fuzzy-textured six-legged walking robot with small pincer arms"},
+    {"robot_name": "Ashfall", "team_name": "Cinderpath Creations", "locomotion": "wheeled", "weight_g": 147,
+     "description": "Charcoal-gray and red robot with an ash-and-ember paint texture and a hammer weapon"},
+    {"robot_name": "Rickshaw Ruin", "team_name": "Backalley Robotics", "locomotion": "shuffler", "weight_g": 215,
+     "description": "Yellow and black taxi-cab themed low-profile shuffler with a checker pattern and small front scoop"},
 ]
+
+# How many of the 20 get an actual scheduled round-robin match in the judge queue - see the
+# comment on DEMO_ROBOTS above for why it isn't all 20.
+ROUND_ROBIN_SIZE = 4
+
+
+def _slugify(name: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "_", name.lower()).strip("_")
 
 
 async def get_or_create_judge_session(db: AsyncSession, owner_user_id: str | None, token: str | None) -> DemoSession:
@@ -175,7 +230,7 @@ async def _seed_judge_fixture(db: AsyncSession, session: DemoSession, acting_use
         event_id=event.id,
         name="Antweight",
         base_max_weight_g=150,
-        max_entrants=8,
+        max_entrants=len(DEMO_ROBOTS) + 4,
         admission_mode="auto_confirm",
         waitlist_auto_promote=True,
     )
@@ -208,32 +263,50 @@ async def _seed_judge_fixture(db: AsyncSession, session: DemoSession, acting_use
     db.add(stage)
     await db.flush()
 
-    robot_ids = []
-    for team_name, robot_name, locomotion, desc in DEMO_ROBOTS:
-        team = Team(id=await generate_unique_short_id(db, Team), league_id=league.id, name=team_name)
+    # Weigh-in threshold matches events.py's own _weight_threshold_g formula exactly (same
+    # base_max_weight_g/multiplier fields, model defaults 1.5x shuffler / 2.0x walker), so every
+    # robot's compliant/overweight status here is exactly what a real scrutineer would compute.
+    weight_multiplier = {"wheeled": 1.0, "shuffler": 1.5, "walker": 2.0}
+
+    all_robot_ids = []
+    for robot_data in DEMO_ROBOTS:
+        team = Team(
+            id=await generate_unique_short_id(db, Team), league_id=league.id, name=robot_data["team_name"],
+            logo_url=f"/static/demo_assets/logos/{_slugify(robot_data['team_name'])}.png",
+        )
         db.add(team)
         await db.flush()
-        robot = Robot(team_id=team.id, name=robot_name, weight_class_label="Antweight", locomotion_type=locomotion, description=desc)
+        robot = Robot(
+            team_id=team.id, name=robot_data["robot_name"], weight_class_label="Antweight",
+            locomotion_type=robot_data["locomotion"], description=robot_data["description"],
+            photo_url=f"/static/demo_assets/robots/{_slugify(robot_data['robot_name'])}.png",
+        )
         db.add(robot)
         await db.flush()
-        robot_ids.append(robot.id)
+        all_robot_ids.append(robot.id)
         db.add(Entry(robot_id=robot.id, weight_class_id=weight_class.id, status="confirmed"))
+        threshold = weight_class.base_max_weight_g * weight_multiplier[robot_data["locomotion"]]
         db.add(
             RobotEventWeighIn(
                 robot_id=robot.id, weight_class_id=weight_class.id,
-                measured_weight_g=145 if locomotion == "wheeled" else None,
-                status="compliant" if locomotion == "wheeled" else "pending",
+                measured_weight_g=robot_data["weight_g"],
+                status="compliant" if robot_data["weight_g"] <= threshold else "overweight",
             )
         )
     await db.flush()
 
-    # first robot passes full inspection so the eligibility-warning path (prominent warning,
-    # not a hard block) is visible on the others straight away without any extra clicks
+    # Only a handful actually get scheduled - see ROUND_ROBIN_SIZE's comment on DEMO_ROBOTS.
+    # The rest still exist as full entries (weighed in, awaiting inspection) so a scrutineer/EO
+    # demo would have a realistic-sized roster to work through.
+    scheduled_robot_ids = random.sample(all_robot_ids, min(ROUND_ROBIN_SIZE, len(all_robot_ids)))
+
+    # first scheduled robot passes full inspection so the eligibility-warning path (prominent
+    # warning, not a hard block) is visible on the others straight away without any extra clicks
     items_result = await db.execute(select(InspectionItemDefinition).where(InspectionItemDefinition.weight_class_id == weight_class.id))
     for item in items_result.scalars().all():
-        db.add(RobotEventInspectionStatus(robot_id=robot_ids[0], item_id=item.id, status="passed", checked_at=datetime.utcnow()))
+        db.add(RobotEventInspectionStatus(robot_id=scheduled_robot_ids[0], item_id=item.id, status="passed", checked_at=datetime.utcnow()))
 
-    rounds = generate_round_robin(robot_ids)
+    rounds = generate_round_robin(scheduled_robot_ids)
     position = 0
     for rnd in rounds:
         for a, b in rnd.pairs:

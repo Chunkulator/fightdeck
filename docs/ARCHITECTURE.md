@@ -417,4 +417,15 @@ check then runs completely unmodified.
   they don't just accumulate. TTL is 2 hours from creation, refreshed on Reset.
 - Demo leagues/events are excluded from public listings (`Event` query joins `League` and
   filters `demo_session_id IS NULL`).
-- Planned: the same pattern for scrutineer/admin/EO demos, each its own `DemoSession.kind`.
+- **Robot roster**: `app.services.demo.DEMO_ROBOTS` is a fixed pool of 20 AI-generated robots/
+  team logos (art in `app/static/demo_assets/{robots,logos}/`, generated via `tools/
+  generate_roster_robots.py` / `generate_logos.py` against `tools/robot_roster.json`), shared
+  across every demo kind - not just judge. All 20 are seeded as full Team/Robot/Entry/WeighIn/
+  InspectionStatus rows every session (so a scrutineer/EO demo, once built, has a realistic
+  roster to work through), but only `ROUND_ROBIN_SIZE` (4) of them - a random sample, different
+  each Reset - actually get scheduled matches, since round-robining all 20 would be 190 matches.
+  Weigh-in status is computed with the exact same formula as a real scrutineer's (`events.py`'s
+  `_weight_threshold_g`: `base_max_weight_g × {wheeled: 1, shuffler: 1.5, walker: 2}`), so the
+  demo's compliant/overweight split is exactly what the ruleset says it should be.
+- Planned: the same pattern for scrutineer/admin/EO demos, each its own `DemoSession.kind`,
+  reusing this same `DEMO_ROBOTS` pool rather than a separate one per demo kind.

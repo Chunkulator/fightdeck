@@ -8,6 +8,8 @@ class Settings(BaseSettings):
 
     class Config:
         env_file = ".env"
+        extra = "ignore"  # .env also holds keys unrelated to this app (e.g. OPENAI_API_KEY,
+        # used only by the standalone tools/ scripts via python-dotenv, not by the app itself)
 
 
 settings = Settings()

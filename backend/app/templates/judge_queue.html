@@ -13,7 +13,7 @@
 </div>
 {% endif %}
 
-{% macro colored_matchup(participants) %}{% for p in participants %}{% if p.robot_id in ineligible_robot_ids %}<span class="robot-name-ineligible">{{ p.robot.name }}</span>{% elif p.readiness == 'unknown' %}<span class="robot-name-not-ready">{{ p.robot.name }}</span>{% else %}{{ p.robot.name }}{% endif %}{% if not loop.last %} <span class="muted">vs</span> {% endif %}{% endfor %}{% endmacro %}
+{% macro colored_matchup(participants) %}{% for p in participants %}{% if p.robot.photo_url %}<img class="matchup-thumb" src="{{ p.robot.photo_url }}" alt="">{% endif %}{% if p.robot_id in ineligible_robot_ids %}<span class="robot-name-ineligible">{{ p.robot.name }}</span>{% elif p.readiness == 'unknown' %}<span class="robot-name-not-ready">{{ p.robot.name }}</span>{% else %}{{ p.robot.name }}{% endif %}{% if not loop.last %} <span class="muted">vs</span> {% endif %}{% endfor %}{% endmacro %}
 
 <div id="ajax-zone">
 {% if last_match %}
@@ -86,6 +86,7 @@
   <div class="robot-columns">
     {% for p in next_match.participants %}
     <div class="robot-column">
+      {% if p.robot.photo_url %}<img class="avatar-thumb" src="{{ p.robot.photo_url }}" alt="" style="align-self:center;">{% endif %}
       <h4>{{ p.robot.name }}</h4>
       <form method="post" action="/events/{{ event.id }}/judge/{{ arena.id }}/readiness/set" class="readiness-grid">
         <input type="hidden" name="robot_id" value="{{ p.robot.id }}">

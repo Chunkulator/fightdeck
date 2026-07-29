@@ -1,0 +1,5 @@
+__pycache__/
+# Raw gpt-image-1.5 output (full 1024x1024, ~70MB) - the curated, resized versions actually
+# used by the app live in backend/app/static/demo_assets/. These are just the source dump.
+generated_robots/
+generated_logos/
