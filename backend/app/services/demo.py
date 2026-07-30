@@ -37,27 +37,30 @@ from app.models import (
     User,
     WeightClass,
 )
-from app.services.matchmaking import generate_round_robin
 
 DEMO_TTL = timedelta(hours=2)
 
 # Matches the real default ruleset (see seed.py's RULESET_CONFIG) so the demo behaves like an
-# actual match rather than a sped-up preview.
+# actual match rather than a sped-up preview - plus a two-phase example (screws stay on
+# throughout, the pit opens partway through) to exercise the judge console's phase bar (see
+# match_state.get_phase_progress) without needing a real WeightClass/Ruleset edited by hand.
 DEMO_RULESET_CONFIG = {
-    "match_duration_seconds": 180,
     "ko_countdown_seconds": 10,
     "release_timer_seconds": 10,
     "end_conditions": ["knockout", "double_knockout", "forfeit", "tap_out", "judges_decision"],
     "judges_decision_mode": "informal",
     "crowd_vote_authoritative": False,
+    "phases": [
+        {"name": "Screws enabled, pit closed", "duration_seconds": 120, "obstacles": {"screws": True, "pit": False}},
+        {"name": "Screws enabled, pit open", "duration_seconds": 120, "obstacles": {"screws": True, "pit": True}},
+    ],
 }
 
 # The full 20-robot roster shared across every demo kind (judge today; scrutineer/EO demos are
 # planned to reuse this same pool - see docs/ARCHITECTURE.md #16). Every entrant is seeded as a
-# real Team/Robot/Entry/WeighIn/InspectionStatus row so a scrutineer or EO demo would have a
-# full, realistic roster to work with even though only the judge queue actually schedules
-# matches for a subset of them (see _seed_judge_fixture's ROUND_ROBIN_SIZE) - round-robining
-# all 20 would be 190 matches, unworkable for a "try it out in a few minutes" queue.
+# real Team/Robot/Entry/WeighIn/InspectionStatus row, and every one of them gets exactly one
+# scheduled match - see _seed_judge_fixture's scheduling comment for why real events (and this
+# demo, to feel like one) never run a robot back within a few fights of its last one.
 # weight_g values were hand-picked to respect the league's real weigh-in formula
 # (base_max_weight_g * locomotion multiplier - see events.py's _weight_threshold_g): 150g flat
 # for wheeled, 225g for shuffler (150 * 1.5), 300g for walker (150 * 2.0).
@@ -103,10 +106,6 @@ DEMO_ROBOTS = [
     {"robot_name": "Rickshaw Ruin", "team_name": "Backalley Robotics", "locomotion": "shuffler", "weight_g": 215,
      "description": "Yellow and black taxi-cab themed low-profile shuffler with a checker pattern and small front scoop"},
 ]
-
-# How many of the 20 get an actual scheduled round-robin match in the judge queue - see the
-# comment on DEMO_ROBOTS above for why it isn't all 20.
-ROUND_ROBIN_SIZE = 4
 
 
 def _slugify(name: str) -> str:
@@ -255,9 +254,9 @@ async def _seed_judge_fixture(db: AsyncSession, session: DemoSession, acting_use
     stage = Stage(
         weight_class_id=weight_class.id,
         ruleset_id=ruleset.id,
-        name="Demo Round Robin",
-        format="round_robin",
-        format_config={"scoring_method": "simple_points"},
+        name="Demo Bracket",
+        format="single_elimination",
+        format_config={},
         participants_per_match=2,
     )
     db.add(stage)
@@ -295,32 +294,34 @@ async def _seed_judge_fixture(db: AsyncSession, session: DemoSession, acting_use
         )
     await db.flush()
 
-    # Only a handful actually get scheduled - see ROUND_ROBIN_SIZE's comment on DEMO_ROBOTS.
-    # The rest still exist as full entries (weighed in, awaiting inspection) so a scrutineer/EO
-    # demo would have a realistic-sized roster to work through.
-    scheduled_robot_ids = random.sample(all_robot_ids, min(ROUND_ROBIN_SIZE, len(all_robot_ids)))
+    # Real events don't round-robin a handful of robots back-to-back - a robot that's just
+    # fought needs real repair time before it's safe to fight again, so each entrant normally
+    # gets exactly one scheduled match per session, spread across the whole program rather than
+    # clustered. With an even-sized roster that's just "shuffle, then pair up consecutively" -
+    # nobody repeats at all, which is the common case here (20 robots -> 10 matches). If the
+    # roster were ever odd-sized, the leftover robot simply doesn't fight this session rather
+    # than forcing a second match for someone.
+    shuffled_robot_ids = random.sample(all_robot_ids, len(all_robot_ids))
+    pairs = list(zip(shuffled_robot_ids[0::2], shuffled_robot_ids[1::2]))
 
-    # first scheduled robot passes full inspection so the eligibility-warning path (prominent
-    # warning, not a hard block) is visible on the others straight away without any extra clicks
+    # first match's first robot passes full inspection so the eligibility-warning path
+    # (prominent warning, not a hard block) is visible on the others straight away without any
+    # extra clicks
     items_result = await db.execute(select(InspectionItemDefinition).where(InspectionItemDefinition.weight_class_id == weight_class.id))
-    for item in items_result.scalars().all():
-        db.add(RobotEventInspectionStatus(robot_id=scheduled_robot_ids[0], item_id=item.id, status="passed", checked_at=datetime.utcnow()))
+    items = items_result.scalars().all()
+    if pairs:
+        for item in items:
+            db.add(RobotEventInspectionStatus(robot_id=pairs[0][0], item_id=item.id, status="passed", checked_at=datetime.utcnow()))
 
-    rounds = generate_round_robin(scheduled_robot_ids)
-    position = 0
-    for rnd in rounds:
-        for a, b in rnd.pairs:
-            if a is None or b is None:
-                continue
-            match = Match(
-                stage_id=stage.id, arena_id=arena.id, queue_position=position,
-                round_label=rnd.round_label, state="scheduled", ruleset_snapshot=DEMO_RULESET_CONFIG,
-            )
-            position += 1
-            db.add(match)
-            await db.flush()
-            db.add(MatchParticipant(match_id=match.id, robot_id=a, slot=0))
-            db.add(MatchParticipant(match_id=match.id, robot_id=b, slot=1))
+    for position, (a, b) in enumerate(pairs):
+        match = Match(
+            stage_id=stage.id, arena_id=arena.id, queue_position=position,
+            round_label="Round 1", state="scheduled", ruleset_snapshot=DEMO_RULESET_CONFIG,
+        )
+        db.add(match)
+        await db.flush()
+        db.add(MatchParticipant(match_id=match.id, robot_id=a, slot=0))
+        db.add(MatchParticipant(match_id=match.id, robot_id=b, slot=1))
     await db.flush()
 
 

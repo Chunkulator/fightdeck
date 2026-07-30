@@ -65,6 +65,23 @@
       </div>
       {% endfor %}
     </div>
+
+    {% if phase_progress %}
+    {% set current_phase = phase_progress.phases[phase_progress.current_index] %}
+    <div style="margin-top:1.5rem;">
+      <p class="muted" id="phase-bar-label" style="text-align:center; font-size:.85rem; margin:0 0 .3rem;">{{ current_phase.name }}</p>
+      <div id="phase-bar" data-total-seconds="{{ phase_progress.total_seconds }}" data-phases='{{ phase_progress.phases|tojson }}' style="position:relative; height:28px; border-radius:8px; overflow:hidden; display:flex;">
+        {% for phase in phase_progress.phases %}
+        <div class="phase-segment" style="width:{{ (phase.duration_seconds / phase_progress.total_seconds * 100)|round(2) }}%; background:{{ phase.color }};"></div>
+        {% endfor %}
+        <div id="phase-bar-fill" style="position:absolute; top:0; left:0; height:100%; background:rgba(0,0,0,.45); width:{{ (phase_progress.elapsed_seconds / phase_progress.total_seconds * 100)|round(2) }}%;"></div>
+        <div id="phase-bar-countdown" style="position:absolute; inset:0; display:none; align-items:center; justify-content:center; font-weight:800; font-size:1.1rem; color:#fff; text-shadow:0 1px 3px rgba(0,0,0,.8);"></div>
+      </div>
+      {% if current_phase.obstacles %}
+      <p class="muted" style="text-align:center; font-size:.75rem; margin:.3rem 0 0;">{% for key, on in current_phase.obstacles.items() %}{{ key|capitalize }}: {{ 'On' if on else 'Off' }}{% if not loop.last %} · {% endif %}{% endfor %}</p>
+      {% endif %}
+    </div>
+    {% endif %}
   </div>
 </div>
 

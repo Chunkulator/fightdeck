@@ -200,6 +200,11 @@ class Arena(Base):
     event_id: Mapped[str] = mapped_column(ForeignKey("events.id"))
     name: Mapped[str] = mapped_column(String)
     status: Mapped[str] = mapped_column(default="active")  # active|retired
+    obstacle_control_mode: Mapped[str] = mapped_column(default="manual")
+    # manual|automatic - whether THIS arena's physical obstacles (pit, screws, etc, see a
+    # ruleset's match phases below) are flipped by a judge watching the phase countdown, or by
+    # hardware (USB RC servo controllers via WebUSB/WebSerial - not implemented yet, see
+    # docs/ARCHITECTURE.md #17) reacting to phase boundaries on its own.
 
     event: Mapped["Event"] = relationship(back_populates="arenas")
 

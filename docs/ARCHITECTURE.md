@@ -422,10 +422,46 @@ check then runs completely unmodified.
   generate_roster_robots.py` / `generate_logos.py` against `tools/robot_roster.json`), shared
   across every demo kind - not just judge. All 20 are seeded as full Team/Robot/Entry/WeighIn/
   InspectionStatus rows every session (so a scrutineer/EO demo, once built, has a realistic
-  roster to work through), but only `ROUND_ROBIN_SIZE` (4) of them - a random sample, different
-  each Reset - actually get scheduled matches, since round-robining all 20 would be 190 matches.
-  Weigh-in status is computed with the exact same formula as a real scrutineer's (`events.py`'s
-  `_weight_threshold_g`: `base_max_weight_g × {wheeled: 1, shuffler: 1.5, walker: 2}`), so the
-  demo's compliant/overweight split is exactly what the ruleset says it should be.
+  roster to work through). Weigh-in status is computed with the exact same formula as a real
+  scrutineer's (`events.py`'s `_weight_threshold_g`: `base_max_weight_g × {wheeled: 1,
+  shuffler: 1.5, walker: 2}`), so the demo's compliant/overweight split is exactly what the
+  ruleset says it should be.
+- **Scheduling**: real events never run a robot twice within a few fights of its last one - it
+  needs real repair time. So each session shuffles all 20 and pairs them up consecutively
+  (10 matches, nobody repeats) rather than round-robining a small subset - the shuffle is
+  reseeded every Reset, so which robots face which changes each time.
 - Planned: the same pattern for scrutineer/admin/EO demos, each its own `DemoSession.kind`,
   reusing this same `DEMO_ROBOTS` pool rather than a separate one per demo kind.
+
+## 17. Match phases & arena obstacles
+
+Some weight classes run their match in named phases that drive physical arena obstacles - e.g.
+"screws enabled, pit closed" for 2 minutes, then "screws enabled, pit open" for 2 minutes. In a
+`manual`-mode arena, a judge flips the obstacle by hand when they see the phase change coming; in
+an `automatic`-mode arena, it's driven by hardware (USB RC servo controllers over WebUSB/
+WebSerial) reacting to the phase boundary itself. Only the `manual`/`automatic` distinction
+(`Arena.obstacle_control_mode`) is modeled today - the actual WebUSB/WebSerial control is
+deferred until there's real hardware to build against.
+
+- **Data model**: phases are just another key in a `Ruleset.config` blob (`"phases": [{"name":
+  str, "duration_seconds": int, "obstacles": {key: bool}}, ...]`), snapshotted onto each `Match`
+  at creation time exactly like every other ruleset field - no new columns on `Match` itself.
+  Optional: most rulesets have none, in which case a match is just one undivided block for its
+  `match_duration_seconds`, exactly as before this existed. When phases *are* present, they
+  become the sole source of truth for the match's total duration (`match_state.
+  get_match_duration_seconds` sums them) - a ruleset can't have its phases and its overall length
+  silently disagree.
+- **Current phase is computed, not stored**: `match_state.get_phase_progress` derives which
+  phase a match is in, and how far into it, purely from `match_elapsed_seconds` - the same
+  pause-aware elapsed-time value the KO/release timers already use. No mutable per-match phase
+  state to keep in sync.
+- **UI**: the judge live view's phase bar (`judge_live.html`/`#phase-bar`) is a segmented
+  progress bar - one colored block per phase, sized proportionally to its share of the match,
+  with a dark fill overlay showing overall elapsed progress and a caption listing the current
+  phase's obstacle states (e.g. "Screws: On · Pit: Off"). It ticks off the exact same
+  server-synced `remaining` value `live.js`'s main clock already computes each tick (phase
+  position is just `duration - remaining`), so there's no separate clock/offset for it. A
+  countdown badge overlays the bar for the last `PHASE_COUNTDOWN_THRESHOLD_S` (10) seconds before
+  a phase boundary - the judge's cue to flip the obstacle by hand in a `manual` arena - and stays
+  hidden the rest of the time, including through the match's final phase (there's no "next
+  phase" to count down to there; the main clock already covers "time left in the match").

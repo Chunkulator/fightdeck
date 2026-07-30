@@ -207,6 +207,40 @@ function scheduleSecondTicks(onTick) {
   return canceler;
 }
 
+// Drives the phase bar (see judge_live.html / match_state.get_phase_progress) off the exact
+// same synced `remaining` value tickClock already computed each tick - phase position is just
+// "match duration minus remaining", so there's no need for a second independent clock/offset
+// here, just a fresh read of whatever tickClock already worked out this tick.
+const PHASE_COUNTDOWN_THRESHOLD_S = 10;
+
+function updatePhaseBar(remaining) {
+  const bar = document.getElementById("phase-bar");
+  if (!bar) return;
+  const total = parseFloat(bar.dataset.totalSeconds);
+  if (!total) return;
+  if (!bar._phases) bar._phases = JSON.parse(bar.dataset.phases);
+  const phases = bar._phases;
+
+  const elapsed = Math.max(0, Math.min(total, total - remaining));
+  const fill = document.getElementById("phase-bar-fill");
+  if (fill) fill.style.width = `${(elapsed / total) * 100}%`;
+
+  const current = phases.find((p) => elapsed >= p.start_seconds && elapsed < p.end_seconds) || phases[phases.length - 1];
+  const label = document.getElementById("phase-bar-label");
+  if (label) label.textContent = current.name;
+
+  const countdownEl = document.getElementById("phase-bar-countdown");
+  if (!countdownEl) return;
+  const isLastPhase = current === phases[phases.length - 1];
+  const secondsToNext = current.end_seconds - elapsed;
+  if (!isLastPhase && secondsToNext > 0 && secondsToNext <= PHASE_COUNTDOWN_THRESHOLD_S) {
+    countdownEl.style.display = "flex";
+    countdownEl.textContent = Math.ceil(secondsToNext);
+  } else {
+    countdownEl.style.display = "none";
+  }
+}
+
 // Main match clock. Auto-advances to the judges' decision when it hits zero, unless a KO
 // countdown was blocking at page-load time - if one resolves while this page is open, the
 // resulting DOM patch (see applyFreshHtml) re-renders this element fresh with an up-to-date
@@ -229,6 +263,7 @@ function tickClock() {
     const m = Math.floor(flooredRemaining / 60).toString().padStart(2, "0");
     const s = (flooredRemaining % 60).toString().padStart(2, "0");
     el.textContent = `${m}:${s}`;
+    updatePhaseBar(remaining);
 
     if (remaining <= 0 && !blocking && !submitted && timeExpireForm) {
       submitted = true;

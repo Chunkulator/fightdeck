@@ -90,6 +90,7 @@ th { color: var(--muted); font-weight: 600; font-size: .85rem; text-transform: u
 .badge-warn { background: rgba(224,57,46,.25); color: #f28b83; }
 
 .clock { font-size: 4rem; font-weight: 800; text-align: center; font-variant-numeric: tabular-nums; margin: .5rem 0; }
+.phase-segment { height: 100%; }
 .matchup { font-size: 1.5rem; font-weight: 700; text-align: center; margin-bottom: .25rem; }
 .btn-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: .75rem; margin-top: 1rem; }
 .btn-grid button { padding: 1rem; font-size: 1.05rem; }

@@ -558,6 +558,7 @@ async def judge_live(request: Request, event_id: str, arena_id: str, user: User 
     ko_remaining = match_state.ko_countdown_remaining_seconds(match)
     blocking_countdown = match_state.is_blocking_countdown_active(match)
     release_remaining_by_robot = {p.robot_id: match_state.release_timer_remaining(match, p) for p in match.participants}
+    phase_progress = match_state.get_phase_progress(match)
     return templates.TemplateResponse(
         request,
         "judge_live.html",
@@ -573,6 +574,7 @@ async def judge_live(request: Request, event_id: str, arena_id: str, user: User 
             "countdown_remaining": countdown_remaining,
             "ko_remaining": ko_remaining,
             "release_remaining_by_robot": release_remaining_by_robot,
+            "phase_progress": phase_progress,
             **ctx,
         },
     )

@@ -62,15 +62,64 @@ def countdown_remaining_seconds(match: Match) -> int | None:
     return remaining if remaining > 0 else None
 
 
+PHASE_COLORS = ["#3b82f6", "#d9a521", "#e0392e", "#2ea043", "#a855f7", "#06b6d4"]
+
+
+def get_phases(match: Match) -> list[dict]:
+    """A ruleset's match phases (see docs/ARCHITECTURE.md #17) drive arena obstacles - e.g. a
+    weight class might run "screws enabled, pit closed" for 2 minutes then "screws enabled, pit
+    open" for 2 minutes. Optional: most rulesets have none, in which case a match is just one
+    undivided block for its whole match_duration_seconds, exactly as before this existed."""
+    return match.ruleset_snapshot.get("phases") or []
+
+
+def get_match_duration_seconds(match: Match) -> float:
+    """The real match length. Derived from the phase list (its authoritative source) rather than
+    kept in sync with a separate match_duration_seconds field whenever phases are defined - a
+    ruleset shouldn't be able to have its phases and its overall duration silently disagree."""
+    phases = get_phases(match)
+    if phases:
+        return sum(p["duration_seconds"] for p in phases)
+    return match.ruleset_snapshot.get("match_duration_seconds", 180)
+
+
 def match_elapsed_seconds(match: Match) -> float:
     """How many seconds of actual fight-time have elapsed, accounting for pauses - the
     match-clock equivalent of wall-clock time. This is what KO/release timers are measured
     against, so pausing the match (which freezes current_clock_seconds) freezes them too."""
-    duration = match.ruleset_snapshot.get("match_duration_seconds", 180)
+    duration = get_match_duration_seconds(match)
     remaining = current_clock_seconds(match)
     if remaining is None:
         return 0.0
     return float(duration - remaining)
+
+
+def get_phase_progress(match: Match) -> dict | None:
+    """Everything the judge console's phase bar needs to render - the phase list (enriched with
+    each phase's absolute start/end second and a display color) plus where the match currently
+    sits in it. None if this match's ruleset has no phases at all (the common case), so the
+    template can just skip rendering the bar entirely rather than showing a single meaningless
+    "phase"."""
+    phases = get_phases(match)
+    if not phases:
+        return None
+    elapsed = match_elapsed_seconds(match)
+    cumulative = 0.0
+    current_index = 0
+    enriched = []
+    for i, phase in enumerate(phases):
+        start = cumulative
+        end = cumulative + phase["duration_seconds"]
+        enriched.append({**phase, "start_seconds": start, "end_seconds": end, "color": PHASE_COLORS[i % len(PHASE_COLORS)]})
+        if start <= elapsed < end:
+            current_index = i
+        cumulative = end
+    return {
+        "phases": enriched,
+        "total_seconds": cumulative,
+        "current_index": current_index,
+        "elapsed_seconds": min(elapsed, cumulative),
+    }
 
 
 def ko_countdown_remaining_seconds(match: Match) -> int | None:
@@ -185,9 +234,8 @@ async def begin_pre_match_countdown(db: AsyncSession, match: Match, user_id: str
 
 
 async def start_timer(db: AsyncSession, match: Match, user_id: str | None = None) -> Match:
-    duration = match.ruleset_snapshot.get("match_duration_seconds", 180)
     if match.clock_seconds_remaining is None:
-        match.clock_seconds_remaining = duration
+        match.clock_seconds_remaining = int(get_match_duration_seconds(match))
     match.state = "active"
     match.clock_started_at = datetime.utcnow()
     match.pause_reason = None
