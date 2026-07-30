@@ -235,6 +235,7 @@ function updatePhaseBar(remaining) {
   const secondsToNext = current.end_seconds - elapsed;
   if (!isLastPhase && secondsToNext > 0 && secondsToNext <= PHASE_COUNTDOWN_THRESHOLD_S) {
     countdownEl.style.display = "flex";
+    countdownEl.style.width = `${(current.end_seconds / total) * 100}%`;
     countdownEl.textContent = Math.ceil(secondsToNext);
   } else {
     countdownEl.style.display = "none";
