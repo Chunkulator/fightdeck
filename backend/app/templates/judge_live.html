@@ -77,9 +77,6 @@
         <div id="phase-bar-fill" style="position:absolute; top:0; left:0; height:100%; background:rgba(0,0,0,.45); width:{{ (phase_progress.elapsed_seconds / phase_progress.total_seconds * 100)|round(2) }}%;"></div>
         <div id="phase-bar-countdown" style="position:absolute; top:0; left:0; height:100%; display:none; align-items:center; justify-content:flex-end; padding-right:.5rem; font-weight:800; font-size:1.1rem; color:#fff; text-shadow:0 1px 3px rgba(0,0,0,.8);"></div>
       </div>
-      {% if current_phase.obstacles %}
-      <p class="muted" style="text-align:center; font-size:.75rem; margin:.3rem 0 0;">{% for key, on in current_phase.obstacles.items() %}{{ key|capitalize }}: {{ 'On' if on else 'Off' }}{% if not loop.last %} · {% endif %}{% endfor %}</p>
-      {% endif %}
     </div>
     {% endif %}
   </div>
