@@ -52,7 +52,7 @@ DEMO_RULESET_CONFIG = {
     "crowd_vote_authoritative": False,
     "phases": [
         {"name": "Screws enabled, pit closed", "duration_seconds": 120, "obstacles": {"screws": True, "pit": False}},
-        {"name": "Screws enabled, pit open", "duration_seconds": 120, "obstacles": {"screws": True, "pit": True}},
+        {"name": "Screws enabled, pit open", "duration_seconds": 60, "obstacles": {"screws": True, "pit": True}},
     ],
 }
 
