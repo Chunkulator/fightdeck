@@ -497,11 +497,24 @@ Most arenas have zero partitions and behave exactly as before this existed.
   the shared pre-match countdown aborts the whole synchronized start; cancelling an already-active
   or paused fight only aborts that one partition's bout, leaving the shared clock (and any other
   partition's fight) running.
-- **UI**: `judge_queue.html` and `judge_live.html` both show a row of partition-switch buttons at
-  the top, but only once an arena has more than one (`partitions|length > 1`). The Load In pane
-  is entirely scoped to whichever partition is selected (its own queue slot, its own readiness
-  grid). The live view reads two matches: `arena_match` (whichever match is live *anywhere* in the
-  arena - the shared clock/phase-bar/pause-resume's representative, since every live match across
-  partitions is kept in lockstep) and `match` (this partition's own live match specifically, or
-  `None` if nothing's loaded here right now - drives the KO/release/tap-out controls and shows an
-  empty state instead of robot columns when there's nothing to fight yet).
+- **UI**: `judge_queue.html` and `judge_live.html` both show a row of partition-switch buttons
+  inside the Load In/On now/Live panel, but only once an arena has more than one
+  (`partitions|length > 1`). The Load In pane is entirely scoped to whichever partition is
+  selected (its own queue slot, its own readiness grid). The live view reads two matches:
+  `arena_match` (whichever match is live *anywhere* in the arena - the shared clock/phase-bar/
+  pause-resume's representative, since every live match across partitions is kept in lockstep) and
+  `match` (this partition's own live match specifically, or `None` if nothing's loaded here right
+  now - drives the KO/release/tap-out controls and shows an empty state, or the decided-match
+  panel, instead of robot columns).
+- **Switching partitions never touches the shared clock's own DOM/JS**: the live view splits its
+  match-card markup into two pieces - everything clock-related (badge, pre-match beat, `#clock`,
+  pause/resume, `#phase-bar`) stays directly in `judge_live.html`, while the partition-specific
+  piece (KO/release controls, robot columns, the decided-match panel) lives in its own partial,
+  `partials/judge_live_partition_panel.html`, rendered inside `#partition-panel` and also
+  reachable standalone via `GET .../live-panel` (see `_partition_panel_context`, shared by both
+  routes so they can never drift out of sync). Clicking a partition tab
+  (`live.js`'s `refreshLivePartitionPanel`) fetches only that fragment and swaps
+  `#partition-panel.innerHTML`, restarting just `tickCountdown`/`tickReleaseTimers` (tracked in
+  their own `_panelTickIntervals`, separate from the clock's `_tickIntervals`/`_tickTimers`) -
+  `tickClock`'s `scheduleSecondTicks` loop, and the phase bar it drives, are never stopped or
+  re-read, so the one shared timer can't glitch just because the viewed partition changed.

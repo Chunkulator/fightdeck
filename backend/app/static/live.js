@@ -17,6 +17,13 @@ let _tickIntervals = [];
 // cancel these, since each one reschedules itself via a fresh setTimeout every tick.
 let _tickTimers = [];
 
+// The KO countdown and release timers are the only ones scoped to one partition's own fight
+// (everything else - the main clock, the phase bar, the pre-match beat - belongs to the arena's
+// one shared match clock, see docs/ARCHITECTURE.md #18) - tracked in their own arrays so
+// refreshLivePartitionPanel can restart just these two on a tab switch, via stopPanelTickers(),
+// without touching (or so much as re-reading) anything clock-related.
+let _panelTickIntervals = [];
+
 // Any form submit - whether a native navigation (queue view) or AJAX-intercepted (live view,
 // see below) - already means we're about to have fresh state one way or another (a real
 // navigation, or our own fetch's response). Suppress the WS ping's own reload/refresh for a
@@ -30,6 +37,11 @@ document.addEventListener("submit", () => {
   _suppressLiveUpdatesUntil = Date.now() + 3000;
 });
 
+function stopPanelTickers() {
+  _panelTickIntervals.forEach((id) => clearInterval(id));
+  _panelTickIntervals = [];
+}
+
 function stopTickers() {
   _tickIntervals.forEach((id) => clearInterval(id));
   _tickIntervals = [];
@@ -38,6 +50,7 @@ function stopTickers() {
     clearTimeout(t.timeoutId);
   });
   _tickTimers = [];
+  stopPanelTickers();
 }
 
 function initTickers() {
@@ -109,27 +122,65 @@ document.addEventListener("submit", async (e) => {
   }
 });
 
+// Live view only: re-fetches just the #partition-panel fragment (this partition's own robot
+// columns/KO/release controls) and swaps it in, restarting only tickCountdown/tickReleaseTimers -
+// the shared match clock's own DOM (#clock, #phase-bar) and ticking (tickClock/scheduleSecondTicks)
+// are never touched, so switching tabs can't glitch it (see docs/ARCHITECTURE.md #18). Returns
+// false (having done nothing) when there's no #partition-panel on this page at all - the caller
+// falls back to the old full-zone refresh, which is what the queue view still needs (switching
+// tabs there can change which whole card is showing, not just one fragment inside it).
+async function refreshLivePartitionPanel(partitionId) {
+  const panel = document.getElementById("partition-panel");
+  if (!panel) return false;
+  try {
+    const resp = await fetch(`${panel.dataset.panelUrl}?partition=${encodeURIComponent(partitionId)}`, {
+      credentials: "same-origin",
+      cache: "no-store",
+    });
+    panel.innerHTML = await resp.text();
+  } catch {
+    location.reload();
+    return true;
+  }
+  stopPanelTickers();
+  tickCountdown();
+  tickReleaseTimers();
+  return true;
+}
+
+function highlightPartitionTab(partitionId) {
+  document.querySelectorAll("a.partition-tab").forEach((el) => {
+    el.classList.toggle("btn-outline", el.dataset.partitionId !== partitionId);
+  });
+}
+
 // Partition-switch tabs (judge_queue.html / judge_live.html) are plain links (?partition=...) so
-// they still work with JS disabled, but intercepted here to patch the zone in place instead of a
-// full navigation - same reasoning as the submit delegation above: keeps whatever's mid-fight on
-// screen (the clock, KO/release timers) ticking through the switch instead of a visible reload.
+// they still work with JS disabled, but intercepted here to avoid a full navigation.
 // history.pushState (rather than location.href) updates the URL bar/back-button without
-// triggering that reload itself - refreshDynamicZone then fetches exactly that now-current URL.
+// triggering that reload itself.
 document.addEventListener("click", async (e) => {
   const link = e.target.closest("a.partition-tab");
   if (!link) return;
   const zone = document.getElementById("ajax-zone");
   if (!zone || !zone.contains(link)) return;
   e.preventDefault();
-  const url = new URL(link.getAttribute("href"), location.href);
-  history.pushState({}, "", url);
-  await refreshDynamicZone();
+  const partitionId = link.dataset.partitionId;
+  history.pushState({}, "", new URL(link.getAttribute("href"), location.href));
+  highlightPartitionTab(partitionId);
+  if (!(await refreshLivePartitionPanel(partitionId))) await refreshDynamicZone();
 });
 
 // Switching partitions via the back/forward buttons after the pushState above needs the same
-// re-fetch - the browser only restores the URL, not the zone's contents.
-window.addEventListener("popstate", () => {
-  if (document.getElementById("ajax-zone")) refreshDynamicZone();
+// re-fetch - the browser only restores the URL, not the page's contents.
+window.addEventListener("popstate", async () => {
+  if (!document.getElementById("ajax-zone")) return;
+  const partitionId = new URLSearchParams(location.search).get("partition");
+  if (partitionId) {
+    highlightPartitionTab(partitionId);
+    if (!(await refreshLivePartitionPanel(partitionId))) await refreshDynamicZone();
+  } else {
+    await refreshDynamicZone();
+  }
 });
 
 function connectLive(channel) {
@@ -347,7 +398,7 @@ function tickCountdown() {
       resolveForm.requestSubmit ? resolveForm.requestSubmit() : resolveForm.submit();
     }
   }, 1000);
-  _tickIntervals.push(interval);
+  _panelTickIntervals.push(interval);
 }
 
 // Release timers run independently per robot (each .release-suffix carries its own starting
@@ -369,7 +420,7 @@ function tickReleaseTimers() {
       el.textContent = remaining;
     });
   }, 1000);
-  _tickIntervals.push(interval);
+  _panelTickIntervals.push(interval);
 }
 
 // Pre-match "3, 2, 1, fight" beat. Counts down the seconds, shows "FIGHT!" for one more beat,

@@ -703,6 +703,63 @@ async def action_reorder_queue(
     return RedirectResponse(url=f"/events/{event_id}/judge/{arena_id}", status_code=303)
 
 
+async def _partition_panel_context(db: AsyncSession, arena_id: str, selected_partition_id: str | None) -> dict:
+    """Everything the partition-specific fragment of the live view needs (robot columns/
+    KO/release controls, or the decided-match panel) - factored out so both the full page
+    (judge_live) and the lightweight AJAX fragment (judge_live_panel, fetched when switching
+    partition tabs) render identically without duplicating the lookup. Deliberately excludes
+    anything clock/phase-bar related - those belong to the *arena's* shared match clock, not to
+    any one partition, and must never be re-rendered just because the viewed partition changed
+    (see docs/ARCHITECTURE.md #18)."""
+    match = await _currently_live_match_for_slot(db, arena_id, selected_partition_id)
+    if not match:
+        # this slot's own fight isn't live anymore - either nothing was ever loaded here, or it
+        # already resolved (KO, time-expire, ...) while some other partition is still going
+        # under the still-running shared clock. Fall back to whatever's most relevant to show:
+        # a decision still pending, or the most recent result, so the live view doesn't just go
+        # blank for this partition while the arena's still live elsewhere.
+        match = await _decided_match_for_slot(db, arena_id, selected_partition_id)
+    if match and match.state in LIVE_STATES:
+        ko_remaining = match_state.ko_countdown_remaining_seconds(match)
+        release_remaining_by_robot = {p.robot_id: match_state.release_timer_remaining(match, p) for p in match.participants}
+    else:
+        ko_remaining = None
+        release_remaining_by_robot = {}
+    return {"match": match, "ko_remaining": ko_remaining, "release_remaining_by_robot": release_remaining_by_robot}
+
+
+@router.get("/{event_id}/judge/{arena_id}/live-panel")
+async def judge_live_panel(
+    request: Request, event_id: str, arena_id: str, partition: str | None = None,
+    user: User = Depends(require_user), db: AsyncSession = Depends(get_db),
+):
+    """Just the partition-specific fragment of the live view - fetched by live.js when a judge
+    switches partition tabs, so only the robot columns/KO/release controls get replaced. The
+    shared match clock (#clock, #phase-bar, pause/resume) lives outside this fragment entirely
+    and is never touched by a tab switch, so its own ticking JS keeps running uninterrupted
+    instead of restarting and visibly glitching (see docs/ARCHITECTURE.md #18)."""
+    event = await db.get(Event, event_id)
+    ctx = await _viewer_context(db, user, event)
+    if not ctx["is_judge"]:
+        return RedirectResponse(url=f"/events/{event_id}?error=not_authorized")
+    arena = await db.get(Arena, arena_id)
+    partitions = await _arena_partitions(db, arena_id)
+    selected_partition_id = _resolve_partition_id(partitions, partition)
+    arena_match = await _currently_live_match_for_arena(db, arena_id)
+    panel_ctx = await _partition_panel_context(db, arena_id, selected_partition_id)
+    return templates.TemplateResponse(
+        request,
+        "partials/judge_live_partition_panel.html",
+        {
+            "event": event,
+            "arena": arena,
+            "arena_match": arena_match,
+            "selected_partition_id": selected_partition_id,
+            **panel_ctx,
+        },
+    )
+
+
 @router.get("/{event_id}/judge/{arena_id}/live")
 async def judge_live(
     request: Request, event_id: str, arena_id: str, partition: str | None = None,
@@ -714,13 +771,12 @@ async def judge_live(
     land back on the queue view once the last live match stops being live, for whatever reason
     (cancelled, KO'd, timed out, ...).
 
-    Two matches, drawn from two different queries: `arena_match` is whichever match is live
-    *anywhere* in the arena - the shared clock's representative, since every match currently live
-    across partitions is kept in lockstep by the group actions below (see
-    docs/ARCHITECTURE.md #18), so any one of them reads the same clock/countdown/phase state as
-    the rest. `match` is specifically this partition slot's own live match (or None, if this
-    slot's fight already ended or nothing was ever loaded into it) - used for the fight-specific
-    controls (KO/release/tap-out/robot columns) that only apply to one particular bout."""
+    `arena_match` is whichever match is live *anywhere* in the arena - the shared clock's
+    representative, since every match currently live across partitions is kept in lockstep by
+    the group actions below (see docs/ARCHITECTURE.md #18), so any one of them reads the same
+    clock/countdown/phase state as the rest. The partition-specific `match` (used for the
+    fight-specific controls) comes from _partition_panel_context - shared with judge_live_panel
+    so switching tabs re-fetches only that piece, never this route."""
     event = await db.get(Event, event_id)
     ctx = await _viewer_context(db, user, event)
     if not ctx["is_judge"]:
@@ -732,26 +788,13 @@ async def judge_live(
     if not arena_match:
         suffix = f"?partition={selected_partition_id}" if partitions else ""
         return RedirectResponse(url=f"/events/{event_id}/judge/{arena_id}{suffix}", status_code=303)
-    match = await _currently_live_match_for_slot(db, arena_id, selected_partition_id)
-    if not match:
-        # this slot's own fight isn't live anymore - either nothing was ever loaded here, or it
-        # already resolved (KO, time-expire, ...) while some other partition is still going
-        # under the still-running shared clock. Fall back to whatever's most relevant to show:
-        # a decision still pending, or the most recent result, so the live view doesn't just go
-        # blank for this partition while the arena's still live elsewhere.
-        match = await _decided_match_for_slot(db, arena_id, selected_partition_id)
+    panel_ctx = await _partition_panel_context(db, arena_id, selected_partition_id)
     clock = match_state.current_clock_seconds(arena_match)
     # pre-match "3,2,1,fight" beat only - still wall-clock (see match_state module docstring)
     countdown_remaining = match_state.countdown_remaining_seconds(arena_match)
     phase_progress = match_state.get_phase_progress(arena_match)
-    if match and match.state in LIVE_STATES:
-        ko_remaining = match_state.ko_countdown_remaining_seconds(match)
-        blocking_countdown = match_state.is_blocking_countdown_active(match)
-        release_remaining_by_robot = {p.robot_id: match_state.release_timer_remaining(match, p) for p in match.participants}
-    else:
-        ko_remaining = None
-        blocking_countdown = False
-        release_remaining_by_robot = {}
+    match = panel_ctx["match"]
+    blocking_countdown = match_state.is_blocking_countdown_active(match) if match and match.state in LIVE_STATES else False
     return templates.TemplateResponse(
         request,
         "judge_live.html",
@@ -762,14 +805,12 @@ async def judge_live(
             "partitions": partitions,
             "selected_partition_id": selected_partition_id,
             "arena_match": arena_match,
-            "match": match,
             "clock": clock,
             "clock_started_at_ms": _epoch_ms(arena_match.clock_started_at) if arena_match.state == "active" else None,
             "server_now_ms": _epoch_ms(datetime.utcnow()),
             "blocking_countdown": blocking_countdown,
             "countdown_remaining": countdown_remaining,
-            "ko_remaining": ko_remaining,
-            "release_remaining_by_robot": release_remaining_by_robot,
+            **panel_ctx,
             "phase_progress": phase_progress,
             **ctx,
         },

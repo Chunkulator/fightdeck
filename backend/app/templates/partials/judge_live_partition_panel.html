@@ -1,0 +1,78 @@
+{% set match_is_live = match and match.state in ['countdown', 'active', 'paused'] %}
+<div id="countdown-clock" data-remaining="{{ ko_remaining if ko_remaining is not none else '' }}" data-running="{{ '1' if arena_match.state == 'active' else '0' }}" style="display:none"></div>
+<form id="countdown-resolve-form" method="post" action="/events/{{ event.id }}/judge/{{ arena.id }}/countdown/resolve" style="display:none">
+  <input type="hidden" name="partition" value="{{ selected_partition_id or '' }}">
+</form>
+
+{% if match_is_live and arena_match.state == 'paused' %}
+<div style="display:flex; justify-content:center; gap:.5rem; margin-bottom:1rem;">
+  <form method="post" action="/events/{{ event.id }}/judge/{{ arena.id }}/judges-decision">
+    <input type="hidden" name="partition" value="{{ selected_partition_id or '' }}">
+    <button class="btn-outline">Judge's Decision</button>
+  </form>
+  <form method="post" action="/events/{{ event.id }}/judge/{{ arena.id }}/cancel">
+    <input type="hidden" name="partition" value="{{ selected_partition_id or '' }}">
+    <button class="btn-danger">Cancel Match</button>
+  </form>
+</div>
+{% endif %}
+
+{% if match_is_live %}
+{% set ko_enabled = 'ko_countdown' in match.ruleset_snapshot.get('end_conditions', []) or 'knockout' in match.ruleset_snapshot.get('end_conditions', []) or 'double_knockout' in match.ruleset_snapshot.get('end_conditions', []) %}
+{% set controls_disabled = 'disabled' if match.state == 'countdown' else '' %}
+<div class="robot-columns">
+  {% for p in match.participants %}
+  <div class="robot-column">
+    {% if p.robot.photo_url %}<img src="{{ p.robot.photo_url }}" alt="" style="align-self:center; width:120px; height:120px; object-fit:cover; border-radius:8px;">{% endif %}
+    <h4>{{ p.robot.name }}</h4>
+    {% if ko_enabled %}
+    <form method="post" action="/events/{{ event.id }}/judge/{{ arena.id }}/countdown/ko">
+      <input type="hidden" name="robot_id" value="{{ p.robot.id }}">
+      <input type="hidden" name="partition" value="{{ selected_partition_id or '' }}">
+      {% if ko_remaining is not none %}
+      <button {{ controls_disabled }} class="{{ 'btn-danger' if p.being_counted else 'btn-outline' }}" style="width:100%">{% if p.being_counted %}KO in <span class="countdown-suffix">{{ ko_remaining }}</span>{% else %}Not counting{% endif %}</button>
+      {% else %}
+      <button {{ controls_disabled }} class="btn-outline" style="width:100%">KO Count</button>
+      {% endif %}
+    </form>
+    {% endif %}
+    {% set release_remaining = release_remaining_by_robot.get(p.robot_id) %}
+    <form method="post" action="/events/{{ event.id }}/judge/{{ arena.id }}/countdown/release">
+      <input type="hidden" name="robot_id" value="{{ p.robot.id }}">
+      <input type="hidden" name="partition" value="{{ selected_partition_id or '' }}">
+      <button {{ controls_disabled }} class="{{ 'btn-danger' if release_remaining is not none else 'btn-outline' }}" style="width:100%">{% if release_remaining is not none %}Release in <span class="release-suffix" data-remaining="{{ release_remaining }}">{{ release_remaining }}</span>{% else %}Release Timer{% endif %}</button>
+    </form>
+    {% if 'tap_out' in match.ruleset_snapshot.get('end_conditions', []) %}
+    <form method="post" action="/events/{{ event.id }}/judge/{{ arena.id }}/declare">
+      <input type="hidden" name="condition" value="tap_out">
+      <input type="hidden" name="robot_id" value="{{ p.robot.id }}">
+      <input type="hidden" name="partition" value="{{ selected_partition_id or '' }}">
+      <button {{ controls_disabled }} class="btn-danger" style="width:100%">Tap Out</button>
+    </form>
+    {% endif %}
+  </div>
+  {% endfor %}
+</div>
+{% elif match and match.state == 'awaiting_decision' %}
+<div style="margin-top:1rem;">
+  <div class="matchup">{% for p in match.participants %}{{ p.robot.name }}{% if p.result == 'eliminated' %} <span class="muted">(counted out)</span>{% endif %}{% if not loop.last %} <span class="muted">vs</span> {% endif %}{% endfor %}</div>
+  <p class="muted" style="text-align:center; font-size:.85rem;">This partition's fight is over - enter the result whenever you're ready.</p>
+  {% set survivors = match.participants|selectattr('result', 'equalto', 'unknown')|list %}
+  <div class="btn-grid">
+    {% for p in survivors %}
+    <form method="post" action="/events/{{ event.id }}/judge/{{ arena.id }}/decision">
+      <input type="hidden" name="match_id" value="{{ match.id }}">
+      <input type="hidden" name="winner_robot_id" value="{{ p.robot.id }}">
+      <button class="btn-success" style="width:100%">Winner: {{ p.robot.name }}</button>
+    </form>
+    {% endfor %}
+  </div>
+</div>
+{% elif match and match.state == 'complete' %}
+<div style="margin-top:1rem; text-align:center;">
+  <div class="matchup">{% for p in match.participants %}{{ p.robot.name }} <span class="muted">({{ p.result }})</span>{% if not loop.last %} <span class="muted">vs</span> {% endif %}{% endfor %}</div>
+  <p><span class="badge badge-complete">{{ match.decided_by.replace('_',' ') if match.decided_by }}</span></p>
+</div>
+{% else %}
+<p class="muted" style="text-align:center; margin-top:1rem;">No match loaded in this partition right now.</p>
+{% endif %}
