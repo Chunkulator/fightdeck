@@ -106,13 +106,15 @@
     </div>
     {% endfor %}
   </div>
-  {% if all_ready_to_fight %}
+  {% if all_ready_to_fight and all_partitions_ready %}
   <form method="post" action="/events/{{ event.id }}/judge/{{ arena.id }}/start" style="margin-top:1rem;">
     <input type="hidden" name="partition" value="{{ selected_partition_id or '' }}">
     <button class="btn-success" style="width:100%; padding:1rem; font-size:1.05rem;">Start Match</button>
   </form>
-  {% else %}
+  {% elif not all_ready_to_fight %}
   <p class="muted" style="text-align:center; margin-top:1rem;">Waiting for every robot to reach ready to fight.</p>
+  {% else %}
+  <p class="muted" style="text-align:center; margin-top:1rem;">This robot is ready - waiting on {{ not_ready_partition_names|join(', ') }} to also be ready before the shared clock can start.</p>
   {% endif %}
   {% if can_forfeit %}
   <p class="muted" style="font-size:.85rem; margin-top:1rem;">{{ dns_participants|map(attribute='robot.name')|join(', ') }} did not start.</p>

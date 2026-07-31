@@ -426,6 +426,51 @@ async def _next_up_match_for_slot(db: AsyncSession, arena_id: str, partition_id:
     return result.scalars().first()
 
 
+async def _decided_match_for_slot(db: AsyncSession, arena_id: str, partition_id: str | None) -> Match | None:
+    """A partition's fight can resolve (KO, tap-out, time running out...) while some other
+    partition is still going under the still-running shared clock - the live view needs
+    something to show for this slot in that gap, rather than just going blank. Prefers a match
+    still awaiting a decision (there's something to act on) over the most recently completed one
+    (there's nothing left to do here but show the result) - `cancel_match` is the only thing that
+    clears `partition_id`, so a decided match still reports which slot it belongs to."""
+    result = await db.execute(
+        select(Match)
+        .where(Match.arena_id == arena_id, Match.partition_id == partition_id, Match.state == "awaiting_decision")
+        .options(selectinload(Match.participants).selectinload(MatchParticipant.robot))
+        .order_by(Match.queue_position)
+    )
+    awaiting = result.scalars().first()
+    if awaiting:
+        return awaiting
+    result = await db.execute(
+        select(Match)
+        .where(Match.arena_id == arena_id, Match.partition_id == partition_id, Match.state == "complete")
+        .options(selectinload(Match.participants).selectinload(MatchParticipant.robot))
+        .order_by(Match.completed_at.desc())
+        .limit(1)
+    )
+    return result.scalars().first()
+
+
+async def _partition_readiness(db: AsyncSession, arena_id: str, partitions: list[ArenaPartition]) -> tuple[bool, list[Match], list[str]]:
+    """Whether every partition slot currently holding a match (or the single unpartitioned slot)
+    has all its participants ready_to_fight - an empty slot (nothing loaded there) doesn't block
+    starting the ones that are ready, but a slot WITH a match that isn't fully ready blocks
+    starting *any* of them, since one shared clock is about to start for the whole group (see
+    docs/ARCHITECTURE.md #18). Returns (all_ready, every loaded match regardless of readiness,
+    names of the not-yet-ready partitions for the Load In pane's message)."""
+    slots = [(p.id, p.name) for p in partitions] or [(None, None)]
+    matches = []
+    not_ready_names = []
+    for slot_id, slot_name in slots:
+        m = await _next_up_match_for_slot(db, arena_id, slot_id)
+        if m:
+            matches.append(m)
+            if not all(p.readiness == "ready_to_fight" for p in m.participants):
+                not_ready_names.append(slot_name)
+    return (not not_ready_names, matches, not_ready_names)
+
+
 async def _unassigned_matches_for_arena(db: AsyncSession, arena_id: str, exclude_id: str | None) -> list[Match]:
     """The shared "Up Next" pool - queued matches not yet loaded into any partition slot (for an
     unpartitioned arena, that's simply every queued match, exactly as before partitions existed).
@@ -516,6 +561,7 @@ async def judge_console(
     awaiting_matches = await _awaiting_decision_matches_for_arena(db, arena_id)
     last_match = await _last_completed_match_for_arena(db, arena_id)
     is_demo = await _is_demo_league(db, event.league_id)
+    all_partitions_ready, _, not_ready_partition_names = await _partition_readiness(db, arena_id, partitions)
     return templates.TemplateResponse(
         request,
         "judge_queue.html",
@@ -536,6 +582,8 @@ async def judge_console(
             "awaiting_matches": awaiting_matches,
             "last_match": last_match,
             "is_demo": is_demo,
+            "all_partitions_ready": all_partitions_ready,
+            "not_ready_partition_names": not_ready_partition_names,
             **ctx,
         },
     )
@@ -685,11 +733,18 @@ async def judge_live(
         suffix = f"?partition={selected_partition_id}" if partitions else ""
         return RedirectResponse(url=f"/events/{event_id}/judge/{arena_id}{suffix}", status_code=303)
     match = await _currently_live_match_for_slot(db, arena_id, selected_partition_id)
+    if not match:
+        # this slot's own fight isn't live anymore - either nothing was ever loaded here, or it
+        # already resolved (KO, time-expire, ...) while some other partition is still going
+        # under the still-running shared clock. Fall back to whatever's most relevant to show:
+        # a decision still pending, or the most recent result, so the live view doesn't just go
+        # blank for this partition while the arena's still live elsewhere.
+        match = await _decided_match_for_slot(db, arena_id, selected_partition_id)
     clock = match_state.current_clock_seconds(arena_match)
     # pre-match "3,2,1,fight" beat only - still wall-clock (see match_state module docstring)
     countdown_remaining = match_state.countdown_remaining_seconds(arena_match)
     phase_progress = match_state.get_phase_progress(arena_match)
-    if match:
+    if match and match.state in LIVE_STATES:
         ko_remaining = match_state.ko_countdown_remaining_seconds(match)
         blocking_countdown = match_state.is_blocking_countdown_active(match)
         release_remaining_by_robot = {p.robot_id: match_state.release_timer_remaining(match, p) for p in match.participants}
@@ -730,16 +785,16 @@ async def action_start(
     (see action_start_confirm). A shared-clock group action: every partition slot that currently
     has a match loaded gets the beat started at once (with the same timestamp, see
     match_state.begin_pre_match_countdown), not just the slot the judge happened to click Start
-    from - each no-ops safely on its own if that slot's robots aren't all ready yet. Always
-    redirects to the live view: if every slot no-ops, judge_live's own "redirect if nothing's
-    live" rule just bounces straight back."""
+    from - but only if EVERY loaded slot is fully ready (see _partition_readiness): one shared
+    clock is about to start for the whole group, so it no-ops entirely rather than starting some
+    partitions' fights while another is still readying up. Always redirects to the live view: if
+    this no-ops, judge_live's own "redirect if nothing's live" rule just bounces straight back."""
     partitions = await _arena_partitions(db, arena_id)
     selected_partition_id = _resolve_partition_id(partitions, partition)
-    slot_ids = [p.id for p in partitions] or [None]
-    now = datetime.utcnow()
-    for slot_id in slot_ids:
-        m = await _next_up_match_for_slot(db, arena_id, slot_id)
-        if m:
+    all_ready, matches, _ = await _partition_readiness(db, arena_id, partitions)
+    if all_ready:
+        now = datetime.utcnow()
+        for m in matches:
             await match_state.begin_pre_match_countdown(db, m, user.id, now=now)
     suffix = f"?partition={selected_partition_id}" if partitions else ""
     return RedirectResponse(url=f"/events/{event_id}/judge/{arena_id}/live{suffix}", status_code=303)

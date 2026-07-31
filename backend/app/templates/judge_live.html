@@ -15,6 +15,7 @@
   </div>
   {% endif %}
   <div class="card" id="match-card">
+    {% set match_is_live = match and match.state in ['countdown', 'active', 'paused'] %}
     <p style="text-align:center">
       <span class="badge badge-{{ arena_match.state }}">{{ arena_match.state.replace('_',' ') }}</span>
     </p>
@@ -46,7 +47,7 @@
         <input type="hidden" name="partition" value="{{ selected_partition_id or '' }}">
         <button class="btn-success">Resume</button>
       </form>
-      {% if match %}
+      {% if match_is_live %}
       <form method="post" action="/events/{{ event.id }}/judge/{{ arena.id }}/judges-decision">
         <input type="hidden" name="partition" value="{{ selected_partition_id or '' }}">
         <button class="btn-outline">Judge's Decision</button>
@@ -68,7 +69,7 @@
       <input type="hidden" name="partition" value="{{ selected_partition_id or '' }}">
     </form>
 
-    {% if match %}
+    {% if match_is_live %}
     {% set ko_enabled = 'ko_countdown' in match.ruleset_snapshot.get('end_conditions', []) or 'knockout' in match.ruleset_snapshot.get('end_conditions', []) or 'double_knockout' in match.ruleset_snapshot.get('end_conditions', []) %}
     {% set controls_disabled = 'disabled' if match.state == 'countdown' else '' %}
     <div class="robot-columns">
@@ -103,6 +104,26 @@
         {% endif %}
       </div>
       {% endfor %}
+    </div>
+    {% elif match and match.state == 'awaiting_decision' %}
+    <div style="margin-top:1rem;">
+      <div class="matchup">{% for p in match.participants %}{{ p.robot.name }}{% if p.result == 'eliminated' %} <span class="muted">(counted out)</span>{% endif %}{% if not loop.last %} <span class="muted">vs</span> {% endif %}{% endfor %}</div>
+      <p class="muted" style="text-align:center; font-size:.85rem;">This partition's fight is over - enter the result whenever you're ready.</p>
+      {% set survivors = match.participants|selectattr('result', 'equalto', 'unknown')|list %}
+      <div class="btn-grid">
+        {% for p in survivors %}
+        <form method="post" action="/events/{{ event.id }}/judge/{{ arena.id }}/decision">
+          <input type="hidden" name="match_id" value="{{ match.id }}">
+          <input type="hidden" name="winner_robot_id" value="{{ p.robot.id }}">
+          <button class="btn-success" style="width:100%">Winner: {{ p.robot.name }}</button>
+        </form>
+        {% endfor %}
+      </div>
+    </div>
+    {% elif match and match.state == 'complete' %}
+    <div style="margin-top:1rem; text-align:center;">
+      <div class="matchup">{% for p in match.participants %}{{ p.robot.name }} <span class="muted">({{ p.result }})</span>{% if not loop.last %} <span class="muted">vs</span> {% endif %}{% endfor %}</div>
+      <p><span class="badge badge-complete">{{ match.decided_by.replace('_',' ') if match.decided_by }}</span></p>
     </div>
     {% else %}
     <p class="muted" style="text-align:center; margin-top:1rem;">No match loaded in this partition right now.</p>
