@@ -3,40 +3,72 @@
 {% block content %}
 {% set active_tab = 'judge' %}
 {% include "partials/event_tabs.html" %}
-<p><a href="/events/{{ event.id }}/judge/{{ arena.id }}" class="muted">&larr; Match queue</a></p>
+<p><a href="/events/{{ event.id }}/judge/{{ arena.id }}{{ '?partition=' + selected_partition_id if selected_partition_id else '' }}" class="muted">&larr; Match queue</a></p>
 <h1>{{ arena.name }}</h1>
 
 <div id="ajax-zone">
+  {% if partitions|length > 1 %}
+  <div style="display:flex; gap:.5rem; margin-bottom:1rem; flex-wrap:wrap;">
+    {% for p in partitions %}
+    <a href="?partition={{ p.id }}" class="btn {{ '' if p.id == selected_partition_id else 'btn-outline' }}" style="text-decoration:none;">{{ p.name }}</a>
+    {% endfor %}
+  </div>
+  {% endif %}
   <div class="card" id="match-card">
     <p style="text-align:center">
-      <span class="badge badge-{{ match.state }}">{{ match.state.replace('_',' ') }}</span>
+      <span class="badge badge-{{ arena_match.state }}">{{ arena_match.state.replace('_',' ') }}</span>
     </p>
 
-    {% if match.state == 'countdown' %}
+    {% if arena_match.state == 'countdown' %}
       <div id="prematch-countdown" class="clock" data-remaining="{{ countdown_remaining if countdown_remaining is not none else 0 }}" style="text-align:center; font-size:6rem;">{{ countdown_remaining if countdown_remaining is not none else 'FIGHT!' }}</div>
-      <form id="prematch-confirm-form" method="post" action="/events/{{ event.id }}/judge/{{ arena.id }}/start/confirm" style="display:none"></form>
+      <form id="prematch-confirm-form" method="post" action="/events/{{ event.id }}/judge/{{ arena.id }}/start/confirm" style="display:none">
+        <input type="hidden" name="partition" value="{{ selected_partition_id or '' }}">
+      </form>
       <div style="display:flex; justify-content:center;">
-        <form method="post" action="/events/{{ event.id }}/judge/{{ arena.id }}/cancel"><button class="btn-danger">Cancel</button></form>
+        <form method="post" action="/events/{{ event.id }}/judge/{{ arena.id }}/cancel">
+          <input type="hidden" name="partition" value="{{ selected_partition_id or '' }}">
+          <button class="btn-danger">Cancel</button>
+        </form>
       </div>
     {% endif %}
 
     {% if clock is not none %}
     <div style="display:flex; align-items:center; justify-content:center; gap:1rem; flex-wrap:wrap;">
-      <div class="clock" id="clock" data-remaining="{{ clock }}" data-running="{{ '1' if match.state == 'active' else '0' }}" data-blocking="{{ '1' if blocking_countdown else '0' }}" data-started-at-ms="{{ clock_started_at_ms if clock_started_at_ms is not none else '' }}" data-server-now-ms="{{ server_now_ms }}">{{ '%02d:%02d' % (clock // 60, clock % 60) }}</div>
-      {% if match.state == 'active' %}
-      <form method="post" action="/events/{{ event.id }}/judge/{{ arena.id }}/pause"><input type="hidden" name="reason" value="paused"><button class="btn-warn">Pause</button></form>
-      {% elif match.state == 'paused' %}
-      <form method="post" action="/events/{{ event.id }}/judge/{{ arena.id }}/resume"><button class="btn-success">Resume</button></form>
-      <form method="post" action="/events/{{ event.id }}/judge/{{ arena.id }}/judges-decision"><button class="btn-outline">Judge's Decision</button></form>
-      <form method="post" action="/events/{{ event.id }}/judge/{{ arena.id }}/cancel"><button class="btn-danger">Cancel Match</button></form>
+      <div class="clock" id="clock" data-remaining="{{ clock }}" data-running="{{ '1' if arena_match.state == 'active' else '0' }}" data-blocking="{{ '1' if blocking_countdown else '0' }}" data-started-at-ms="{{ clock_started_at_ms if clock_started_at_ms is not none else '' }}" data-server-now-ms="{{ server_now_ms }}">{{ '%02d:%02d' % (clock // 60, clock % 60) }}</div>
+      {% if arena_match.state == 'active' %}
+      <form method="post" action="/events/{{ event.id }}/judge/{{ arena.id }}/pause">
+        <input type="hidden" name="reason" value="paused">
+        <input type="hidden" name="partition" value="{{ selected_partition_id or '' }}">
+        <button class="btn-warn">Pause</button>
+      </form>
+      {% elif arena_match.state == 'paused' %}
+      <form method="post" action="/events/{{ event.id }}/judge/{{ arena.id }}/resume">
+        <input type="hidden" name="partition" value="{{ selected_partition_id or '' }}">
+        <button class="btn-success">Resume</button>
+      </form>
+      {% if match %}
+      <form method="post" action="/events/{{ event.id }}/judge/{{ arena.id }}/judges-decision">
+        <input type="hidden" name="partition" value="{{ selected_partition_id or '' }}">
+        <button class="btn-outline">Judge's Decision</button>
+      </form>
+      <form method="post" action="/events/{{ event.id }}/judge/{{ arena.id }}/cancel">
+        <input type="hidden" name="partition" value="{{ selected_partition_id or '' }}">
+        <button class="btn-danger">Cancel Match</button>
+      </form>
+      {% endif %}
       {% endif %}
     </div>
-    <form id="time-expire-form" method="post" action="/events/{{ event.id }}/judge/{{ arena.id }}/time-expire" style="display:none"></form>
+    <form id="time-expire-form" method="post" action="/events/{{ event.id }}/judge/{{ arena.id }}/time-expire" style="display:none">
+      <input type="hidden" name="partition" value="{{ selected_partition_id or '' }}">
+    </form>
     {% endif %}
 
-    <div id="countdown-clock" data-remaining="{{ ko_remaining if ko_remaining is not none else '' }}" data-running="{{ '1' if match.state == 'active' else '0' }}" style="display:none"></div>
-    <form id="countdown-resolve-form" method="post" action="/events/{{ event.id }}/judge/{{ arena.id }}/countdown/resolve" style="display:none"></form>
+    <div id="countdown-clock" data-remaining="{{ ko_remaining if ko_remaining is not none else '' }}" data-running="{{ '1' if arena_match.state == 'active' else '0' }}" style="display:none"></div>
+    <form id="countdown-resolve-form" method="post" action="/events/{{ event.id }}/judge/{{ arena.id }}/countdown/resolve" style="display:none">
+      <input type="hidden" name="partition" value="{{ selected_partition_id or '' }}">
+    </form>
 
+    {% if match %}
     {% set ko_enabled = 'ko_countdown' in match.ruleset_snapshot.get('end_conditions', []) or 'knockout' in match.ruleset_snapshot.get('end_conditions', []) or 'double_knockout' in match.ruleset_snapshot.get('end_conditions', []) %}
     {% set controls_disabled = 'disabled' if match.state == 'countdown' else '' %}
     <div class="robot-columns">
@@ -47,6 +79,7 @@
         {% if ko_enabled %}
         <form method="post" action="/events/{{ event.id }}/judge/{{ arena.id }}/countdown/ko">
           <input type="hidden" name="robot_id" value="{{ p.robot.id }}">
+          <input type="hidden" name="partition" value="{{ selected_partition_id or '' }}">
           {% if ko_remaining is not none %}
           <button {{ controls_disabled }} class="{{ 'btn-danger' if p.being_counted else 'btn-outline' }}" style="width:100%">{% if p.being_counted %}KO in <span class="countdown-suffix">{{ ko_remaining }}</span>{% else %}Not counting{% endif %}</button>
           {% else %}
@@ -57,14 +90,23 @@
         {% set release_remaining = release_remaining_by_robot.get(p.robot_id) %}
         <form method="post" action="/events/{{ event.id }}/judge/{{ arena.id }}/countdown/release">
           <input type="hidden" name="robot_id" value="{{ p.robot.id }}">
+          <input type="hidden" name="partition" value="{{ selected_partition_id or '' }}">
           <button {{ controls_disabled }} class="{{ 'btn-danger' if release_remaining is not none else 'btn-outline' }}" style="width:100%">{% if release_remaining is not none %}Release in <span class="release-suffix" data-remaining="{{ release_remaining }}">{{ release_remaining }}</span>{% else %}Release Timer{% endif %}</button>
         </form>
         {% if 'tap_out' in match.ruleset_snapshot.get('end_conditions', []) %}
-        <form method="post" action="/events/{{ event.id }}/judge/{{ arena.id }}/declare"><input type="hidden" name="condition" value="tap_out"><input type="hidden" name="robot_id" value="{{ p.robot.id }}"><button {{ controls_disabled }} class="btn-danger" style="width:100%">Tap Out</button></form>
+        <form method="post" action="/events/{{ event.id }}/judge/{{ arena.id }}/declare">
+          <input type="hidden" name="condition" value="tap_out">
+          <input type="hidden" name="robot_id" value="{{ p.robot.id }}">
+          <input type="hidden" name="partition" value="{{ selected_partition_id or '' }}">
+          <button {{ controls_disabled }} class="btn-danger" style="width:100%">Tap Out</button>
+        </form>
         {% endif %}
       </div>
       {% endfor %}
     </div>
+    {% else %}
+    <p class="muted" style="text-align:center; margin-top:1rem;">No match loaded in this partition right now.</p>
+    {% endif %}
 
     {% if phase_progress %}
     {% set current_phase = phase_progress.phases[phase_progress.current_index] %}

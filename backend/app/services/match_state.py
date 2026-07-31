@@ -214,18 +214,22 @@ async def set_readiness(db: AsyncSession, match: Match, robot_id: str, readiness
     return match
 
 
-async def begin_pre_match_countdown(db: AsyncSession, match: Match, user_id: str | None = None) -> Match:
+async def begin_pre_match_countdown(db: AsyncSession, match: Match, user_id: str | None = None, now: datetime | None = None) -> Match:
     """The "3, 2, 1, fight" beat before the match clock actually starts. No-ops unless every
     participant is ready_to_fight. Ineligible competitors (failed weigh-in/inspection) are
     surfaced as a prominent warning on the judge console, not a hard block here - a judge can
-    still choose to start the fight anyway (see docs/ARCHITECTURE.md #1)."""
+    still choose to start the fight anyway (see docs/ARCHITECTURE.md #1).
+
+    `now` lets a caller starting several matches at once (one per arena partition, see
+    docs/ARCHITECTURE.md #18) pass the same timestamp to each, so their pre-match beats stay in
+    lockstep instead of drifting apart by however long the loop takes to run."""
     participants = await _load_participants(db, match.id)
     if not all(p.readiness == RTF for p in participants):
         return match
     duration = match.ruleset_snapshot.get("pre_match_countdown_seconds", 4)
     match.state = "countdown"
     match.active_countdown_kind = "pre_match"
-    match.active_countdown_started_at = datetime.utcnow()
+    match.active_countdown_started_at = now or datetime.utcnow()
     match.active_countdown_seconds = duration
     await log_event(db, match, "pre_match_countdown_started", data={"duration_seconds": duration}, user_id=user_id)
     await db.commit()
@@ -233,11 +237,13 @@ async def begin_pre_match_countdown(db: AsyncSession, match: Match, user_id: str
     return match
 
 
-async def start_timer(db: AsyncSession, match: Match, user_id: str | None = None) -> Match:
+async def start_timer(db: AsyncSession, match: Match, user_id: str | None = None, now: datetime | None = None) -> Match:
+    """See begin_pre_match_countdown's docstring re: `now` - the same shared-timestamp reasoning
+    applies here, keeping every partition's match clock starting at the exact same instant."""
     if match.clock_seconds_remaining is None:
         match.clock_seconds_remaining = int(get_match_duration_seconds(match))
     match.state = "active"
-    match.clock_started_at = datetime.utcnow()
+    match.clock_started_at = now or datetime.utcnow()
     match.pause_reason = None
     match.active_countdown_kind = None  # clears the pre-match "3,2,1,fight" beat, if any
     await log_event(db, match, "match_timer_started", user_id=user_id)
@@ -259,9 +265,9 @@ async def pause_timer(db: AsyncSession, match: Match, reason: str, user_id: str 
     return match
 
 
-async def resume_timer(db: AsyncSession, match: Match, user_id: str | None = None) -> Match:
+async def resume_timer(db: AsyncSession, match: Match, user_id: str | None = None, now: datetime | None = None) -> Match:
     match.state = "active"
-    match.clock_started_at = datetime.utcnow()
+    match.clock_started_at = now or datetime.utcnow()
     match.pause_reason = None
     await log_event(db, match, "match_resumed", user_id=user_id)
     await db.commit()
@@ -459,6 +465,7 @@ async def cancel_match(db: AsyncSession, match: Match, user_id: str | None = Non
     match.ko_countdown_started_at_elapsed = None
     match.decided_by = None
     match.completed_at = None
+    match.partition_id = None  # frees the partition slot (if any) back to the shared queue
 
     for p in participants:
         p.result = "unknown"

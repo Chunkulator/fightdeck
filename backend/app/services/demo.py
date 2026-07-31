@@ -18,6 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.ids import generate_unique_short_id
 from app.models import (
     Arena,
+    ArenaPartition,
     DemoSession,
     Entry,
     Event,
@@ -225,6 +226,15 @@ async def _seed_judge_fixture(db: AsyncSession, session: DemoSession, acting_use
     db.add(arena)
     await db.flush()
 
+    # Two pens sharing one arena and one match clock (see docs/ARCHITECTURE.md #18) - lets the
+    # judge demo exercise the partition-switch buttons without needing a second arena.
+    partition_a = ArenaPartition(arena_id=arena.id, name="Partition 1", position=0)
+    partition_b = ArenaPartition(arena_id=arena.id, name="Partition 2", position=1)
+    db.add(partition_a)
+    db.add(partition_b)
+    await db.flush()
+    partition_slots = [partition_a.id, partition_b.id]
+
     weight_class = WeightClass(
         event_id=event.id,
         name="Antweight",
@@ -316,6 +326,7 @@ async def _seed_judge_fixture(db: AsyncSession, session: DemoSession, acting_use
     for position, (a, b) in enumerate(pairs):
         match = Match(
             stage_id=stage.id, arena_id=arena.id, queue_position=position,
+            partition_id=partition_slots[position] if position < len(partition_slots) else None,
             round_label="Round 1", state="scheduled", ruleset_snapshot=DEMO_RULESET_CONFIG,
         )
         db.add(match)
@@ -338,6 +349,9 @@ async def _delete_league_tree(db: AsyncSession, league_id: str) -> None:
     robot_ids = (await db.execute(select(Robot.id).where(Robot.team_id.in_(
         select(Team.id).where(Team.league_id == league_id)
     )))).scalars().all()
+    arena_ids = (await db.execute(select(Arena.id).where(Arena.event_id.in_(
+        select(Event.id).where(Event.league_id == league_id)
+    )))).scalars().all()
 
     await db.execute(delete(MatchEvent).where(MatchEvent.match_id.in_(match_ids)))
     await db.execute(delete(MatchParticipant).where(MatchParticipant.match_id.in_(match_ids)))
@@ -351,6 +365,7 @@ async def _delete_league_tree(db: AsyncSession, league_id: str) -> None:
     await db.execute(delete(TeamMember).where(TeamMember.team_id.in_(select(Team.id).where(Team.league_id == league_id))))
     await db.execute(delete(Team).where(Team.league_id == league_id))
     await db.execute(delete(WeightClass).where(WeightClass.id.in_(weight_class_ids)))
+    await db.execute(delete(ArenaPartition).where(ArenaPartition.arena_id.in_(arena_ids)))
     await db.execute(delete(Arena).where(Arena.event_id.in_(select(Event.id).where(Event.league_id == league_id))))
     await db.execute(delete(Event).where(Event.league_id == league_id))
     await db.execute(delete(Ruleset).where(Ruleset.league_id == league_id))

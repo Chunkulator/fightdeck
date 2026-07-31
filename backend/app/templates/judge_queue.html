@@ -16,6 +16,13 @@
 {% macro colored_matchup(participants, show_thumb=true) %}{% for p in participants %}{% if show_thumb and p.robot.photo_url %}<img class="matchup-thumb" src="{{ p.robot.photo_url }}" alt="">{% endif %}{% if p.robot_id in ineligible_robot_ids %}<span class="robot-name-ineligible">{{ p.robot.name }}</span>{% elif p.readiness == 'unknown' %}<span class="robot-name-not-ready">{{ p.robot.name }}</span>{% else %}{{ p.robot.name }}{% endif %}{% if not loop.last %} <span class="muted">vs</span> {% endif %}{% endfor %}{% endmacro %}
 
 <div id="ajax-zone">
+{% if partitions|length > 1 %}
+<div style="display:flex; gap:.5rem; margin-bottom:1rem; flex-wrap:wrap;">
+  {% for p in partitions %}
+  <a href="?partition={{ p.id }}" class="btn {{ '' if p.id == selected_partition_id else 'btn-outline' }}" style="text-decoration:none;">{{ p.name }}</a>
+  {% endfor %}
+</div>
+{% endif %}
 {% if last_match %}
 <div class="card">
   <h3 style="margin-top:0">Last match</h3>
@@ -58,10 +65,11 @@
   </a>
   <div style="text-align:center; margin-top:.5rem;">
     {% if live_match.state == 'countdown' %}
-    <form method="post" action="/events/{{ event.id }}/judge/{{ arena.id }}/cancel"><button class="btn-danger">Cancel</button></form>
+    <form method="post" action="/events/{{ event.id }}/judge/{{ arena.id }}/cancel"><input type="hidden" name="partition" value="{{ selected_partition_id or '' }}"><button class="btn-danger">Cancel</button></form>
     {% else %}
     <button type="button" class="btn-outline" onclick="toggleCancelConfirm()">Cancel Fight</button>
     <form method="post" action="/events/{{ event.id }}/judge/{{ arena.id }}/cancel" style="display:inline;">
+      <input type="hidden" name="partition" value="{{ selected_partition_id or '' }}">
       <button type="submit" id="cancel-confirm-btn" class="btn-danger" style="display:none;">Confirm</button>
     </form>
     {% endif %}
@@ -73,6 +81,7 @@
     <h3 style="margin:0">Load In</h3>
     {% if upcoming_matches %}
     <form method="post" action="/events/{{ event.id }}/judge/{{ arena.id }}/delay">
+      <input type="hidden" name="partition" value="{{ selected_partition_id or '' }}">
       <button type="submit" class="btn-outline" style="padding:.3rem .6rem; font-size:.85rem;">Delay</button>
     </form>
     {% endif %}
@@ -89,6 +98,7 @@
       {% if p.robot_id in ineligible_robot_ids %}<p class="muted" style="font-size:.7rem; margin:-.4rem 0 0; text-align:center;">(ineligible)</p>{% else %}<p style="font-size:.7rem; margin:-.4rem 0 0; text-align:center;">&nbsp;</p>{% endif %}
       <form method="post" action="/events/{{ event.id }}/judge/{{ arena.id }}/readiness/set" class="readiness-grid">
         <input type="hidden" name="robot_id" value="{{ p.robot.id }}">
+        <input type="hidden" name="partition" value="{{ selected_partition_id or '' }}">
         {% for state in ['dns', 'unknown', 'ready_to_load', 'loading_in', 'loaded_in', 'ready_to_fight'] %}
         <label><input type="radio" name="readiness" value="{{ state }}" onchange="this.form.requestSubmit()" {{ 'checked' if p.readiness == state }}> {{ readiness_labels[state] }}</label>
         {% endfor %}
@@ -97,7 +107,10 @@
     {% endfor %}
   </div>
   {% if all_ready_to_fight %}
-  <form method="post" action="/events/{{ event.id }}/judge/{{ arena.id }}/start" style="margin-top:1rem;"><button class="btn-success" style="width:100%; padding:1rem; font-size:1.05rem;">Start Match</button></form>
+  <form method="post" action="/events/{{ event.id }}/judge/{{ arena.id }}/start" style="margin-top:1rem;">
+    <input type="hidden" name="partition" value="{{ selected_partition_id or '' }}">
+    <button class="btn-success" style="width:100%; padding:1rem; font-size:1.05rem;">Start Match</button>
+  </form>
   {% else %}
   <p class="muted" style="text-align:center; margin-top:1rem;">Waiting for every robot to reach ready to fight.</p>
   {% endif %}
@@ -105,6 +118,7 @@
   <p class="muted" style="font-size:.85rem; margin-top:1rem;">{{ dns_participants|map(attribute='robot.name')|join(', ') }} did not start.</p>
   <form method="post" action="/events/{{ event.id }}/judge/{{ arena.id }}/declare">
     <input type="hidden" name="condition" value="forfeit">
+    <input type="hidden" name="partition" value="{{ selected_partition_id or '' }}">
     {% for p in dns_participants %}<input type="hidden" name="robot_id" value="{{ p.robot.id }}">{% endfor %}
     <button class="btn-danger" style="width:100%">Forfeit</button>
   </form>
@@ -118,7 +132,7 @@
 <div class="card">
   <h3 style="margin-top:0">Up next</h3>
   <p class="muted" style="font-size:.8rem; margin-top:-.5rem;">Click a match to load it in next. Drag to reorder.</p>
-  <div id="up-next-list" data-load-in-url="/events/{{ event.id }}/judge/{{ arena.id }}/load-in" data-reorder-url="/events/{{ event.id }}/judge/{{ arena.id }}/reorder" style="display:flex; flex-direction:column; gap:.25rem; max-height:60vh; overflow-y:auto;">
+  <div id="up-next-list" data-load-in-url="/events/{{ event.id }}/judge/{{ arena.id }}/load-in" data-reorder-url="/events/{{ event.id }}/judge/{{ arena.id }}/reorder" data-partition="{{ selected_partition_id or '' }}" style="display:flex; flex-direction:column; gap:.25rem; max-height:60vh; overflow-y:auto;">
     {% for m in upcoming_matches %}
     <div class="up-next-item" draggable="true" data-match-id="{{ m.id }}">
       {% if m.participants[0].robot.photo_url %}<img class="up-next-thumb" src="{{ m.participants[0].robot.photo_url }}" alt="">{% endif %}

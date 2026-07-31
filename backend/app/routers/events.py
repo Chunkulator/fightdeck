@@ -9,7 +9,7 @@ from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, File, Form, Request, UploadFile
 from fastapi.responses import RedirectResponse
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -19,6 +19,7 @@ from app.core.storage import InvalidImageUpload, delete_image_upload, save_image
 from app.core.templating import templates
 from app.models import (
     Arena,
+    ArenaPartition,
     Entry,
     Event,
     InspectionItemDefinition,
@@ -345,19 +346,54 @@ LIVE_STATES = ["countdown", "active", "paused"]
 QUEUED_STATES = ["scheduled", "loading"]
 
 
-async def _live_match_for_arena(db: AsyncSession, arena_id: str) -> Match | None:
-    """The match that action routes (ready/start/pause/cancel/KO/etc.) apply to - whichever
-    match is currently live (countdown/active/paused) if one exists, else the front of the
-    queue (scheduled/loading). Deliberately resolved by *state* rather than by ordering both
-    groups together by queue_position and taking the lowest: at most one match is ever live at
-    a time by construction, so there's no ordering ambiguity to resolve there, and mixing the
-    two previously let a queued match's position drift below the live match's (e.g. from
-    repeated cancels re-fronting it - see cancel_match) and silently steal actions meant for the
-    real live match."""
-    return await _currently_live_match_for_arena(db, arena_id) or await _next_up_match_for_arena(db, arena_id)
+async def _arena_partitions(db: AsyncSession, arena_id: str) -> list[ArenaPartition]:
+    """Most arenas have none of these - only arenas physically split into pens that share one
+    match clock (see docs/ARCHITECTURE.md #18) get any rows here at all."""
+    result = await db.execute(select(ArenaPartition).where(ArenaPartition.arena_id == arena_id).order_by(ArenaPartition.position))
+    return list(result.scalars().all())
+
+
+def _resolve_partition_id(partitions: list[ArenaPartition], requested: str | None) -> str | None:
+    """None for an unpartitioned arena (the common case - every match's partition_id is None
+    forever, so filtering by it below is a no-op). For a partitioned arena, whatever was
+    requested (a tab click) if it's actually one of this arena's partitions, else the first one -
+    there's always a partition selected once any exist, never an ambiguous "none of the above"."""
+    if not partitions:
+        return None
+    valid_ids = {p.id for p in partitions}
+    return requested if requested in valid_ids else partitions[0].id
+
+
+async def _live_match_for_slot(db: AsyncSession, arena_id: str, partition_id: str | None) -> Match | None:
+    """The match that per-fight action routes (ready/KO/release/tap-out/decision/etc.) apply to
+    for one specific partition slot (or the whole arena, for an unpartitioned arena where
+    partition_id is always None) - whichever match is currently live in that slot if one exists,
+    else the front of that slot's queue. See _currently_live_match_for_slot's docstring for why
+    this is resolved by *state* rather than by ordering both groups together."""
+    return await _currently_live_match_for_slot(db, arena_id, partition_id) or await _next_up_match_for_slot(db, arena_id, partition_id)
+
+
+async def _currently_live_match_for_slot(db: AsyncSession, arena_id: str, partition_id: str | None) -> Match | None:
+    """Deliberately resolved by *state* rather than by ordering both groups together by
+    queue_position and taking the lowest: at most one match is ever live in a given slot at a
+    time by construction, so there's no ordering ambiguity to resolve there, and mixing the two
+    previously let a queued match's position drift below the live match's (e.g. from repeated
+    cancels re-fronting it - see cancel_match) and silently steal actions meant for the real live
+    match."""
+    result = await db.execute(
+        select(Match)
+        .where(Match.arena_id == arena_id, Match.partition_id == partition_id, Match.state.in_(LIVE_STATES))
+        .options(selectinload(Match.participants).selectinload(MatchParticipant.robot))
+        .order_by(Match.queue_position)
+    )
+    return result.scalars().first()
 
 
 async def _currently_live_match_for_arena(db: AsyncSession, arena_id: str) -> Match | None:
+    """Arena-wide, ignoring which partition (if any) it's in - used to tell whether *anything* is
+    live right now, and as the shared clock's representative match (every match currently live
+    across an arena's partitions is kept in lockstep by the group actions below, so any one of
+    them reads the same clock/phase state as the rest)."""
     result = await db.execute(
         select(Match)
         .where(Match.arena_id == arena_id, Match.state.in_(LIVE_STATES))
@@ -367,22 +403,37 @@ async def _currently_live_match_for_arena(db: AsyncSession, arena_id: str) -> Ma
     return result.scalars().first()
 
 
-async def _next_up_match_for_arena(db: AsyncSession, arena_id: str) -> Match | None:
+async def _matches_in_states_for_arena(db: AsyncSession, arena_id: str, states: list[str]) -> list[Match]:
+    """Every match across ALL of an arena's partitions currently in one of `states` - the group
+    that a shared-clock action (start/confirm/pause/resume/time-expire) applies to at once, since
+    one clock governs every partition's fight together (see docs/ARCHITECTURE.md #18)."""
     result = await db.execute(
         select(Match)
-        .where(Match.arena_id == arena_id, Match.state.in_(QUEUED_STATES))
+        .where(Match.arena_id == arena_id, Match.state.in_(states))
+        .options(selectinload(Match.participants).selectinload(MatchParticipant.robot))
+        .order_by(Match.queue_position)
+    )
+    return list(result.scalars().all())
+
+
+async def _next_up_match_for_slot(db: AsyncSession, arena_id: str, partition_id: str | None) -> Match | None:
+    result = await db.execute(
+        select(Match)
+        .where(Match.arena_id == arena_id, Match.partition_id == partition_id, Match.state.in_(QUEUED_STATES))
         .options(selectinload(Match.participants).selectinload(MatchParticipant.robot))
         .order_by(Match.queue_position)
     )
     return result.scalars().first()
 
 
-async def _upcoming_matches_for_arena(db: AsyncSession, arena_id: str, exclude_id: str | None) -> list[Match]:
-    """The rest of the queue behind whichever match is shown as the live-or-next-up tile -
-    read-only preview tiles, not yet interactive."""
+async def _unassigned_matches_for_arena(db: AsyncSession, arena_id: str, exclude_id: str | None) -> list[Match]:
+    """The shared "Up Next" pool - queued matches not yet loaded into any partition slot (for an
+    unpartitioned arena, that's simply every queued match, exactly as before partitions existed).
+    Read-only preview tiles apart from the one excluded (already shown as the current slot's Load
+    In tile), not yet interactive."""
     result = await db.execute(
         select(Match)
-        .where(Match.arena_id == arena_id, Match.state.in_(QUEUED_STATES))
+        .where(Match.arena_id == arena_id, Match.partition_id.is_(None), Match.state.in_(QUEUED_STATES))
         .options(selectinload(Match.participants).selectinload(MatchParticipant.robot))
         .order_by(Match.queue_position)
     )
@@ -434,22 +485,31 @@ async def _ineligible_robot_ids_for_matches(db: AsyncSession, matches: list[Matc
 
 
 @router.get("/{event_id}/judge/{arena_id}")
-async def judge_console(request: Request, event_id: str, arena_id: str, user: User = Depends(require_user), db: AsyncSession = Depends(get_db)):
+async def judge_console(
+    request: Request, event_id: str, arena_id: str, partition: str | None = None,
+    user: User = Depends(require_user), db: AsyncSession = Depends(get_db),
+):
     """Queue view: awaiting-decision matches, then one tile that's either the currently-live
     match (click through to the live view) or the next match to load in (ready up and start),
-    then the rest of the queue - draggable to reorder, and clickable to load in directly."""
+    then the rest of the queue - draggable to reorder, and clickable to load in directly.
+
+    Everything below is scoped to `partition` - one specific arena partition's slot, or the
+    whole arena for the common case of an unpartitioned one (see docs/ARCHITECTURE.md #18). The
+    partition-switch buttons only render once an arena has more than one."""
     event = await db.get(Event, event_id)
     ctx = await _viewer_context(db, user, event)
     if not ctx["is_judge"]:
         return RedirectResponse(url=f"/events/{event_id}?error=not_authorized")
     arena = await db.get(Arena, arena_id)
-    live_match = await _currently_live_match_for_arena(db, arena_id)
+    partitions = await _arena_partitions(db, arena_id)
+    selected_partition_id = _resolve_partition_id(partitions, partition)
+    live_match = await _currently_live_match_for_slot(db, arena_id, selected_partition_id)
     live_match_clock = match_state.current_clock_seconds(live_match) if live_match else None
     live_match_clock_started_at_ms = (
         _epoch_ms(live_match.clock_started_at) if live_match and live_match.state == "active" else None
     )
-    next_match = None if live_match else await _next_up_match_for_arena(db, arena_id)
-    upcoming_matches = await _upcoming_matches_for_arena(db, arena_id, exclude_id=next_match.id if next_match else None)
+    next_match = None if live_match else await _next_up_match_for_slot(db, arena_id, selected_partition_id)
+    upcoming_matches = await _unassigned_matches_for_arena(db, arena_id, exclude_id=next_match.id if next_match else None)
     ineligible_robot_ids = await _ineligible_robot_ids_for_matches(
         db, ([next_match] if next_match else []) + upcoming_matches
     )
@@ -463,6 +523,8 @@ async def judge_console(request: Request, event_id: str, arena_id: str, user: Us
             "user": user,
             "event": event,
             "arena": arena,
+            "partitions": partitions,
+            "selected_partition_id": selected_partition_id,
             "live_match": live_match,
             "live_match_clock": live_match_clock,
             "live_match_clock_started_at_ms": live_match_clock_started_at_ms,
@@ -481,11 +543,29 @@ async def judge_console(request: Request, event_id: str, arena_id: str, user: Us
 
 @router.post("/{event_id}/judge/{arena_id}/load-in")
 async def action_load_in(
-    event_id: str, arena_id: str, match_id: str = Form(...), user: User = Depends(require_user), db: AsyncSession = Depends(get_db)
+    event_id: str, arena_id: str, match_id: str = Form(...), partition: str | None = Form(None),
+    user: User = Depends(require_user), db: AsyncSession = Depends(get_db),
 ):
     """Promotes a scheduled match to the front of the queue - it becomes the Load In tile, and
     whatever was Load In before is pushed back into Up Next, keeping everyone else's relative
-    order unchanged."""
+    order unchanged.
+
+    Partitioned arenas work differently: there's no single front-of-queue position to swap -
+    instead the chosen match is explicitly assigned to this partition slot, and whatever was
+    loaded there before is released back into the shared unassigned pool (see
+    docs/ARCHITECTURE.md #18)."""
+    partitions = await _arena_partitions(db, arena_id)
+    if partitions:
+        selected_partition_id = _resolve_partition_id(partitions, partition)
+        target = await db.get(Match, match_id)
+        if target and target.arena_id == arena_id and target.state in QUEUED_STATES:
+            current = await _next_up_match_for_slot(db, arena_id, selected_partition_id)
+            if current and current.id != target.id:
+                current.partition_id = None
+            target.partition_id = selected_partition_id
+            await db.commit()
+        return RedirectResponse(url=f"/events/{event_id}/judge/{arena_id}?partition={selected_partition_id}", status_code=303)
+
     result = await db.execute(
         select(Match).where(Match.arena_id == arena_id, Match.state.in_(QUEUED_STATES)).order_by(Match.queue_position)
     )
@@ -500,11 +580,29 @@ async def action_load_in(
 
 
 @router.post("/{event_id}/judge/{arena_id}/delay")
-async def action_delay_match(event_id: str, arena_id: str, user: User = Depends(require_user), db: AsyncSession = Depends(get_db)):
+async def action_delay_match(
+    event_id: str, arena_id: str, partition: str | None = Form(None),
+    user: User = Depends(require_user), db: AsyncSession = Depends(get_db),
+):
     """The opposite of load-in: pushes the current Load In match to the back of the queue and
     promotes whatever was next in Up Next to Load In instead - for a team that isn't ready yet
     and needs more time without holding up the arena. No-ops if there's nothing else queued to
-    promote in its place (the UI hides the button in that case too)."""
+    promote in its place (the UI hides the button in that case too).
+
+    Partitioned arenas: just frees this slot back to the shared pool, pushed to the back of it -
+    the slot stays empty until a judge explicitly loads something else into it (matches are
+    assigned to a partition deliberately, not auto-promoted - see docs/ARCHITECTURE.md #18)."""
+    partitions = await _arena_partitions(db, arena_id)
+    if partitions:
+        selected_partition_id = _resolve_partition_id(partitions, partition)
+        current = await _next_up_match_for_slot(db, arena_id, selected_partition_id)
+        if current:
+            max_position = (await db.execute(select(func.max(Match.queue_position)).where(Match.arena_id == arena_id))).scalar_one_or_none() or 0
+            current.partition_id = None
+            current.queue_position = max_position + 1
+            await db.commit()
+        return RedirectResponse(url=f"/events/{event_id}/judge/{arena_id}?partition={selected_partition_id}", status_code=303)
+
     result = await db.execute(
         select(Match).where(Match.arena_id == arena_id, Match.state.in_(QUEUED_STATES)).order_by(Match.queue_position)
     )
@@ -519,13 +617,32 @@ async def action_delay_match(event_id: str, arena_id: str, user: User = Depends(
 
 @router.post("/{event_id}/judge/{arena_id}/reorder")
 async def action_reorder_queue(
-    event_id: str, arena_id: str, match_id: list[str] = Form(...), user: User = Depends(require_user), db: AsyncSession = Depends(get_db)
+    event_id: str, arena_id: str, match_id: list[str] = Form(...), partition: str | None = Form(None),
+    user: User = Depends(require_user), db: AsyncSession = Depends(get_db),
 ):
-    """Drag-and-drop reorder of the Up Next list - match_id is that list's new order. The Load
-    In match (if any) isn't part of the dragged list, so it keeps position 0 and the reordered
-    matches are placed right after it."""
-    next_match = await _next_up_match_for_arena(db, arena_id)
-    live_match = await _currently_live_match_for_arena(db, arena_id)
+    """Drag-and-drop reorder of the Up Next list - match_id is that list's new order.
+
+    Partitioned arenas: the dragged list is exactly the shared unassigned pool (partition_id is
+    None) - nothing to exclude, since each partition's own Load In match is already assigned
+    elsewhere and never appears in this list. Unpartitioned: the Load In match (if any) isn't
+    part of the dragged list either, so it keeps position 0 and the reordered matches are placed
+    right after it, same as before partitions existed."""
+    partitions = await _arena_partitions(db, arena_id)
+    if partitions:
+        result = await db.execute(
+            select(Match).where(Match.arena_id == arena_id, Match.partition_id.is_(None), Match.state.in_(QUEUED_STATES))
+        )
+        matches_by_id = {m.id: m for m in result.scalars().all()}
+        for i, mid in enumerate(match_id):
+            m = matches_by_id.get(mid)
+            if m:
+                m.queue_position = i
+        await db.commit()
+        selected_partition_id = _resolve_partition_id(partitions, partition)
+        return RedirectResponse(url=f"/events/{event_id}/judge/{arena_id}?partition={selected_partition_id}", status_code=303)
+
+    next_match = await _next_up_match_for_slot(db, arena_id, None)
+    live_match = await _currently_live_match_for_slot(db, arena_id, None)
     start_index = 1 if (next_match and not live_match) else 0
     result = await db.execute(select(Match).where(Match.arena_id == arena_id, Match.state.in_(QUEUED_STATES)))
     matches_by_id = {m.id: m for m in result.scalars().all()}
@@ -539,26 +656,47 @@ async def action_reorder_queue(
 
 
 @router.get("/{event_id}/judge/{arena_id}/live")
-async def judge_live(request: Request, event_id: str, arena_id: str, user: User = Depends(require_user), db: AsyncSession = Depends(get_db)):
-    """Live view: the single currently-live match's timer and controls. Redirects back to the
-    queue view if there's no live match right now - the one rule every action route below
-    relies on to land back on the queue view once a match stops being live, for whatever
-    reason (cancelled, KO'd, timed out, ...)."""
+async def judge_live(
+    request: Request, event_id: str, arena_id: str, partition: str | None = None,
+    user: User = Depends(require_user), db: AsyncSession = Depends(get_db),
+):
+    """Live view: the shared match clock plus this partition slot's fight controls (or the whole
+    arena's, for the common unpartitioned case). Redirects back to the queue view if nothing is
+    live anywhere in the arena right now - the one rule every action route below relies on to
+    land back on the queue view once the last live match stops being live, for whatever reason
+    (cancelled, KO'd, timed out, ...).
+
+    Two matches, drawn from two different queries: `arena_match` is whichever match is live
+    *anywhere* in the arena - the shared clock's representative, since every match currently live
+    across partitions is kept in lockstep by the group actions below (see
+    docs/ARCHITECTURE.md #18), so any one of them reads the same clock/countdown/phase state as
+    the rest. `match` is specifically this partition slot's own live match (or None, if this
+    slot's fight already ended or nothing was ever loaded into it) - used for the fight-specific
+    controls (KO/release/tap-out/robot columns) that only apply to one particular bout."""
     event = await db.get(Event, event_id)
     ctx = await _viewer_context(db, user, event)
     if not ctx["is_judge"]:
         return RedirectResponse(url=f"/events/{event_id}?error=not_authorized")
     arena = await db.get(Arena, arena_id)
-    match = await _currently_live_match_for_arena(db, arena_id)
-    if not match:
-        return RedirectResponse(url=f"/events/{event_id}/judge/{arena_id}", status_code=303)
-    clock = match_state.current_clock_seconds(match)
+    partitions = await _arena_partitions(db, arena_id)
+    selected_partition_id = _resolve_partition_id(partitions, partition)
+    arena_match = await _currently_live_match_for_arena(db, arena_id)
+    if not arena_match:
+        suffix = f"?partition={selected_partition_id}" if partitions else ""
+        return RedirectResponse(url=f"/events/{event_id}/judge/{arena_id}{suffix}", status_code=303)
+    match = await _currently_live_match_for_slot(db, arena_id, selected_partition_id)
+    clock = match_state.current_clock_seconds(arena_match)
     # pre-match "3,2,1,fight" beat only - still wall-clock (see match_state module docstring)
-    countdown_remaining = match_state.countdown_remaining_seconds(match)
-    ko_remaining = match_state.ko_countdown_remaining_seconds(match)
-    blocking_countdown = match_state.is_blocking_countdown_active(match)
-    release_remaining_by_robot = {p.robot_id: match_state.release_timer_remaining(match, p) for p in match.participants}
-    phase_progress = match_state.get_phase_progress(match)
+    countdown_remaining = match_state.countdown_remaining_seconds(arena_match)
+    phase_progress = match_state.get_phase_progress(arena_match)
+    if match:
+        ko_remaining = match_state.ko_countdown_remaining_seconds(match)
+        blocking_countdown = match_state.is_blocking_countdown_active(match)
+        release_remaining_by_robot = {p.robot_id: match_state.release_timer_remaining(match, p) for p in match.participants}
+    else:
+        ko_remaining = None
+        blocking_countdown = False
+        release_remaining_by_robot = {}
     return templates.TemplateResponse(
         request,
         "judge_live.html",
@@ -566,9 +704,12 @@ async def judge_live(request: Request, event_id: str, arena_id: str, user: User 
             "user": user,
             "event": event,
             "arena": arena,
+            "partitions": partitions,
+            "selected_partition_id": selected_partition_id,
+            "arena_match": arena_match,
             "match": match,
             "clock": clock,
-            "clock_started_at_ms": _epoch_ms(match.clock_started_at) if match.state == "active" else None,
+            "clock_started_at_ms": _epoch_ms(arena_match.clock_started_at) if arena_match.state == "active" else None,
             "server_now_ms": _epoch_ms(datetime.utcnow()),
             "blocking_countdown": blocking_countdown,
             "countdown_remaining": countdown_remaining,
@@ -581,135 +722,225 @@ async def judge_live(request: Request, event_id: str, arena_id: str, user: User 
 
 
 @router.post("/{event_id}/judge/{arena_id}/start")
-async def action_start(event_id: str, arena_id: str, user: User = Depends(require_user), db: AsyncSession = Depends(get_db)):
+async def action_start(
+    event_id: str, arena_id: str, partition: str | None = Form(None),
+    user: User = Depends(require_user), db: AsyncSession = Depends(get_db),
+):
     """Begins the "3, 2, 1, fight" beat - the match clock itself starts once that resolves
-    (see action_start_confirm). Always redirects to the live view: if this no-ops (not everyone
-    ready), judge_live's own "redirect if not live" rule just bounces straight back."""
-    match = await _live_match_for_arena(db, arena_id)
-    if match:
-        await match_state.begin_pre_match_countdown(db, match, user.id)
-    return RedirectResponse(url=f"/events/{event_id}/judge/{arena_id}/live", status_code=303)
+    (see action_start_confirm). A shared-clock group action: every partition slot that currently
+    has a match loaded gets the beat started at once (with the same timestamp, see
+    match_state.begin_pre_match_countdown), not just the slot the judge happened to click Start
+    from - each no-ops safely on its own if that slot's robots aren't all ready yet. Always
+    redirects to the live view: if every slot no-ops, judge_live's own "redirect if nothing's
+    live" rule just bounces straight back."""
+    partitions = await _arena_partitions(db, arena_id)
+    selected_partition_id = _resolve_partition_id(partitions, partition)
+    slot_ids = [p.id for p in partitions] or [None]
+    now = datetime.utcnow()
+    for slot_id in slot_ids:
+        m = await _next_up_match_for_slot(db, arena_id, slot_id)
+        if m:
+            await match_state.begin_pre_match_countdown(db, m, user.id, now=now)
+    suffix = f"?partition={selected_partition_id}" if partitions else ""
+    return RedirectResponse(url=f"/events/{event_id}/judge/{arena_id}/live{suffix}", status_code=303)
 
 
 @router.post("/{event_id}/judge/{arena_id}/start/confirm")
-async def action_start_confirm(event_id: str, arena_id: str, user: User = Depends(require_user), db: AsyncSession = Depends(get_db)):
-    """The pre-match countdown's own window (client-ticked) ran out - start the real clock."""
-    match = await _live_match_for_arena(db, arena_id)
-    if match and match.state == "countdown":
-        await match_state.start_timer(db, match, user.id)
-    return RedirectResponse(url=f"/events/{event_id}/judge/{arena_id}/live", status_code=303)
+async def action_start_confirm(
+    event_id: str, arena_id: str, partition: str | None = Form(None),
+    user: User = Depends(require_user), db: AsyncSession = Depends(get_db),
+):
+    """The pre-match countdown's own window (client-ticked) ran out - start the real clock for
+    every match currently in the countdown beat at once, so they all start at the same instant
+    (see match_state.start_timer)."""
+    partitions = await _arena_partitions(db, arena_id)
+    selected_partition_id = _resolve_partition_id(partitions, partition)
+    now = datetime.utcnow()
+    for m in await _matches_in_states_for_arena(db, arena_id, ["countdown"]):
+        await match_state.start_timer(db, m, user.id, now=now)
+    suffix = f"?partition={selected_partition_id}" if partitions else ""
+    return RedirectResponse(url=f"/events/{event_id}/judge/{arena_id}/live{suffix}", status_code=303)
 
 
 @router.post("/{event_id}/judge/{arena_id}/readiness/set")
 async def action_readiness_set(
-    event_id: str, arena_id: str, robot_id: str = Form(...), readiness: str = Form(...),
+    event_id: str, arena_id: str, robot_id: str = Form(...), readiness: str = Form(...), partition: str | None = Form(None),
     user: User = Depends(require_user), db: AsyncSession = Depends(get_db),
 ):
     """Judge-only: the Load In tile's radio buttons - sets a robot's readiness directly to any
     of the 6 states."""
-    match = await _live_match_for_arena(db, arena_id)
+    partitions = await _arena_partitions(db, arena_id)
+    selected_partition_id = _resolve_partition_id(partitions, partition)
+    match = await _live_match_for_slot(db, arena_id, selected_partition_id)
     if match:
         await match_state.set_readiness(db, match, robot_id, readiness, user.id)
-    return RedirectResponse(url=f"/events/{event_id}/judge/{arena_id}", status_code=303)
+    suffix = f"?partition={selected_partition_id}" if partitions else ""
+    return RedirectResponse(url=f"/events/{event_id}/judge/{arena_id}{suffix}", status_code=303)
 
 
 @router.post("/{event_id}/judge/{arena_id}/pause")
-async def action_pause(event_id: str, arena_id: str, reason: str = Form(...), user: User = Depends(require_user), db: AsyncSession = Depends(get_db)):
-    match = await _live_match_for_arena(db, arena_id)
-    if match:
-        await match_state.pause_timer(db, match, reason, user.id)
-    return RedirectResponse(url=f"/events/{event_id}/judge/{arena_id}/live", status_code=303)
+async def action_pause(
+    event_id: str, arena_id: str, reason: str = Form(...), partition: str | None = Form(None),
+    user: User = Depends(require_user), db: AsyncSession = Depends(get_db),
+):
+    """A shared-clock group action - pauses every partition's currently-active match at once,
+    since they all run off one clock/buzzer (see docs/ARCHITECTURE.md #18)."""
+    partitions = await _arena_partitions(db, arena_id)
+    selected_partition_id = _resolve_partition_id(partitions, partition)
+    for m in await _matches_in_states_for_arena(db, arena_id, ["active"]):
+        await match_state.pause_timer(db, m, reason, user.id)
+    suffix = f"?partition={selected_partition_id}" if partitions else ""
+    return RedirectResponse(url=f"/events/{event_id}/judge/{arena_id}/live{suffix}", status_code=303)
 
 
 @router.post("/{event_id}/judge/{arena_id}/resume")
-async def action_resume(event_id: str, arena_id: str, user: User = Depends(require_user), db: AsyncSession = Depends(get_db)):
-    match = await _live_match_for_arena(db, arena_id)
-    if match:
-        await match_state.resume_timer(db, match, user.id)
-    return RedirectResponse(url=f"/events/{event_id}/judge/{arena_id}/live", status_code=303)
+async def action_resume(
+    event_id: str, arena_id: str, partition: str | None = Form(None),
+    user: User = Depends(require_user), db: AsyncSession = Depends(get_db),
+):
+    """Shared-clock group action, mirroring action_pause - resumes every still-paused partition
+    match at once (a partition whose match already moved on to awaiting_decision, e.g. after an
+    early Judge's Decision while everyone else was paused, is naturally excluded - it's no longer
+    in state 'paused')."""
+    partitions = await _arena_partitions(db, arena_id)
+    selected_partition_id = _resolve_partition_id(partitions, partition)
+    now = datetime.utcnow()
+    for m in await _matches_in_states_for_arena(db, arena_id, ["paused"]):
+        await match_state.resume_timer(db, m, user.id, now=now)
+    suffix = f"?partition={selected_partition_id}" if partitions else ""
+    return RedirectResponse(url=f"/events/{event_id}/judge/{arena_id}/live{suffix}", status_code=303)
 
 
 @router.post("/{event_id}/judge/{arena_id}/cancel")
-async def action_cancel(event_id: str, arena_id: str, user: User = Depends(require_user), db: AsyncSession = Depends(get_db)):
-    """Aborts the fight with no result recorded - back to scheduled, next up in the queue.
-    Used both for the confirmed Cancel Fight (while active/paused) and the immediate one-click
-    Cancel shown in the live view during the pre-match countdown - either way, cancelling
-    always exits live mode, so this redirects straight to the queue view."""
-    match = await _live_match_for_arena(db, arena_id)
-    if match:
-        await match_state.cancel_match(db, match, user.id)
-    return RedirectResponse(url=f"/events/{event_id}/judge/{arena_id}", status_code=303)
+async def action_cancel(
+    event_id: str, arena_id: str, partition: str | None = Form(None),
+    user: User = Depends(require_user), db: AsyncSession = Depends(get_db),
+):
+    """Aborts the fight with no result recorded - back to scheduled, into the shared unassigned
+    queue. Used both for the confirmed Cancel Fight (while active/paused) and the immediate
+    one-click Cancel shown in the live view during the pre-match countdown - either way,
+    cancelling always exits live mode, so this redirects straight to the queue view.
+
+    Cancelling during the shared pre-match countdown aborts the whole synchronized start (every
+    partition currently in that beat), since it's one shared countdown, not a fight-specific
+    one - see docs/ARCHITECTURE.md #18. Cancelling an active/paused fight, though, only aborts
+    this one partition's own bout; the shared clock (and whatever's still running in any other
+    partition) keeps going."""
+    partitions = await _arena_partitions(db, arena_id)
+    selected_partition_id = _resolve_partition_id(partitions, partition)
+    countdown_matches = await _matches_in_states_for_arena(db, arena_id, ["countdown"])
+    if countdown_matches:
+        for m in countdown_matches:
+            await match_state.cancel_match(db, m, user.id)
+    else:
+        target = await _currently_live_match_for_slot(db, arena_id, selected_partition_id)
+        if target:
+            await match_state.cancel_match(db, target, user.id)
+    suffix = f"?partition={selected_partition_id}" if partitions else ""
+    return RedirectResponse(url=f"/events/{event_id}/judge/{arena_id}{suffix}", status_code=303)
 
 
 @router.post("/{event_id}/judge/{arena_id}/countdown/release")
 async def action_release_timer(
-    event_id: str, arena_id: str, robot_id: str = Form(...), user: User = Depends(require_user), db: AsyncSession = Depends(get_db)
+    event_id: str, arena_id: str, robot_id: str = Form(...), partition: str | None = Form(None),
+    user: User = Depends(require_user), db: AsyncSession = Depends(get_db),
 ):
     """Per-robot: starts that robot's release timer, or resets it if one's already running
     (whether still counting down or already sitting at 0)."""
-    match = await _live_match_for_arena(db, arena_id)
+    partitions = await _arena_partitions(db, arena_id)
+    selected_partition_id = _resolve_partition_id(partitions, partition)
+    match = await _live_match_for_slot(db, arena_id, selected_partition_id)
     if match:
         await match_state.toggle_release_timer(db, match, robot_id, user.id)
-    return RedirectResponse(url=f"/events/{event_id}/judge/{arena_id}/live", status_code=303)
+    suffix = f"?partition={selected_partition_id}" if partitions else ""
+    return RedirectResponse(url=f"/events/{event_id}/judge/{arena_id}/live{suffix}", status_code=303)
 
 
 @router.post("/{event_id}/judge/{arena_id}/declare")
 async def action_declare(
-    event_id: str, arena_id: str, condition: str = Form(...), robot_id: list[str] = Form(default=[]),
+    event_id: str, arena_id: str, condition: str = Form(...), robot_id: list[str] = Form(default=[]), partition: str | None = Form(None),
     user: User = Depends(require_user), db: AsyncSession = Depends(get_db),
 ):
     """tap_out (one robot, from the live view) or forfeit (one or more dns robots at once,
     from the queue view's Load In tile - see robot_id repeated per dns robot) - declared
     directly, not via a countdown. Forfeit only happens pre-start; tap_out only mid-fight -
     redirect back to whichever one this came from."""
-    match = await _live_match_for_arena(db, arena_id)
+    partitions = await _arena_partitions(db, arena_id)
+    selected_partition_id = _resolve_partition_id(partitions, partition)
+    match = await _live_match_for_slot(db, arena_id, selected_partition_id)
     if match:
         await match_state.declare_end_condition(db, match, condition, robot_id, user.id)
+    suffix = f"?partition={selected_partition_id}" if partitions else ""
     if condition == "forfeit":
-        return RedirectResponse(url=f"/events/{event_id}/judge/{arena_id}", status_code=303)
-    return RedirectResponse(url=f"/events/{event_id}/judge/{arena_id}/live", status_code=303)
+        return RedirectResponse(url=f"/events/{event_id}/judge/{arena_id}{suffix}", status_code=303)
+    return RedirectResponse(url=f"/events/{event_id}/judge/{arena_id}/live{suffix}", status_code=303)
 
 
 @router.post("/{event_id}/judge/{arena_id}/countdown/ko")
 async def action_ko_toggle(
-    event_id: str, arena_id: str, robot_id: str = Form(...), user: User = Depends(require_user), db: AsyncSession = Depends(get_db)
+    event_id: str, arena_id: str, robot_id: str = Form(...), partition: str | None = Form(None),
+    user: User = Depends(require_user), db: AsyncSession = Depends(get_db),
 ):
     """The dedicated per-robot KO button - starts the KO countdown if none is running yet,
     and either way toggles that robot's being-counted flag."""
-    match = await _live_match_for_arena(db, arena_id)
+    partitions = await _arena_partitions(db, arena_id)
+    selected_partition_id = _resolve_partition_id(partitions, partition)
+    match = await _live_match_for_slot(db, arena_id, selected_partition_id)
     if match:
         await match_state.toggle_ko(db, match, robot_id, user.id)
-    return RedirectResponse(url=f"/events/{event_id}/judge/{arena_id}/live", status_code=303)
+    suffix = f"?partition={selected_partition_id}" if partitions else ""
+    return RedirectResponse(url=f"/events/{event_id}/judge/{arena_id}/live{suffix}", status_code=303)
 
 
 @router.post("/{event_id}/judge/{arena_id}/countdown/resolve")
-async def action_resolve_countdown(event_id: str, arena_id: str, user: User = Depends(require_user), db: AsyncSession = Depends(get_db)):
+async def action_resolve_countdown(
+    event_id: str, arena_id: str, partition: str | None = Form(None),
+    user: User = Depends(require_user), db: AsyncSession = Depends(get_db),
+):
     """The KO countdown's own window (client-ticked) ran out - whoever is toggled 'being
     counted' right now is ruled knocked out; nobody toggled means it was a false alarm. If this
     resolves the match (knockout/partial-elimination), judge_live's own redirect rule bounces
     back to the queue view - no need to branch on the outcome here."""
-    match = await _live_match_for_arena(db, arena_id)
+    partitions = await _arena_partitions(db, arena_id)
+    selected_partition_id = _resolve_partition_id(partitions, partition)
+    match = await _live_match_for_slot(db, arena_id, selected_partition_id)
     if match and match.ko_countdown_started_at_elapsed is not None:
         await match_state.resolve_countdown(db, match, user.id)
-    return RedirectResponse(url=f"/events/{event_id}/judge/{arena_id}/live", status_code=303)
+    suffix = f"?partition={selected_partition_id}" if partitions else ""
+    return RedirectResponse(url=f"/events/{event_id}/judge/{arena_id}/live{suffix}", status_code=303)
 
 
 @router.post("/{event_id}/judge/{arena_id}/time-expire")
-async def action_time_expire(event_id: str, arena_id: str, user: User = Depends(require_user), db: AsyncSession = Depends(get_db)):
-    match = await _live_match_for_arena(db, arena_id)
-    if match:
-        await match_state.time_expire(db, match, user.id)
-    return RedirectResponse(url=f"/events/{event_id}/judge/{arena_id}/live", status_code=303)
+async def action_time_expire(
+    event_id: str, arena_id: str, partition: str | None = Form(None),
+    user: User = Depends(require_user), db: AsyncSession = Depends(get_db),
+):
+    """Shared-clock group action - the one clock hit zero, so every partition's still-active
+    match times out together (one still mid-KO-count is left alone for now; match_state.time_expire
+    itself no-ops on that one so a call could still land)."""
+    partitions = await _arena_partitions(db, arena_id)
+    selected_partition_id = _resolve_partition_id(partitions, partition)
+    for m in await _matches_in_states_for_arena(db, arena_id, ["active"]):
+        await match_state.time_expire(db, m, user.id)
+    suffix = f"?partition={selected_partition_id}" if partitions else ""
+    return RedirectResponse(url=f"/events/{event_id}/judge/{arena_id}/live{suffix}", status_code=303)
 
 
 @router.post("/{event_id}/judge/{arena_id}/judges-decision")
-async def action_judges_decision(event_id: str, arena_id: str, user: User = Depends(require_user), db: AsyncSession = Depends(get_db)):
+async def action_judges_decision(
+    event_id: str, arena_id: str, partition: str | None = Form(None),
+    user: User = Depends(require_user), db: AsyncSession = Depends(get_db),
+):
     """Live view's paused-state "Judge's Decision" button - ends the fight now instead of
-    resuming and waiting for time to expire."""
-    match = await _live_match_for_arena(db, arena_id)
+    resuming and waiting for time to expire. Scoped to this partition's own fight only - the
+    shared clock (and whatever's still running in any other partition) stays paused until Resume."""
+    partitions = await _arena_partitions(db, arena_id)
+    selected_partition_id = _resolve_partition_id(partitions, partition)
+    match = await _currently_live_match_for_slot(db, arena_id, selected_partition_id)
     if match:
         await match_state.request_judges_decision(db, match, user.id)
-    return RedirectResponse(url=f"/events/{event_id}/judge/{arena_id}/live", status_code=303)
+    suffix = f"?partition={selected_partition_id}" if partitions else ""
+    return RedirectResponse(url=f"/events/{event_id}/judge/{arena_id}/live{suffix}", status_code=303)
 
 
 @router.post("/{event_id}/judge/{arena_id}/decision")

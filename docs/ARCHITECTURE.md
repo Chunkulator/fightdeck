@@ -457,11 +457,51 @@ deferred until there's real hardware to build against.
   state to keep in sync.
 - **UI**: the judge live view's phase bar (`judge_live.html`/`#phase-bar`) is a segmented
   progress bar - one colored block per phase, sized proportionally to its share of the match,
-  with a dark fill overlay showing overall elapsed progress and a caption listing the current
-  phase's obstacle states (e.g. "Screws: On · Pit: Off"). It ticks off the exact same
+  with a dark fill overlay showing overall elapsed progress. It ticks off the exact same
   server-synced `remaining` value `live.js`'s main clock already computes each tick (phase
   position is just `duration - remaining`), so there's no separate clock/offset for it. A
   countdown badge overlays the bar for the last `PHASE_COUNTDOWN_THRESHOLD_S` (10) seconds before
-  a phase boundary - the judge's cue to flip the obstacle by hand in a `manual` arena - and stays
-  hidden the rest of the time, including through the match's final phase (there's no "next
-  phase" to count down to there; the main clock already covers "time left in the match").
+  a phase boundary - right-aligned against the boundary line itself, spanning from the bar's
+  start to the current phase's end - the judge's cue to flip the obstacle by hand in a `manual`
+  arena - and stays hidden the rest of the time, including through the match's final phase
+  (there's no "next phase" to count down to there; the main clock already covers "time left in
+  the match").
+
+## 18. Arena partitions & the shared match clock
+
+Some arenas are physically split into multiple pens (partitions) that fight simultaneously but
+share one match clock - the same audible buzzer/timer and the same phase-driven obstacle
+schedule governs every partition's bout at once, even though each partition holds its own
+independent fight (different robots, independent KO/release timers, independent end conditions).
+Most arenas have zero partitions and behave exactly as before this existed.
+
+- **Data model**: `ArenaPartition` (`arena_id`, `name`, `position`) - a thin row per pen, ordered
+  for the tab bar. `Match.partition_id` (nullable FK) records which partition a match is loaded
+  into; `None` means either an unpartitioned arena, or a match still sitting in the shared
+  "unassigned" queue waiting to be loaded into a specific partition. No new clock-state columns -
+  each match keeps its own `clock_started_at`/`clock_seconds_remaining`/`state` exactly as
+  before; the shared clock is an invariant the *action routes* maintain (see below), not a
+  separate piece of state to keep in sync.
+- **Queue model**: matches aren't auto-promoted into a partition the way an unpartitioned arena's
+  queue front auto-becomes the Load In tile. A judge explicitly loads a match from the shared
+  "Up Next" pool (`partition_id IS NULL`) into a specific partition; whatever was loaded there
+  before is released back into the pool. Cancelling a match also releases its partition slot back
+  to the pool (`match_state.cancel_match` resets `partition_id`).
+- **Shared clock via group actions, not shared state**: `app.routers.events` distinguishes
+  fight-specific actions (readiness, KO, release, tap-out, forfeit, judge's decision - resolved
+  per-partition via `_live_match_for_slot`/`_currently_live_match_for_slot`) from clock-governing
+  actions (start, the pre-match countdown's confirm, pause, resume, time-expire - resolved
+  arena-wide via `_matches_in_states_for_arena`, applied to every partition's relevant match at
+  once with one shared timestamp so their clocks stay in lockstep - see `match_state.
+  begin_pre_match_countdown`/`start_timer`/`resume_timer`'s `now` parameter). Cancelling during
+  the shared pre-match countdown aborts the whole synchronized start; cancelling an already-active
+  or paused fight only aborts that one partition's bout, leaving the shared clock (and any other
+  partition's fight) running.
+- **UI**: `judge_queue.html` and `judge_live.html` both show a row of partition-switch buttons at
+  the top, but only once an arena has more than one (`partitions|length > 1`). The Load In pane
+  is entirely scoped to whichever partition is selected (its own queue slot, its own readiness
+  grid). The live view reads two matches: `arena_match` (whichever match is live *anywhere* in the
+  arena - the shared clock/phase-bar/pause-resume's representative, since every live match across
+  partitions is kept in lockstep) and `match` (this partition's own live match specifically, or
+  `None` if nothing's loaded here right now - drives the KO/release/tap-out controls and shows an
+  empty state instead of robot columns when there's nothing to fight yet).

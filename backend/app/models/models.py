@@ -207,6 +207,24 @@ class Arena(Base):
     # docs/ARCHITECTURE.md #17) reacting to phase boundaries on its own.
 
     event: Mapped["Event"] = relationship(back_populates="arenas")
+    partitions: Mapped[list["ArenaPartition"]] = relationship(back_populates="arena", order_by="ArenaPartition.position")
+
+
+class ArenaPartition(Base):
+    """A physical subdivision of one arena (e.g. two pens sharing the same enclosure) that can
+    each hold their own loaded-in match, but fight under one shared match clock - see
+    docs/ARCHITECTURE.md #18. Most arenas have none of these; the judge console only shows
+    partition-switching buttons once an arena has more than one."""
+
+    __tablename__ = "arena_partitions"
+    __table_args__ = (UniqueConstraint("arena_id", "position", name="uq_arena_partition_position"),)
+
+    id: Mapped[str] = mapped_column(UUID(as_uuid=False), primary_key=True, default=uid)
+    arena_id: Mapped[str] = mapped_column(ForeignKey("arenas.id"))
+    name: Mapped[str] = mapped_column(String)
+    position: Mapped[int] = mapped_column(default=0)
+
+    arena: Mapped["Arena"] = relationship(back_populates="partitions")
 
 
 class EventSession(Base):
@@ -276,6 +294,10 @@ class Match(Base):
     stage_id: Mapped[str] = mapped_column(ForeignKey("stages.id"))
     event_session_id: Mapped[str | None] = mapped_column(ForeignKey("event_sessions.id"), nullable=True)
     arena_id: Mapped[str | None] = mapped_column(ForeignKey("arenas.id"), nullable=True)
+    partition_id: Mapped[str | None] = mapped_column(ForeignKey("arena_partitions.id"), nullable=True)
+    # which of the arena's partitions (if any) this match is loaded into - None for an
+    # unpartitioned arena, or for a match still sitting in the shared unassigned queue waiting
+    # to be loaded into a specific partition (see docs/ARCHITECTURE.md #18)
     queue_position: Mapped[int] = mapped_column(default=0)
     round_label: Mapped[str | None] = mapped_column(String, nullable=True)  # e.g. "Round 2", "Quarter Final"
     state: Mapped[str] = mapped_column(default="scheduled")

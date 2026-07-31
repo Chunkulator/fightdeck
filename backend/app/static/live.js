@@ -386,10 +386,12 @@ function initUpNextInteractions() {
     const item = e.target.closest(".up-next-item");
     const url = container.dataset.loadInUrl;
     if (!item || !url) return;
+    const params = { match_id: item.dataset.matchId };
+    if (container.dataset.partition) params.partition = container.dataset.partition;
     try {
       const resp = await fetch(url, {
         method: "POST",
-        body: new URLSearchParams({ match_id: item.dataset.matchId }),
+        body: new URLSearchParams(params),
         credentials: "same-origin",
       });
       applyFetchResult(resp, await resp.text());
@@ -403,6 +405,7 @@ function initUpNextInteractions() {
     if (!url) return;
     const params = new URLSearchParams();
     container.querySelectorAll(".up-next-item").forEach((el) => params.append("match_id", el.dataset.matchId));
+    if (container.dataset.partition) params.append("partition", container.dataset.partition);
     try {
       const resp = await fetch(url, { method: "POST", body: params, credentials: "same-origin" });
       applyFetchResult(resp, await resp.text());
