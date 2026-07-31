@@ -10,7 +10,7 @@
   {% if partitions|length > 1 %}
   <div style="display:flex; gap:.5rem; margin-bottom:1rem; flex-wrap:wrap;">
     {% for p in partitions %}
-    <a href="?partition={{ p.id }}" class="btn {{ '' if p.id == selected_partition_id else 'btn-outline' }}" style="text-decoration:none;">{{ p.name }}</a>
+    <a href="?partition={{ p.id }}" class="btn partition-tab {{ '' if p.id == selected_partition_id else 'btn-outline' }}" style="text-decoration:none;">{{ p.name }}</a>
     {% endfor %}
   </div>
   {% endif %}

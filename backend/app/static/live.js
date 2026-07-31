@@ -109,6 +109,29 @@ document.addEventListener("submit", async (e) => {
   }
 });
 
+// Partition-switch tabs (judge_queue.html / judge_live.html) are plain links (?partition=...) so
+// they still work with JS disabled, but intercepted here to patch the zone in place instead of a
+// full navigation - same reasoning as the submit delegation above: keeps whatever's mid-fight on
+// screen (the clock, KO/release timers) ticking through the switch instead of a visible reload.
+// history.pushState (rather than location.href) updates the URL bar/back-button without
+// triggering that reload itself - refreshDynamicZone then fetches exactly that now-current URL.
+document.addEventListener("click", async (e) => {
+  const link = e.target.closest("a.partition-tab");
+  if (!link) return;
+  const zone = document.getElementById("ajax-zone");
+  if (!zone || !zone.contains(link)) return;
+  e.preventDefault();
+  const url = new URL(link.getAttribute("href"), location.href);
+  history.pushState({}, "", url);
+  await refreshDynamicZone();
+});
+
+// Switching partitions via the back/forward buttons after the pushState above needs the same
+// re-fetch - the browser only restores the URL, not the zone's contents.
+window.addEventListener("popstate", () => {
+  if (document.getElementById("ajax-zone")) refreshDynamicZone();
+});
+
 function connectLive(channel) {
   const proto = location.protocol === "https:" ? "wss:" : "ws:";
   const ws = new WebSocket(`${proto}//${location.host}/ws/${channel}`);
