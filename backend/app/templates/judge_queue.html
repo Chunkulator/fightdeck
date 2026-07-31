@@ -15,14 +15,15 @@
 
 {% macro colored_matchup(participants, show_thumb=true) %}{% for p in participants %}{% if show_thumb and p.robot.photo_url %}<img class="matchup-thumb" src="{{ p.robot.photo_url }}" alt="">{% endif %}{% if p.robot_id in ineligible_robot_ids %}<span class="robot-name-ineligible">{{ p.robot.name }}</span>{% elif p.readiness == 'unknown' %}<span class="robot-name-not-ready">{{ p.robot.name }}</span>{% else %}{{ p.robot.name }}{% endif %}{% if not loop.last %} <span class="muted">vs</span> {% endif %}{% endfor %}{% endmacro %}
 
-<div id="ajax-zone">
-{% if partitions|length > 1 %}
+{% macro partition_tabs() %}{% if partitions|length > 1 %}
 <div style="display:flex; gap:.5rem; margin-bottom:1rem; flex-wrap:wrap;">
   {% for p in partitions %}
   <a href="?partition={{ p.id }}" class="btn partition-tab {{ '' if p.id == selected_partition_id else 'btn-outline' }}" style="text-decoration:none;">{{ p.name }}</a>
   {% endfor %}
 </div>
-{% endif %}
+{% endif %}{% endmacro %}
+
+<div id="ajax-zone">
 {% if last_match %}
 <div class="card">
   <h3 style="margin-top:0">Last match</h3>
@@ -53,6 +54,7 @@
 
 {% if live_match %}
 <div class="card">
+  {{ partition_tabs() }}
   <a href="/events/{{ event.id }}/judge/{{ arena.id }}/live" style="display:block; text-decoration:none; color:inherit;">
     <h3 style="margin-top:0">On now</h3>
     <div class="matchup">
@@ -77,6 +79,7 @@
 </div>
 {% elif next_match %}
 <div class="card">
+  {{ partition_tabs() }}
   <div style="display:flex; justify-content:space-between; align-items:center;">
     <h3 style="margin:0">Load In</h3>
     {% if upcoming_matches %}
@@ -127,7 +130,7 @@
   {% endif %}
 </div>
 {% else %}
-<div class="card"><p class="muted">No match currently queued on this arena.</p></div>
+<div class="card">{{ partition_tabs() }}<p class="muted">No match currently queued on this arena.</p></div>
 {% endif %}
 
 {% if upcoming_matches %}

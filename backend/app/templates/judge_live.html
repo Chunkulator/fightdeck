@@ -7,15 +7,15 @@
 <h1>{{ arena.name }}</h1>
 
 <div id="ajax-zone">
-  {% if partitions|length > 1 %}
-  <div style="display:flex; gap:.5rem; margin-bottom:1rem; flex-wrap:wrap;">
-    {% for p in partitions %}
-    <a href="?partition={{ p.id }}" class="btn partition-tab {{ '' if p.id == selected_partition_id else 'btn-outline' }}" style="text-decoration:none;">{{ p.name }}</a>
-    {% endfor %}
-  </div>
-  {% endif %}
   <div class="card" id="match-card">
     {% set match_is_live = match and match.state in ['countdown', 'active', 'paused'] %}
+    {% if partitions|length > 1 %}
+    <div style="display:flex; gap:.5rem; margin-bottom:1rem; flex-wrap:wrap;">
+      {% for p in partitions %}
+      <a href="?partition={{ p.id }}" class="btn partition-tab {{ '' if p.id == selected_partition_id else 'btn-outline' }}" style="text-decoration:none;">{{ p.name }}</a>
+      {% endfor %}
+    </div>
+    {% endif %}
     <p style="text-align:center">
       <span class="badge badge-{{ arena_match.state }}">{{ arena_match.state.replace('_',' ') }}</span>
     </p>
