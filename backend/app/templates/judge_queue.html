@@ -176,15 +176,8 @@
     </form>
     {% endfor %}
   </div>
-  {% set all_ready_to_fight = next_match.rumble_readiness == 'ready_to_fight' %}
   {% set can_forfeit = false %}
   {% else %}
-  {# A dns robot sits this match out (see match_state.begin_pre_match_countdown) rather than
-     needing to be ready_to_fight itself - "everyone ready" only counts whoever's actually
-     fighting, and there must be at least two of them for that to mean anything (exactly one
-     non-dns robot is the existing all-but-one-dns Forfeit case below, not a fight to start). #}
-  {% set fighting_participants = next_match.participants|rejectattr('readiness', 'equalto', 'dns')|list %}
-  {% set all_ready_to_fight = fighting_participants|length >= 2 and fighting_participants|selectattr('readiness', 'equalto', 'ready_to_fight')|list|length == fighting_participants|length %}
   {% set dns_participants = next_match.participants|selectattr('readiness', 'equalto', 'dns')|list %}
   {% set can_forfeit = dns_participants|length > 0 and dns_participants|length >= next_match.participants|length - 1 %}
   <p class="muted" style="text-align:center; font-size:.85rem;">Select each robot's current readiness.</p>
@@ -205,12 +198,12 @@
     {% endfor %}
   </div>
   {% endif %}
-  {% if all_ready_to_fight and all_partitions_ready %}
+  {% if next_match_ready_to_start and all_partitions_ready %}
   <form method="post" action="/events/{{ event.id }}/judge/{{ arena.id }}/start" style="margin-top:1rem;">
     <input type="hidden" name="partition" value="{{ selected_partition_id or '' }}">
     <button class="btn-success" style="width:100%; padding:1rem; font-size:1.05rem;">Start Match</button>
   </form>
-  {% elif not all_ready_to_fight %}
+  {% elif not next_match_ready_to_start %}
   <p class="muted" style="text-align:center; margin-top:1rem;">Waiting for every robot to reach ready to fight.</p>
   {% else %}
   <p class="muted" style="text-align:center; margin-top:1rem;">This robot is ready - waiting on {{ not_ready_partition_names|join(', ') }} to also be ready before the shared clock can start.</p>

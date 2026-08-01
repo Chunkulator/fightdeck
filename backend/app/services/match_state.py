@@ -186,6 +186,31 @@ READINESS_STATES = ["dns", "unknown", "ready_to_load", "loading_in", "loaded_in"
 CAPTAIN_READINESS_STATES = ("unknown", "ready_to_load")
 
 
+def fighting_participants(participants: list[MatchParticipant]) -> list[MatchParticipant]:
+    """Whoever's actually fighting in a match - everyone except robots marked dns. A dns robot
+    sits the match out entirely (see is_match_ready_to_start/begin_pre_match_countdown) rather
+    than needing to itself be ready_to_fight."""
+    return [p for p in participants if p.readiness != "dns"]
+
+
+def is_match_ready_to_start(match: Match, participants: list[MatchParticipant] | None = None) -> bool:
+    """Single source of truth for "can this match's pre-match countdown begin" - shared by
+    begin_pre_match_countdown itself, events._partition_readiness (the group-start gate for
+    every loaded partition at once), and the Load In panel's own Start Match button (via
+    judge_console passing this straight into the template instead of recomputing it in Jinja).
+    Before this was three independent copies of the same rule that could - and did - drift out
+    of sync with each other.
+
+    A rumble (see Match.match_type) goes by its own single cohort-wide rumble_readiness instead
+    of participants. A standard match needs at least two fighting (non-dns) participants, all
+    ready_to_fight - exactly one non-dns participant is the existing all-but-one-dns Forfeit
+    case (see the Load In panel), not a fight to start."""
+    if match.match_type == "rumble":
+        return match.rumble_readiness == RTF
+    fighting = fighting_participants(participants or [])
+    return len(fighting) >= 2 and all(p.readiness == RTF for p in fighting)
+
+
 async def set_captain_readiness(db: AsyncSession, match: Match, robot_id: str, readiness: str, user_id: str | None = None) -> Match:
     """The team captain's own control, on their Compete tab - can only move between unknown and
     ready_to_load, and only while the robot is currently in one of those two - a judge who's
@@ -237,30 +262,20 @@ async def set_all_readiness(db: AsyncSession, match: Match, readiness: str, user
 
 
 async def begin_pre_match_countdown(db: AsyncSession, match: Match, user_id: str | None = None, now: datetime | None = None) -> Match:
-    """The "3, 2, 1, fight" beat before the match clock actually starts. No-ops unless every
-    *fighting* participant is ready_to_fight (a rumble - see Match.match_type - has no
-    participants to check at all, so it goes by its own single cohort-wide rumble_readiness
-    instead). A robot marked dns doesn't count towards "every participant ready" and doesn't
-    need to itself be ready_to_fight - it's sitting out, not fighting - but there must be at
-    least two other participants actually fighting for that to make sense (exactly one
-    non-dns participant is the existing "everyone else forfeited" case, handled separately by
-    declare_end_condition/the Load In panel's Forfeit button, not by starting a fight nobody's
-    in). Ineligible competitors (failed weigh-in/inspection) are surfaced as a prominent warning
-    on the judge console, not a hard block here - a judge can still choose to start the fight
-    anyway (see docs/ARCHITECTURE.md #1).
+    """The "3, 2, 1, fight" beat before the match clock actually starts. No-ops unless
+    is_match_ready_to_start says so (see there for exactly what that requires - the same check
+    events._partition_readiness uses to gate the group-start action, and the Load In panel's
+    template uses to decide whether to show the Start Match button at all). Ineligible
+    competitors (failed weigh-in/inspection) are surfaced as a prominent warning on the judge
+    console, not a hard block here - a judge can still choose to start the fight anyway (see
+    docs/ARCHITECTURE.md #1).
 
     `now` lets a caller starting several matches at once (one per arena partition, see
     docs/ARCHITECTURE.md #18) pass the same timestamp to each, so their pre-match beats stay in
     lockstep instead of drifting apart by however long the loop takes to run."""
-    if match.match_type == "rumble":
-        if match.rumble_readiness != RTF:
-            return match
-        participants = []
-    else:
-        participants = await _load_participants(db, match.id)
-        fighting = [p for p in participants if p.readiness != "dns"]
-        if len(fighting) < 2 or not all(p.readiness == RTF for p in fighting):
-            return match
+    participants = [] if match.match_type == "rumble" else await _load_participants(db, match.id)
+    if not is_match_ready_to_start(match, participants):
+        return match
     now = now or datetime.utcnow()
     # A dns robot never fights - score it out right now, before the live view (and its
     # KO/Release/Tap Out controls) ever shows this match, rather than leaving it in limbo

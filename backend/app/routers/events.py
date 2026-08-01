@@ -466,17 +466,10 @@ async def _partition_readiness(db: AsyncSession, arena_id: str, partitions: list
         m = await _next_up_match_for_slot(db, arena_id, slot_id)
         if m:
             matches.append(m)
-            if m.match_type == "rumble":
-                # No participants at all to check (see Match.match_type) - its own single
-                # cohort-wide rumble_readiness stands in for "every participant ready".
-                is_ready = m.rumble_readiness == "ready_to_fight"
-            else:
-                # A robot marked dns sits this match out rather than needing to itself be
-                # ready_to_fight (see match_state.begin_pre_match_countdown) - "ready" only
-                # requires the ones actually fighting, and there must be at least two of them.
-                fighting = [p for p in m.participants if p.readiness != "dns"]
-                is_ready = len(fighting) >= 2 and all(p.readiness == "ready_to_fight" for p in fighting)
-            if not is_ready:
+            # See match_state.is_match_ready_to_start for exactly what "ready" means - the same
+            # check begin_pre_match_countdown itself uses, so this can't drift out of sync with
+            # what actually happens when the group-start action fires below.
+            if not match_state.is_match_ready_to_start(m, m.participants):
                 not_ready_names.append(slot_name)
     return (not not_ready_names, matches, not_ready_names)
 
@@ -594,6 +587,10 @@ async def judge_console(
     recent_matches, has_more_recent = await _recent_matches_for_arena(db, arena_id, recent_count)
     is_demo = await _is_demo_league(db, event.league_id)
     all_partitions_ready, _, not_ready_partition_names = await _partition_readiness(db, arena_id, partitions)
+    # Same check _partition_readiness/begin_pre_match_countdown use (see
+    # match_state.is_match_ready_to_start) - computed here rather than re-derived in the
+    # template, so there's exactly one place that knows what "ready to start" means.
+    next_match_ready_to_start = next_match is not None and match_state.is_match_ready_to_start(next_match, next_match.participants)
     return templates.TemplateResponse(
         request,
         "judge_queue.html",
@@ -608,6 +605,7 @@ async def judge_console(
             "live_match_clock_started_at_ms": live_match_clock_started_at_ms,
             "server_now_ms": _epoch_ms(datetime.utcnow()),
             "next_match": next_match,
+            "next_match_ready_to_start": next_match_ready_to_start,
             "upcoming_matches": upcoming_matches,
             "ineligible_robot_ids": ineligible_robot_ids,
             "readiness_labels": READINESS_LABELS,

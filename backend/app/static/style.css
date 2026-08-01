@@ -165,7 +165,13 @@ th { color: var(--muted); font-weight: 600; font-size: .85rem; text-transform: u
    neither name wraps. */
 .up-next-vs-stack { display: flex; flex-direction: column; align-items: center; gap: .2rem; flex-shrink: 0; }
 .up-next-vs { font-size: .8rem; }
-.up-next-body-multi { flex: 1; display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: .5rem; }
+/* One participant per line rather than a wrapping row of them - a flex-wrap row can't predict
+   which line a "vs" separator lands on once a participant block's own height varies (a plain
+   badge is short, but the edit-mode Winner/DSQ button pair - see .result-edit-slot - is much
+   taller), so on a narrow screen "vs" ends up floating wherever wrap happened to leave a gap
+   instead of sitting between the two blocks it separates. A column has no such ambiguity: "vs"
+   is just the next child, always directly between the two participants around it. */
+.up-next-body-multi { flex: 1; display: flex; flex-direction: column; align-items: center; gap: .4rem; }
 .up-next-multi-participant { display: flex; flex-direction: column; align-items: center; gap: .2rem; font-size: .95rem; font-weight: 700; }
 /* Recent Matches reuses the exact same matchup row (icon/name/vs layout, see matchup_row in
    judge_queue.html) as Up Next, just without the drag/click affordances - it's read-only, each
