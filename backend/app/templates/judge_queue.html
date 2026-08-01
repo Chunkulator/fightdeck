@@ -23,8 +23,13 @@
    preferred the other robot) gets no badge text, but still gets an invisible one of the same
    size (visibility:hidden, not a conditional empty string) so the winner's real badge doesn't
    pull that name up out of line with everyone else's - every row reserves the same badge-height
-   space whether or not it ends up filled. #}
-{% macro result_badge(p) %}{% if p.elimination_reason == 'knockout' %}<span class="badge badge-warn">Knocked Out</span>{% elif p.elimination_reason == 'tap_out' %}<span class="badge badge-warn">Tapped Out</span>{% elif p.elimination_reason == 'forfeit' %}<span class="badge badge-warn">Forfeited</span>{% elif p.result == 'win' %}<span class="badge badge-eligible">Winner</span>{% else %}<span class="badge" style="visibility:hidden;">&nbsp;</span>{% endif %}{% endmacro %}
+   space whether or not it ends up filled.
+
+   A still-pending survivor in an awaiting_decision match (see #6/#19 - a rumble has no
+   participants to reach this case at all) gets a small clickable "Winner?" button right in that
+   same slot instead of a plain badge - the judge's decision lives exactly where the resulting
+   Winner badge will end up once it's made, rather than a separate oversized button elsewhere. #}
+{% macro result_badge(p, m) %}{% if p.elimination_reason == 'knockout' %}<span class="badge badge-warn">Knocked Out</span>{% elif p.elimination_reason == 'tap_out' %}<span class="badge badge-warn">Tapped Out</span>{% elif p.elimination_reason == 'forfeit' %}<span class="badge badge-warn">Forfeited</span>{% elif p.result == 'win' %}<span class="badge badge-eligible">Winner</span>{% elif m.state == 'awaiting_decision' and p.result == 'unknown' %}<form method="post" action="/events/{{ event.id }}/judge/{{ arena.id }}/decision" style="display:inline;"><input type="hidden" name="match_id" value="{{ m.id }}"><input type="hidden" name="winner_robot_id" value="{{ p.robot.id }}"><button type="submit" class="btn-success" style="padding:.3rem .8rem; font-size:.85rem; border-radius:6px;">Winner?</button></form>{% else %}<span class="badge" style="visibility:hidden;">&nbsp;</span>{% endif %}{% endmacro %}
 
 {% macro matchup_row(m) %}{% if m.match_type == 'rumble' %}
 {# An open call, not a scheduled roster (see Match.match_type) - there's never a participant
@@ -35,7 +40,7 @@
   {% if m.participants[0].robot.photo_url %}<img class="up-next-thumb" src="{{ m.participants[0].robot.photo_url }}" alt="">{% endif %}
   <div class="up-next-name-stack">
     <span class="up-next-name">{{ robot_name(m.participants[0]) }}</span>
-    {{ result_badge(m.participants[0]) }}
+    {{ result_badge(m.participants[0], m) }}
   </div>
 </div>
 <div class="up-next-vs-stack">
@@ -45,7 +50,7 @@
 <div class="up-next-side up-next-side-right">
   <div class="up-next-name-stack">
     <span class="up-next-name">{{ robot_name(m.participants[-1]) }}</span>
-    {{ result_badge(m.participants[-1]) }}
+    {{ result_badge(m.participants[-1], m) }}
   </div>
   {% if m.participants[-1].robot.photo_url %}<img class="up-next-thumb" src="{{ m.participants[-1].robot.photo_url }}" alt="">{% endif %}
 </div>
@@ -57,7 +62,7 @@
   <div class="up-next-multi-participant">
     {% if p.robot.photo_url %}<img class="matchup-thumb" src="{{ p.robot.photo_url }}" alt="">{% endif %}
     <span class="up-next-name">{{ robot_name(p) }}</span>
-    {{ result_badge(p) }}
+    {{ result_badge(p, m) }}
   </div>
   {% if not loop.last %}<span class="muted up-next-vs">vs</span>{% endif %}
   {% endfor %}
@@ -90,13 +95,7 @@
     <button class="btn-success" style="width:100%">Mark Complete</button>
   </form>
   {% elif m.state == 'awaiting_decision' %}
-  {% set survivors = m.participants|selectattr('result', 'equalto', 'unknown')|list %}
-  <p class="muted" style="font-size:.8rem; margin:.2rem 0 .4rem; text-align:center;">Time expired with no clear finish — enter the result whenever you're ready.</p>
-  <div class="btn-grid" style="margin-bottom:.75rem;">
-    {% for p in survivors %}
-    <form method="post" action="/events/{{ event.id }}/judge/{{ arena.id }}/decision"><input type="hidden" name="match_id" value="{{ m.id }}"><input type="hidden" name="winner_robot_id" value="{{ p.robot.id }}"><button class="btn-success" style="width:100%">Winner: {{ p.robot.name }}</button></form>
-    {% endfor %}
-  </div>
+  <p class="muted" style="font-size:.8rem; margin:.2rem 0 .75rem; text-align:center;">Time expired with no clear finish — tap "Winner?" above to enter the result.</p>
   {% endif %}
   {% endfor %}
 </div>

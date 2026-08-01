@@ -68,19 +68,22 @@
   </form>
 </div>
 {% elif match and match.state == 'awaiting_decision' %}
-<div style="margin-top:1rem;">
-  <div class="matchup">{% for p in match.participants %}{{ p.robot.name }}{% if p.result == 'eliminated' %} <span class="muted">(counted out)</span>{% endif %}{% if not loop.last %} <span class="muted">vs</span> {% endif %}{% endfor %}</div>
-  <p class="muted" style="text-align:center; font-size:.85rem;">This partition's fight is over - enter the result whenever you're ready.</p>
-  {% set survivors = match.participants|selectattr('result', 'equalto', 'unknown')|list %}
-  <div class="btn-grid">
-    {% for p in survivors %}
-    <form method="post" action="/events/{{ event.id }}/judge/{{ arena.id }}/decision">
+<div style="margin-top:1rem; text-align:center;">
+  <div class="matchup">
+    {% for p in match.participants %}
+    {{ p.robot.name }}
+    {% if p.result == 'eliminated' %}<span class="muted" style="font-size:.8rem;">(counted out)</span>
+    {% elif p.result == 'unknown' %}
+    <form method="post" action="/events/{{ event.id }}/judge/{{ arena.id }}/decision" style="display:inline;">
       <input type="hidden" name="match_id" value="{{ match.id }}">
       <input type="hidden" name="winner_robot_id" value="{{ p.robot.id }}">
-      <button class="btn-success" style="width:100%">Winner: {{ p.robot.name }}</button>
+      <button type="submit" class="btn-success" style="padding:.3rem .8rem; font-size:.85rem; border-radius:6px;">Winner?</button>
     </form>
+    {% endif %}
+    {% if not loop.last %} <span class="muted">vs</span> {% endif %}
     {% endfor %}
   </div>
+  <p class="muted" style="font-size:.85rem; margin-top:.5rem;">This partition's fight is over - tap "Winner?" to enter the result.</p>
 </div>
 {% elif match and match.state == 'complete' and match.match_type == 'rumble' %}
 <div style="margin-top:1rem; text-align:center;">

@@ -20,7 +20,7 @@
     </p>
 
     {% if arena_match.state == 'countdown' %}
-      <div id="prematch-countdown" class="clock" data-remaining="{{ countdown_remaining if countdown_remaining is not none else 0 }}" style="text-align:center; font-size:6rem;">{{ countdown_remaining if countdown_remaining is not none else 'FIGHT!' }}</div>
+      <div id="prematch-countdown" class="clock" data-remaining="{{ countdown_remaining if countdown_remaining is not none else 0 }}">{{ countdown_remaining if countdown_remaining is not none else 'FIGHT!' }}</div>
       <form id="prematch-confirm-form" method="post" action="/events/{{ event.id }}/judge/{{ arena.id }}/start/confirm" style="display:none">
         <input type="hidden" name="partition" value="{{ selected_partition_id or '' }}">
       </form>
