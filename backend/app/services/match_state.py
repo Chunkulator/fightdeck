@@ -261,6 +261,18 @@ async def set_all_readiness(db: AsyncSession, match: Match, readiness: str, user
     return match
 
 
+async def update_ruleset_snapshot(db: AsyncSession, match: Match, config: dict, user_id: str | None = None) -> Match:
+    """The judge's per-match rules override (see events.py's match-config routes) - replaces
+    ruleset_snapshot wholesale rather than merging, since the editor always submits every field
+    it knows about. No broadcast: this only ever runs while the match is still scheduled/loading
+    (the route guards that), so there's no live clock/phase bar anyone's watching yet - the new
+    values simply take effect the next time this match actually starts."""
+    match.ruleset_snapshot = config
+    await log_event(db, match, "ruleset_edited", user_id=user_id)
+    await db.commit()
+    return match
+
+
 async def begin_pre_match_countdown(db: AsyncSession, match: Match, user_id: str | None = None, now: datetime | None = None) -> Match:
     """The "3, 2, 1, fight" beat before the match clock actually starts. No-ops unless
     is_match_ready_to_start says so (see there for exactly what that requires - the same check

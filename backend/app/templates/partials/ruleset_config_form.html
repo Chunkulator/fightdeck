@@ -1,0 +1,103 @@
+{# Reusable rules editor - deliberately has no idea what it's editing (a match, and later a
+   stage or weight class) or where the values came from; the caller supplies `config` (already
+   defaulted, see _ruleset_config_with_defaults in events.py), `is_rumble`, `form_action` and
+   `cancel_url`. Each phase's `obstacles` dict is carried through as an opaque hidden field
+   (phase_obstacles, JSON-encoded) rather than exposed as its own UI - nothing in the app reads
+   per-phase obstacle flags yet, so there's nothing meaningful to edit there today. #}
+<form method="post" action="{{ form_action }}">
+  <input type="hidden" name="match_id" value="{{ match.id }}">
+
+  <div class="card" style="margin-bottom:1rem;">
+    <h3 style="margin-top:0;">Phases</h3>
+    <p class="muted" style="font-size:.85rem; margin-top:-.5rem;">Total match length is the sum of every phase's duration. At least one phase is required.</p>
+    <div id="phase-rows" style="display:flex; flex-direction:column; gap:.5rem;">
+      {% for phase in config.phases %}
+      <div class="phase-row" style="display:flex; align-items:center; gap:.5rem;">
+        <input type="text" name="phase_name" value="{{ phase.name }}" placeholder="Phase name" style="flex:1; min-width:0;">
+        <input type="number" name="phase_duration_seconds" value="{{ phase.duration_seconds }}" min="1" style="width:5.5rem;">
+        <span class="muted" style="font-size:.85rem;">sec</span>
+        <input type="hidden" name="phase_obstacles" value='{{ (phase.obstacles or {}) | tojson }}'>
+        <button type="button" class="btn-outline" style="padding:.4rem .6rem;" onclick="movePhaseRow(this, -1)" aria-label="Move phase up">&uarr;</button>
+        <button type="button" class="btn-outline" style="padding:.4rem .6rem;" onclick="movePhaseRow(this, 1)" aria-label="Move phase down">&darr;</button>
+        <button type="button" class="btn-danger phase-remove-btn" style="padding:.4rem .6rem;" onclick="removePhaseRow(this)" aria-label="Remove phase">&#10005;</button>
+      </div>
+      {% endfor %}
+    </div>
+    <button type="button" class="btn-outline" style="margin-top:.75rem;" onclick="addPhaseRow()">Add phase</button>
+  </div>
+
+  {% if not is_rumble %}
+  <div class="card" style="margin-bottom:1rem;">
+    <h3 style="margin-top:0;">Timers</h3>
+    <label style="display:block; margin-bottom:.75rem;">
+      <span class="muted" style="display:block; font-size:.85rem; margin-bottom:.25rem;">KO countdown (seconds)</span>
+      <input type="number" name="ko_countdown_seconds" value="{{ config.ko_countdown_seconds }}" min="1" style="width:6rem;">
+    </label>
+    <label style="display:block; margin-bottom:.75rem;">
+      <span class="muted" style="display:block; font-size:.85rem; margin-bottom:.25rem;">Release/pin timer (seconds - 0 disables it)</span>
+      <input type="number" name="release_timer_seconds" value="{{ config.release_timer_seconds }}" min="0" style="width:6rem;">
+    </label>
+    <label style="display:flex; align-items:center; gap:.6rem; cursor:pointer;">
+      <input type="checkbox" name="tap_out_enabled" value="true" style="width:1.15rem; height:1.15rem; accent-color:var(--blue);" {{ 'checked' if config.tap_out_enabled }}>
+      Tap Out enabled
+    </label>
+  </div>
+  {% endif %}
+
+  <div class="card" style="margin-bottom:1rem;">
+    <h3 style="margin-top:0;">Pre-match countdown</h3>
+    <label style="display:block;">
+      <span class="muted" style="display:block; font-size:.85rem; margin-bottom:.25rem;">"3, 2, 1, fight" countdown (seconds)</span>
+      <input type="number" name="pre_match_countdown_seconds" value="{{ config.pre_match_countdown_seconds }}" min="0" style="width:6rem;">
+    </label>
+  </div>
+
+  <div style="display:flex; gap:.5rem;">
+    <button type="submit" class="btn-success">Save</button>
+    <a href="{{ cancel_url }}" class="btn-outline" style="display:inline-flex; align-items:center; padding:.6rem 1rem; border-radius:8px; text-decoration:none;">Cancel</a>
+  </div>
+</form>
+
+<template id="phase-row-template">
+  <div class="phase-row" style="display:flex; align-items:center; gap:.5rem;">
+    <input type="text" name="phase_name" value="" placeholder="Phase name" style="flex:1; min-width:0;">
+    <input type="number" name="phase_duration_seconds" value="60" min="1" style="width:5.5rem;">
+    <span class="muted" style="font-size:.85rem;">sec</span>
+    <input type="hidden" name="phase_obstacles" value="{}">
+    <button type="button" class="btn-outline" style="padding:.4rem .6rem;" onclick="movePhaseRow(this, -1)" aria-label="Move phase up">&uarr;</button>
+    <button type="button" class="btn-outline" style="padding:.4rem .6rem;" onclick="movePhaseRow(this, 1)" aria-label="Move phase down">&darr;</button>
+    <button type="button" class="btn-danger phase-remove-btn" style="padding:.4rem .6rem;" onclick="removePhaseRow(this)" aria-label="Remove phase">&#10005;</button>
+  </div>
+</template>
+
+<script>
+// Exactly one invariant to maintain client-side: at least one phase row always exists (the
+// server also falls back to a single default phase if a POST somehow arrives with none, but
+// the Remove button hides itself here first so a judge never sees it as an option).
+function updatePhaseRowControls() {
+  const rows = document.querySelectorAll("#phase-rows .phase-row");
+  rows.forEach((row) => {
+    const removeBtn = row.querySelector(".phase-remove-btn");
+    removeBtn.style.visibility = rows.length > 1 ? "visible" : "hidden";
+  });
+}
+function addPhaseRow() {
+  const template = document.getElementById("phase-row-template");
+  document.getElementById("phase-rows").appendChild(template.content.cloneNode(true));
+  updatePhaseRowControls();
+}
+function removePhaseRow(btn) {
+  const rows = document.querySelectorAll("#phase-rows .phase-row");
+  if (rows.length <= 1) return;
+  btn.closest(".phase-row").remove();
+  updatePhaseRowControls();
+}
+function movePhaseRow(btn, direction) {
+  const row = btn.closest(".phase-row");
+  const sibling = direction < 0 ? row.previousElementSibling : row.nextElementSibling;
+  if (!sibling) return;
+  if (direction < 0) row.parentElement.insertBefore(row, sibling);
+  else row.parentElement.insertBefore(sibling, row);
+}
+updatePhaseRowControls();
+</script>

@@ -46,11 +46,13 @@
     </form>
     {% endif %}
     {% set release_remaining = release_remaining_by_robot.get(p.robot_id) %}
+    {% if match.ruleset_snapshot.get('release_timer_seconds', 10) > 0 %}
     <form method="post" action="/events/{{ event.id }}/judge/{{ arena.id }}/countdown/release">
       <input type="hidden" name="robot_id" value="{{ p.robot.id }}">
       <input type="hidden" name="partition" value="{{ selected_partition_id or '' }}">
       <button {{ controls_disabled }} class="{{ 'btn-danger' if release_remaining is not none else 'btn-outline' }}" style="width:100%">{% if release_remaining is not none %}Release in <span class="release-suffix" data-remaining="{{ release_remaining }}">{{ release_remaining }}</span>{% else %}Release Timer{% endif %}</button>
     </form>
+    {% endif %}
     {% if 'tap_out' in match.ruleset_snapshot.get('end_conditions', []) %}
     <form method="post" action="/events/{{ event.id }}/judge/{{ arena.id }}/declare">
       <input type="hidden" name="condition" value="tap_out">

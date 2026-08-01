@@ -5,6 +5,7 @@ View tab), but which other tabs are visible depends on the viewer's league-wide 
 whether any of their teams have a robot entered here (-> Compete). See
 docs/ARCHITECTURE.md #4 and #14.
 """
+import json
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, File, Form, Request, UploadFile
@@ -694,6 +695,128 @@ async def action_delay_match(
         for i, m in enumerate(reordered):
             m.queue_position = i
         await db.commit()
+    return RedirectResponse(url=f"/events/{event_id}/judge/{arena_id}", status_code=303)
+
+
+DEFAULT_KO_COUNTDOWN_SECONDS = 10
+DEFAULT_RELEASE_TIMER_SECONDS = 10
+DEFAULT_PRE_MATCH_COUNTDOWN_SECONDS = 4
+DEFAULT_PHASE_DURATION_SECONDS = 180
+DEFAULT_END_CONDITIONS = ["knockout", "double_knockout", "forfeit", "tap_out", "judges_decision"]
+
+
+def _ruleset_config_with_defaults(snapshot: dict) -> dict:
+    """Fills in the match-config editor's defaults for whatever a given match's ruleset_snapshot
+    is missing - a freshly-scheduled match (or one seeded before a field existed) won't
+    necessarily have every key the editor now expects. At least one phase is always present -
+    see match_config.html/ruleset_config_form.html, which enforce that invariant client-side too
+    (the "Remove" control is unavailable on the last remaining phase)."""
+    phases = snapshot.get("phases") or [{"name": "Main phase", "duration_seconds": DEFAULT_PHASE_DURATION_SECONDS, "obstacles": {}}]
+    end_conditions = snapshot.get("end_conditions") or DEFAULT_END_CONDITIONS
+    return {
+        "phases": phases,
+        "ko_countdown_seconds": snapshot.get("ko_countdown_seconds", DEFAULT_KO_COUNTDOWN_SECONDS),
+        "release_timer_seconds": snapshot.get("release_timer_seconds", DEFAULT_RELEASE_TIMER_SECONDS),
+        "pre_match_countdown_seconds": snapshot.get("pre_match_countdown_seconds", DEFAULT_PRE_MATCH_COUNTDOWN_SECONDS),
+        "tap_out_enabled": "tap_out" in end_conditions,
+    }
+
+
+@router.get("/{event_id}/judge/{arena_id}/match-config")
+async def match_config_form(
+    request: Request, event_id: str, arena_id: str, match_id: str,
+    user: User = Depends(require_user), db: AsyncSession = Depends(get_db),
+):
+    """The judge's per-match rules override, reachable from the Load In panel's "Match Rules"
+    button - only while the match hasn't started yet (see match_state.update_ruleset_snapshot's
+    docstring for why). Renders ruleset_config_form.html, the same reusable form a future
+    weight-class/stage-level editor will also include - this route's only job is handing
+    match_config.html the current snapshot (defaults filled in) and where to POST it back to."""
+    event = await db.get(Event, event_id)
+    arena = await db.get(Arena, arena_id)
+    ctx = await _viewer_context(db, user, event)
+    if not ctx["is_judge"]:
+        return RedirectResponse(url=f"/events/{event_id}?error=not_authorized")
+    result = await db.execute(
+        select(Match)
+        .where(Match.id == match_id, Match.arena_id == arena_id)
+        .options(selectinload(Match.participants).selectinload(MatchParticipant.robot))
+    )
+    match = result.scalar_one_or_none()
+    if not match or match.state not in QUEUED_STATES:
+        return RedirectResponse(url=f"/events/{event_id}/judge/{arena_id}", status_code=303)
+    return templates.TemplateResponse(
+        request,
+        "match_config.html",
+        {
+            "user": user,
+            "event": event,
+            "arena": arena,
+            "match": match,
+            "config": _ruleset_config_with_defaults(match.ruleset_snapshot),
+            "is_rumble": match.match_type == "rumble",
+            **ctx,
+        },
+    )
+
+
+@router.post("/{event_id}/judge/{arena_id}/match-config")
+async def action_match_config_save(
+    event_id: str, arena_id: str, match_id: str = Form(...),
+    phase_name: list[str] = Form(default=[]),
+    phase_duration_seconds: list[str] = Form(default=[]),
+    phase_obstacles: list[str] = Form(default=[]),
+    ko_countdown_seconds: str | None = Form(None),
+    release_timer_seconds: str | None = Form(None),
+    pre_match_countdown_seconds: str = Form(...),
+    tap_out_enabled: bool = Form(False),
+    user: User = Depends(require_user), db: AsyncSession = Depends(get_db),
+):
+    """Saves the judge's per-match rules override onto ruleset_snapshot (see
+    match_state.update_ruleset_snapshot). ko_countdown_seconds/release_timer_seconds are optional
+    because ruleset_config_form.html doesn't render those inputs at all for a rumble match - in
+    that case the match's existing values are carried forward unchanged (they're inert for a
+    rumble either way - see docs/ARCHITECTURE.md #19)."""
+    match = await db.get(Match, match_id)
+    if not match or match.arena_id != arena_id or match.state not in QUEUED_STATES:
+        return RedirectResponse(url=f"/events/{event_id}/judge/{arena_id}", status_code=303)
+
+    def clamp_int(raw: str | None, minimum: int, default: int) -> int:
+        if raw is None:
+            return default
+        try:
+            return max(minimum, int(raw))
+        except ValueError:
+            return default
+
+    phases = []
+    for name, duration, obstacles_json in zip(phase_name, phase_duration_seconds, phase_obstacles):
+        try:
+            obstacles = json.loads(obstacles_json)
+        except (TypeError, ValueError):
+            obstacles = {}
+        phases.append({
+            "name": name.strip() or "Phase",
+            "duration_seconds": clamp_int(duration, 1, DEFAULT_PHASE_DURATION_SECONDS),
+            "obstacles": obstacles if isinstance(obstacles, dict) else {},
+        })
+    if not phases:
+        phases = [{"name": "Main phase", "duration_seconds": DEFAULT_PHASE_DURATION_SECONDS, "obstacles": {}}]
+
+    end_conditions = ["knockout", "double_knockout", "forfeit", "judges_decision"]
+    if tap_out_enabled:
+        end_conditions.append("tap_out")
+
+    config = {
+        "phases": phases,
+        "ko_countdown_seconds": clamp_int(ko_countdown_seconds, 1, match.ruleset_snapshot.get("ko_countdown_seconds", DEFAULT_KO_COUNTDOWN_SECONDS)),
+        "release_timer_seconds": clamp_int(release_timer_seconds, 0, match.ruleset_snapshot.get("release_timer_seconds", DEFAULT_RELEASE_TIMER_SECONDS)),
+        "pre_match_countdown_seconds": clamp_int(pre_match_countdown_seconds, 0, DEFAULT_PRE_MATCH_COUNTDOWN_SECONDS),
+        "end_conditions": end_conditions,
+        "judges_decision_mode": match.ruleset_snapshot.get("judges_decision_mode", "informal"),
+        "crowd_vote_authoritative": match.ruleset_snapshot.get("crowd_vote_authoritative", False),
+    }
+    await match_state.update_ruleset_snapshot(db, match, config, user.id)
     return RedirectResponse(url=f"/events/{event_id}/judge/{arena_id}", status_code=303)
 
 

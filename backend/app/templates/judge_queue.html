@@ -169,12 +169,15 @@
   {{ partition_tabs() }}
   <div style="display:flex; justify-content:space-between; align-items:center;">
     <h3 style="margin:0">Load In</h3>
-    {% if upcoming_matches %}
-    <form method="post" action="/events/{{ event.id }}/judge/{{ arena.id }}/delay">
-      <input type="hidden" name="partition" value="{{ selected_partition_id or '' }}">
-      <button type="submit" class="btn-outline" style="padding:.3rem .6rem; font-size:.85rem;">Delay</button>
-    </form>
-    {% endif %}
+    <div style="display:flex; gap:.5rem;">
+      <a href="/events/{{ event.id }}/judge/{{ arena.id }}/match-config?match_id={{ next_match.id }}" class="btn-outline" style="display:inline-flex; align-items:center; padding:.3rem .6rem; font-size:.85rem; border-radius:8px; text-decoration:none;">Match Rules</a>
+      {% if upcoming_matches %}
+      <form method="post" action="/events/{{ event.id }}/judge/{{ arena.id }}/delay">
+        <input type="hidden" name="partition" value="{{ selected_partition_id or '' }}">
+        <button type="submit" class="btn-outline" style="padding:.3rem .6rem; font-size:.85rem;">Delay</button>
+      </form>
+      {% endif %}
+    </div>
   </div>
   {% if next_match.match_type == 'rumble' %}
   {# An open call, not a scheduled roster (see Match.match_type) - no participants to show at
