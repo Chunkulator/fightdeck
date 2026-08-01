@@ -41,6 +41,12 @@ from app.models import (
 
 DEMO_TTL = timedelta(hours=2)
 
+# Marks a throwaway User created for an anonymous visitor (see _create_judge_session) - never set
+# on a real account, so sweep_expired_sessions can use it to find every demo user safe to delete,
+# regardless of which DemoSession (there can be several over one throwaway user's history - see
+# that function's docstring) originally created them.
+DEMO_USER_PERSONA_NOTE = "Auto-created for a try-it-out session"
+
 # Matches the real default ruleset (see seed.py's RULESET_CONFIG) so the demo behaves like an
 # actual match rather than a sped-up preview - plus a two-phase example (screws stay on
 # throughout, the pit opens partway through) to exercise the judge console's phase bar (see
@@ -143,7 +149,7 @@ async def _create_judge_session(db: AsyncSession, owner_user_id: str | None) -> 
     there's no real one to use."""
     demo_user_id = None
     if owner_user_id is None:
-        demo_user = User(display_name="Demo Judge", persona_note="Auto-created for a try-it-out session")
+        demo_user = User(display_name="Demo Judge", persona_note=DEMO_USER_PERSONA_NOTE)
         db.add(demo_user)
         await db.flush()
         demo_user_id = demo_user.id
@@ -180,11 +186,19 @@ async def reset_judge_session(db: AsyncSession, session: DemoSession) -> None:
 async def get_session_for_acting_user(db: AsyncSession, user_id: str) -> DemoSession | None:
     """The session this particular user_id is currently acting for, if any - used by the Reset
     button, which only knows "whoever the request's own cookie identifies" (that's the real
-    user themselves if they're logged in, or the throwaway demo_user_id if not)."""
+    user themselves if they're logged in, or the throwaway demo_user_id if not).
+
+    More than one row can legitimately match: a demo user's login cookie outlives their 2-hour
+    DemoSession (see app.routers.demo), so a returning anonymous visitor gets a *new* session
+    under the same demo_user_id (this time as owner_user_id) rather than resuming the old
+    (expired, but not yet swept) one - picks the most recently created match rather than crashing
+    on a single-row assumption that doesn't hold here."""
     result = await db.execute(
-        select(DemoSession).where(or_(DemoSession.owner_user_id == user_id, DemoSession.demo_user_id == user_id))
+        select(DemoSession)
+        .where(or_(DemoSession.owner_user_id == user_id, DemoSession.demo_user_id == user_id))
+        .order_by(DemoSession.created_at.desc())
     )
-    return result.scalar_one_or_none()
+    return result.scalars().first()
 
 
 async def get_arena_for_session(db: AsyncSession, session: DemoSession) -> tuple[str, str] | None:
@@ -374,8 +388,24 @@ async def _delete_league_tree(db: AsyncSession, league_id: str) -> None:
 
 
 async def sweep_expired_sessions(db: AsyncSession) -> int:
-    """Deletes every expired DemoSession along with its league tree and throwaway demo User.
-    Returns how many were swept, purely for the caller's log line."""
+    """Deletes every expired DemoSession along with its league tree, then any throwaway demo User
+    left with nothing referencing it anymore. Returns how many sessions were swept, purely for
+    the caller's log line.
+
+    A demo user's login cookie outlives their 2-hour DemoSession (see app.routers.demo) - a
+    returning anonymous visitor whose session already expired gets a *new* DemoSession under the
+    same demo_user_id (as owner_user_id this time, since by then their cookie already identifies
+    a "real" user to get_current_user), so one throwaway user can end up owning several sessions
+    over their history. Deleting a demo user's row used to happen straight after deleting *the*
+    session that originally created them - if any of their other sessions' leagues still had a
+    LeagueStaff row for that same user (very possible - each session grants LeagueStaff on its
+    own new league), that delete violated a foreign key and aborted this entire sweep, silently
+    leaving every expired session (not just the affected one) unswept forever, since the next
+    sweep would hit the exact same violation again. Deleting every expired session's league tree
+    first, then only deleting a demo user once no DemoSession anywhere (swept or still active)
+    references them anymore, avoids that ordering trap - matched by persona_note rather than by
+    which session created them, so this catches a demo user regardless of how many sessions
+    they've had, and can never touch a genuine account (which never has this persona_note)."""
     result = await db.execute(select(DemoSession).where(DemoSession.expires_at <= datetime.utcnow()))
     sessions = list(result.scalars().all())
     for session in sessions:
@@ -384,7 +414,16 @@ async def sweep_expired_sessions(db: AsyncSession) -> int:
         if league_id:
             await _delete_league_tree(db, league_id)
         await db.execute(delete(DemoSession).where(DemoSession.id == session.id))
-        if session.demo_user_id:
-            await db.execute(delete(User).where(User.id == session.demo_user_id))
+
+    demo_user_ids = await db.execute(select(User.id).where(User.persona_note == DEMO_USER_PERSONA_NOTE))
+    for user_id in demo_user_ids.scalars().all():
+        still_referenced = await db.execute(
+            select(DemoSession.id)
+            .where(or_(DemoSession.owner_user_id == user_id, DemoSession.demo_user_id == user_id))
+            .limit(1)
+        )
+        if still_referenced.scalar_one_or_none() is None:
+            await db.execute(delete(User).where(User.id == user_id))
+
     await db.commit()
     return len(sessions)
