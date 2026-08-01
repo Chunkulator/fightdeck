@@ -490,20 +490,32 @@ async def _awaiting_decision_matches_for_arena(db: AsyncSession, arena_id: str) 
         select(Match)
         .where(Match.arena_id == arena_id, Match.state == "awaiting_decision")
         .options(selectinload(Match.participants).selectinload(MatchParticipant.robot))
-        .order_by(Match.queue_position)
+        .order_by(Match.queue_position.desc())
     )
     return list(result.scalars().all())
 
 
-async def _last_completed_match_for_arena(db: AsyncSession, arena_id: str) -> Match | None:
+RECENT_MATCHES_PAGE_SIZE = 5
+
+
+async def _recent_matches_for_arena(db: AsyncSession, arena_id: str, completed_limit: int) -> tuple[list[Match], bool]:
+    """The queue view's Recent Matches panel: every match still awaiting a decision (always
+    shown in full - there's no reasonable "too many pending decisions to display" case, a judge
+    needs to see all of them) plus the `completed_limit` most recently completed matches, newest
+    first. Returns (combined list, has_more) - has_more drives whether the "Earlier matches"
+    button renders at all, fetching one extra completed row to answer that without a separate
+    count query."""
+    awaiting = await _awaiting_decision_matches_for_arena(db, arena_id)
     result = await db.execute(
         select(Match)
         .where(Match.arena_id == arena_id, Match.state == "complete")
         .options(selectinload(Match.participants).selectinload(MatchParticipant.robot))
         .order_by(Match.completed_at.desc())
-        .limit(1)
+        .limit(completed_limit + 1)
     )
-    return result.scalars().first()
+    completed = list(result.scalars().all())
+    has_more = len(completed) > completed_limit
+    return awaiting + completed[:completed_limit], has_more
 
 
 @router.get("/{event_id}/judge")
@@ -531,16 +543,19 @@ async def _ineligible_robot_ids_for_matches(db: AsyncSession, matches: list[Matc
 
 @router.get("/{event_id}/judge/{arena_id}")
 async def judge_console(
-    request: Request, event_id: str, arena_id: str, partition: str | None = None,
+    request: Request, event_id: str, arena_id: str, partition: str | None = None, recent_count: int = RECENT_MATCHES_PAGE_SIZE,
     user: User = Depends(require_user), db: AsyncSession = Depends(get_db),
 ):
-    """Queue view: awaiting-decision matches, then one tile that's either the currently-live
-    match (click through to the live view) or the next match to load in (ready up and start),
-    then the rest of the queue - draggable to reorder, and clickable to load in directly.
+    """Queue view: Recent Matches (anything awaiting a decision, plus the last `recent_count`
+    completed matches - see _recent_matches_for_arena), then one tile that's either the
+    currently-live match (click through to the live view) or the next match to load in (ready up
+    and start), then the rest of the queue - draggable to reorder, and clickable to load in
+    directly.
 
     Everything below is scoped to `partition` - one specific arena partition's slot, or the
     whole arena for the common case of an unpartitioned one (see docs/ARCHITECTURE.md #18). The
-    partition-switch buttons only render once an arena has more than one."""
+    partition-switch buttons only render once an arena has more than one. `recent_count` is
+    independent of partition - Recent Matches is arena-wide, not scoped to one partition slot."""
     event = await db.get(Event, event_id)
     ctx = await _viewer_context(db, user, event)
     if not ctx["is_judge"]:
@@ -558,8 +573,7 @@ async def judge_console(
     ineligible_robot_ids = await _ineligible_robot_ids_for_matches(
         db, ([next_match] if next_match else []) + upcoming_matches
     )
-    awaiting_matches = await _awaiting_decision_matches_for_arena(db, arena_id)
-    last_match = await _last_completed_match_for_arena(db, arena_id)
+    recent_matches, has_more_recent = await _recent_matches_for_arena(db, arena_id, recent_count)
     is_demo = await _is_demo_league(db, event.league_id)
     all_partitions_ready, _, not_ready_partition_names = await _partition_readiness(db, arena_id, partitions)
     return templates.TemplateResponse(
@@ -579,8 +593,10 @@ async def judge_console(
             "upcoming_matches": upcoming_matches,
             "ineligible_robot_ids": ineligible_robot_ids,
             "readiness_labels": READINESS_LABELS,
-            "awaiting_matches": awaiting_matches,
-            "last_match": last_match,
+            "recent_matches": recent_matches,
+            "has_more_recent": has_more_recent,
+            "recent_count": recent_count,
+            "recent_page_size": RECENT_MATCHES_PAGE_SIZE,
             "is_demo": is_demo,
             "all_partitions_ready": all_partitions_ready,
             "not_ready_partition_names": not_ready_partition_names,
