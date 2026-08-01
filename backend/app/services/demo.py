@@ -224,7 +224,7 @@ async def _seed_judge_fixture(db: AsyncSession, session: DemoSession, acting_use
     db.add(league)
     await db.flush()
 
-    db.add(LeagueStaff(league_id=league.id, user_id=acting_user_id, capabilities=["judge"]))
+    db.add(LeagueStaff(league_id=league.id, user_id=acting_user_id, capabilities=["judge", "scrutineer"]))
 
     event = Event(
         id=await generate_unique_short_id(db, Event),

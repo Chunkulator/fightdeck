@@ -105,7 +105,7 @@ th { color: var(--muted); font-weight: 600; font-size: .85rem; text-transform: u
    digit) so starting/stopping a count never changes the button's own size - only its content
    re-centers within a height that was already reserved. */
 .robot-column button {
-  padding: .6rem; font-size: .95rem; min-height: 3.85rem; width: 100%;
+  padding: .6rem; font-size: .95rem; min-height: 4.3rem; width: 100%;
   display: flex; flex-direction: column; align-items: center; justify-content: center; gap: .3rem;
 }
 .countdown-suffix, .release-suffix { font-size: 1.7rem; font-weight: 800; font-variant-numeric: tabular-nums; line-height: 1; }
