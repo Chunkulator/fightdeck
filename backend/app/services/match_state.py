@@ -1,7 +1,11 @@
 """
 Match state machine.
 
-scheduled -> loading -> [countdown] -> active <-> paused(unstick|safety) -> awaiting_decision -> complete
+scheduled -> loading -> [countdown] -> active <-> [countdown] <-> paused(unstick|safety) -> awaiting_decision -> complete
+
+Resuming from paused passes back through the same "3, 2, 1, fight" countdown beat as the
+initial start (begin_resume_countdown, see below) before landing on active again - not a direct
+paused -> active jump.
 
 Key design point from docs/ARCHITECTURE.md #6: the arena is freed to load the next match as
 soon as the fight itself ends (awaiting_decision), independent of whether the judges' decision
@@ -284,7 +288,8 @@ async def start_timer(db: AsyncSession, match: Match, user_id: str | None = None
 async def pause_timer(db: AsyncSession, match: Match, reason: str, user_id: str | None = None) -> Match:
     """Freezes the main clock - and, since match_elapsed_seconds is derived from it, freezes any
     running KO countdown or release timers right along with it (see module docstring). Nothing
-    about them needs to be touched here; they just naturally hold steady until resume_timer."""
+    about them needs to be touched here; they just naturally hold steady until the match clock
+    actually starts ticking again (see begin_resume_countdown/start_timer)."""
     match.clock_seconds_remaining = current_clock_seconds(match)
     match.state = "paused"
     match.pause_reason = reason
@@ -294,11 +299,21 @@ async def pause_timer(db: AsyncSession, match: Match, reason: str, user_id: str 
     return match
 
 
-async def resume_timer(db: AsyncSession, match: Match, user_id: str | None = None, now: datetime | None = None) -> Match:
-    match.state = "active"
-    match.clock_started_at = now or datetime.utcnow()
-    match.pause_reason = None
-    await log_event(db, match, "match_resumed", user_id=user_id)
+async def begin_resume_countdown(db: AsyncSession, match: Match, user_id: str | None = None, now: datetime | None = None) -> Match:
+    """Resuming from paused runs through the same "3, 2, 1, fight" beat as an initial start (see
+    begin_pre_match_countdown) before the clock actually ticks again, instead of picking straight
+    back up - no readiness check needed here, unlike the initial start, since the match is
+    already underway and just paused. start_timer (via action_start_confirm, triggered the same
+    way as an initial start once the beat's own window elapses) already resumes correctly on its
+    own: clock_seconds_remaining is still whatever pause_timer left it at, so re-anchoring
+    clock_started_at to `now` there picks the clock back up from that same remaining time rather
+    than resetting it to the full match duration."""
+    duration = match.ruleset_snapshot.get("pre_match_countdown_seconds", 4)
+    match.state = "countdown"
+    match.active_countdown_kind = "pre_match"
+    match.active_countdown_started_at = now or datetime.utcnow()
+    match.active_countdown_seconds = duration
+    await log_event(db, match, "resume_countdown_started", data={"duration_seconds": duration}, user_id=user_id)
     await db.commit()
     await _broadcast_match(db, match)
     return match

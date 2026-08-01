@@ -932,15 +932,17 @@ async def action_resume(
     event_id: str, arena_id: str, partition: str | None = Form(None),
     user: User = Depends(require_user), db: AsyncSession = Depends(get_db),
 ):
-    """Shared-clock group action, mirroring action_pause - resumes every still-paused partition
+    """Shared-clock group action, mirroring action_pause - begins the same "3, 2, 1, fight" beat
+    as an initial start (see match_state.begin_resume_countdown) for every still-paused partition
     match at once (a partition whose match already moved on to awaiting_decision, e.g. after an
     early Judge's Decision while everyone else was paused, is naturally excluded - it's no longer
-    in state 'paused')."""
+    in state 'paused'). The clock only actually starts ticking again once that beat's own window
+    elapses, via the exact same action_start_confirm/start_timer path an initial start uses."""
     partitions = await _arena_partitions(db, arena_id)
     selected_partition_id = _resolve_partition_id(partitions, partition)
     now = datetime.utcnow()
     for m in await _matches_in_states_for_arena(db, arena_id, ["paused"]):
-        await match_state.resume_timer(db, m, user.id, now=now)
+        await match_state.begin_resume_countdown(db, m, user.id, now=now)
     suffix = f"?partition={selected_partition_id}" if partitions else ""
     return RedirectResponse(url=f"/events/{event_id}/judge/{arena_id}/live{suffix}", status_code=303)
 
