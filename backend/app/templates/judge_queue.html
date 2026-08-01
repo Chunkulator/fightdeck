@@ -73,7 +73,13 @@
   {% endif %}
   {% for m in recent_matches %}
   <div class="recent-match-row">{{ matchup_row(m) }}</div>
-  {% if m.state == 'awaiting_decision' %}
+  {% if m.state == 'awaiting_decision' and m.match_type == 'rumble' %}
+  <p class="muted" style="font-size:.8rem; margin:.2rem 0 .4rem; text-align:center;">Time expired - a rumble has no individual winner to pick, just confirm the bout is over.</p>
+  <form method="post" action="/events/{{ event.id }}/judge/{{ arena.id }}/decision/rumble-complete" style="margin-bottom:.75rem;">
+    <input type="hidden" name="match_id" value="{{ m.id }}">
+    <button class="btn-success" style="width:100%">Mark Complete</button>
+  </form>
+  {% elif m.state == 'awaiting_decision' %}
   {% set survivors = m.participants|selectattr('result', 'equalto', 'unknown')|list %}
   <p class="muted" style="font-size:.8rem; margin:.2rem 0 .4rem; text-align:center;">Time expired with no clear finish — enter the result whenever you're ready.</p>
   <div class="btn-grid" style="margin-bottom:.75rem;">
@@ -126,6 +132,30 @@
   {% set all_ready_to_fight = next_match.participants|selectattr('readiness', 'equalto', 'ready_to_fight')|list|length == next_match.participants|length %}
   {% set dns_participants = next_match.participants|selectattr('readiness', 'equalto', 'dns')|list %}
   {% set can_forfeit = dns_participants|length > 0 and dns_participants|length >= next_match.participants|length - 1 %}
+  {% if next_match.match_type == 'rumble' %}
+  {# A rumble tracks no individual readiness (see Match.match_type) - just who's loaded in,
+     shown read-only, and one blanket control moving the whole cohort together. #}
+  <p class="muted" style="text-align:center; font-size:.85rem;">Rumble - {{ next_match.participants|length }} robot{{ 's' if next_match.participants|length != 1 }} loaded in.</p>
+  <div class="robot-columns">
+    {% for p in next_match.participants %}
+    <div class="robot-column">
+      {% if p.robot.photo_url %}<img src="{{ p.robot.photo_url }}" alt="" style="align-self:center; border:none; width:100px; height:100px; object-fit:cover; border-radius:8px;">{% endif %}
+      <h4 class="{{ 'robot-name-ineligible' if p.robot_id in ineligible_robot_ids }}" style="margin:0; text-align:center;">{% if p.robot_id in ineligible_robot_ids %}⚠ {% endif %}{{ p.robot.name }}</h4>
+    </div>
+    {% endfor %}
+  </div>
+  {% set rumble_states = ['ready_to_load', 'loading_in', 'loaded_in', 'ready_to_fight'] %}
+  {% set current_readiness = next_match.participants[0].readiness if next_match.participants else none %}
+  <div class="btn-grid" style="margin-top:1rem;">
+    {% for state in rumble_states %}
+    <form method="post" action="/events/{{ event.id }}/judge/{{ arena.id }}/readiness/set-all">
+      <input type="hidden" name="readiness" value="{{ state }}">
+      <input type="hidden" name="partition" value="{{ selected_partition_id or '' }}">
+      <button type="submit" class="{{ 'btn-success' if current_readiness == state else 'btn-outline' }}" style="width:100%;">{{ readiness_labels[state] }}</button>
+    </form>
+    {% endfor %}
+  </div>
+  {% else %}
   <p class="muted" style="text-align:center; font-size:.85rem;">Select each robot's current readiness.</p>
   <div class="robot-columns">
     {% for p in next_match.participants %}
@@ -143,6 +173,7 @@
     </div>
     {% endfor %}
   </div>
+  {% endif %}
   {% if all_ready_to_fight and all_partitions_ready %}
   <form method="post" action="/events/{{ event.id }}/judge/{{ arena.id }}/start" style="margin-top:1rem;">
     <input type="hidden" name="partition" value="{{ selected_partition_id or '' }}">

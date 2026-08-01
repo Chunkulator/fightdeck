@@ -322,19 +322,22 @@ async def _seed_judge_fixture(db: AsyncSession, session: DemoSession, acting_use
     # fought needs real repair time before it's safe to fight again, so each entrant normally
     # gets exactly one scheduled match per session, spread across the whole program rather than
     # clustered. With an even-sized roster that's just "shuffle, then pair up consecutively" -
-    # nobody repeats at all. One match is a 3-way rumble instead of a straight pair - exercises
-    # the judge console's already-generic N-participant handling (robot-columns/KO/release all
-    # loop over match.participants rather than assuming exactly two) - which leaves one extra
-    # robot short of a pair; same as an odd-sized roster, that leftover robot simply doesn't
-    # fight this session rather than forcing a second match for someone.
+    # nobody repeats at all. Two matches are pulled out of the straight-pairs pool: a 3-way
+    # standard match (still tracks each robot individually - exercises the judge console's
+    # already-generic N-participant handling rather than leaving it untested) and a 5-robot
+    # rumble (see Match.match_type - no individual tracking at all, just a blanket readiness
+    # control and a shared timer). 3 + 5 + 12 (six pairs) accounts for the whole 20-robot roster
+    # exactly, so unlike an odd-sized roster there's no leftover robot sitting out this session.
     shuffled_robot_ids = random.sample(all_robot_ids, len(all_robot_ids))
     three_way_group = tuple(shuffled_robot_ids[:3])
-    paired_ids = shuffled_robot_ids[3:]
+    rumble_group = tuple(shuffled_robot_ids[3:8])
+    paired_ids = shuffled_robot_ids[8:]
     pairs = list(zip(paired_ids[0::2], paired_ids[1::2]))
     # the first two matches become each partition's pre-loaded Load In slot (see partition_slots
-    # below) - inserting the 3-way group after those keeps both slots simple 1v1 bouts and puts
-    # the rumble in the shared Up Next pool instead, where the user asked to see it.
-    match_groups = pairs[:2] + [three_way_group] + pairs[2:]
+    # below) - inserting the 3-way group right after keeps both slots simple 1v1 bouts. The
+    # rumble goes at the very end of the queue, as asked for.
+    match_groups = [(g, "standard") for g in pairs[:2]] + [(three_way_group, "standard")]
+    match_groups += [(g, "standard") for g in pairs[2:]] + [(rumble_group, "rumble")]
 
     # Everyone passes full inspection except the last couple of robots in the shuffle order, so
     # the eligibility-warning path (prominent warning, not a hard block) still has something to
@@ -354,9 +357,9 @@ async def _seed_judge_fixture(db: AsyncSession, session: DemoSession, acting_use
     # "not ready" reasons a judge would actually see at a real event.
     not_yet_ready_robot_ids = set(shuffled_robot_ids[-4:-2])
 
-    for position, robot_group in enumerate(match_groups):
+    for position, (robot_group, match_type) in enumerate(match_groups):
         match = Match(
-            stage_id=stage.id, arena_id=arena.id, queue_position=position,
+            stage_id=stage.id, arena_id=arena.id, queue_position=position, match_type=match_type,
             partition_id=partition_slots[position] if position < len(partition_slots) else None,
             round_label="Round 1", state="scheduled", ruleset_snapshot=DEMO_RULESET_CONFIG,
         )
@@ -365,10 +368,15 @@ async def _seed_judge_fixture(db: AsyncSession, session: DemoSession, acting_use
         # Real team captains generally mark their own robot ready to load well before the judge
         # actually calls them up - most robots seed already at ready_to_load, except the
         # still-ineligible ones (whose captain wouldn't plausibly have done that yet either) and
-        # a couple of eligible ones left at the unknown default on purpose (see above).
+        # a couple of eligible ones left at the unknown default on purpose (see above). A rumble
+        # has no "unknown" state to seed at all (see match_state.RUMBLE_READINESS_STATES) - it's
+        # always exactly one of the four blanket states, so it just starts at ready_to_load.
         for slot, robot_id in enumerate(robot_group):
-            not_ready = robot_id in still_ineligible_robot_ids or robot_id in not_yet_ready_robot_ids
-            readiness = "unknown" if not_ready else "ready_to_load"
+            if match_type == "rumble":
+                readiness = "ready_to_load"
+            else:
+                not_ready = robot_id in still_ineligible_robot_ids or robot_id in not_yet_ready_robot_ids
+                readiness = "unknown" if not_ready else "ready_to_load"
             db.add(MatchParticipant(match_id=match.id, robot_id=robot_id, slot=slot, readiness=readiness))
     await db.flush()
 

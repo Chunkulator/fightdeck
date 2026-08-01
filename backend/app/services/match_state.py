@@ -214,6 +214,25 @@ async def set_readiness(db: AsyncSession, match: Match, robot_id: str, readiness
     return match
 
 
+RUMBLE_READINESS_STATES = ["ready_to_load", "loading_in", "loaded_in", RTF]
+
+
+async def set_all_readiness(db: AsyncSession, match: Match, readiness: str, user_id: str | None = None) -> Match:
+    """A rumble's blanket Load In control (see Match.match_type) - one action moves every loaded
+    robot to the same readiness together, since a rumble never tracks who's individually ready.
+    No dns/unknown here (unlike set_readiness) - a robot that can't fight just isn't loaded into
+    the rumble in the first place, rather than being marked dns alongside everyone else."""
+    if readiness not in RUMBLE_READINESS_STATES:
+        return match
+    participants = await _load_participants(db, match.id)
+    for participant in participants:
+        participant.readiness = readiness
+    await log_event(db, match, "readiness_changed_all", data={"readiness": readiness}, user_id=user_id)
+    await db.commit()
+    await _broadcast_match(db, match)
+    return match
+
+
 async def begin_pre_match_countdown(db: AsyncSession, match: Match, user_id: str | None = None, now: datetime | None = None) -> Match:
     """The "3, 2, 1, fight" beat before the match clock actually starts. No-ops unless every
     participant is ready_to_fight. Ineligible competitors (failed weigh-in/inspection) are
@@ -510,7 +529,9 @@ async def time_expire(db: AsyncSession, match: Match, user_id: str | None = None
     informal judges' decision is pending. No-ops if a KO countdown is still live: a call could
     still land, so we don't want to yank the match into 'awaiting_decision' out from under it
     (server-side guard - the judge console's auto-trigger already checks this client-side, this
-    is defense against timing drift between the two)."""
+    is defense against timing drift between the two). Not rumble-specific - a rumble (see
+    Match.match_type) has no KO countdown to guard against, but otherwise times out exactly like
+    a standard match; see complete_rumble for how a rumble actually leaves awaiting_decision."""
     if is_blocking_countdown_active(match):
         return match
     match.state = "awaiting_decision"
@@ -545,6 +566,19 @@ async def submit_informal_decision(
     match.decided_by = "judges_decision"
     match.completed_at = datetime.utcnow()
     await log_event(db, match, "judges_decision_submitted", robot_id=winner_robot_id, user_id=user_id)
+    await db.commit()
+    await _broadcast_match(db, match, kind="match_complete")
+    return match
+
+
+async def complete_rumble(db: AsyncSession, match: Match, user_id: str | None = None) -> Match:
+    """A rumble (see Match.match_type) times out into 'awaiting_decision' exactly like a
+    standard match (see time_expire) - but it never tracked individual results, so there's no
+    winner to pick between, just confirming the bout itself is over."""
+    match.state = "complete"
+    match.decided_by = "time_expired"
+    match.completed_at = datetime.utcnow()
+    await log_event(db, match, "rumble_completed", user_id=user_id)
     await db.commit()
     await _broadcast_match(db, match, kind="match_complete")
     return match

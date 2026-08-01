@@ -890,6 +890,22 @@ async def action_readiness_set(
     return RedirectResponse(url=f"/events/{event_id}/judge/{arena_id}{suffix}", status_code=303)
 
 
+@router.post("/{event_id}/judge/{arena_id}/readiness/set-all")
+async def action_readiness_set_all(
+    event_id: str, arena_id: str, readiness: str = Form(...), partition: str | None = Form(None),
+    user: User = Depends(require_user), db: AsyncSession = Depends(get_db),
+):
+    """A rumble's blanket Load In control (see Match.match_type) - one action moves every loaded
+    robot to the same readiness together."""
+    partitions = await _arena_partitions(db, arena_id)
+    selected_partition_id = _resolve_partition_id(partitions, partition)
+    match = await _live_match_for_slot(db, arena_id, selected_partition_id)
+    if match:
+        await match_state.set_all_readiness(db, match, readiness, user.id)
+    suffix = f"?partition={selected_partition_id}" if partitions else ""
+    return RedirectResponse(url=f"/events/{event_id}/judge/{arena_id}{suffix}", status_code=303)
+
+
 @router.post("/{event_id}/judge/{arena_id}/pause")
 async def action_pause(
     event_id: str, arena_id: str, reason: str = Form(...), partition: str | None = Form(None),
@@ -1067,6 +1083,20 @@ async def action_decision(
     match = await db.get(Match, match_id)
     if match and match.state == "awaiting_decision":
         await match_state.submit_informal_decision(db, match, winner_robot_id, user.id)
+    return RedirectResponse(url=f"/events/{event_id}/judge/{arena_id}", status_code=303)
+
+
+@router.post("/{event_id}/judge/{arena_id}/decision/rumble-complete")
+async def action_rumble_complete(
+    event_id: str, arena_id: str, match_id: str = Form(...),
+    user: User = Depends(require_user), db: AsyncSession = Depends(get_db),
+):
+    """A rumble (see Match.match_type) reaching awaiting_decision has no individual winner to
+    pick - the Recent Matches panel shows a single "Mark Complete" button here instead of the
+    per-robot winner buttons action_decision handles."""
+    match = await db.get(Match, match_id)
+    if match and match.state == "awaiting_decision":
+        await match_state.complete_rumble(db, match, user.id)
     return RedirectResponse(url=f"/events/{event_id}/judge/{arena_id}", status_code=303)
 
 

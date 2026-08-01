@@ -518,3 +518,26 @@ Most arenas have zero partitions and behave exactly as before this existed.
   their own `_panelTickIntervals`, separate from the clock's `_tickIntervals`/`_tickTimers`) -
   `tickClock`'s `scheduleSecondTicks` loop, and the phase bar it drives, are never stopped or
   re-read, so the one shared timer can't glitch just because the viewed partition changed.
+
+## 19. Rumble matches
+
+`Match.match_type` (`standard`|`rumble`) marks a match that takes as many participants as are
+loaded in and never tracks any of them individually - no per-robot readiness, no KO/release
+countdowns, no tap-out, no judges' decision naming a winner. Time behavior itself isn't
+rumble-specific - `match_state.time_expire` runs exactly the same for both, landing in
+`awaiting_decision` either way (see #6) - a rumble just has nothing for that step to resolve
+between, so `match_state.complete_rumble` (a single "Mark Complete" action, no `winner_robot_id`)
+is how it actually leaves that state instead of `submit_informal_decision`.
+
+- **Load In**: `match_state.set_all_readiness` moves every participant to the same readiness at
+  once - the Load In tile shows the loaded robots read-only (photos/names, ineligibility
+  coloring preserved) plus four blanket buttons (Ready to Load/Loading In/Loaded In/Ready to
+  Fight - no dns/unknown; a robot that can't fight just isn't loaded in) instead of the standard
+  per-robot readiness grid. `all_ready_to_fight`/Start Match work unchanged once every
+  participant reaches ready_to_fight, same condition as a standard match.
+- **Live view**: once running, a rumble's partition-panel fragment renders nothing at all - the
+  shared clock, pause/resume, cancel, and phase bar (all outside the panel, see #18) are the
+  whole UI. `Judge's Decision` is hidden while paused (nothing to decide early); Cancel Match
+  still works unchanged.
+- **Demo**: the judge demo seeds one 5-robot rumble at the very end of the queue (see
+  `app.services.demo`), landing in the shared Up Next pool like any other unassigned match.
