@@ -23,7 +23,15 @@
     <tbody>
       {% for row in table.rows %}
       <tr>
-        <td>{{ row.robot.name }} <span class="muted">· {{ row.robot.locomotion_type }}</span></td>
+        <td>
+          <div style="display:flex; align-items:center; gap:.6rem;">
+            {% if row.robot.photo_url %}<img src="{{ row.robot.photo_url }}" alt="" style="width:40px; height:40px; object-fit:cover; border-radius:8px; flex-shrink:0;">{% endif %}
+            <div>
+              <div>{{ row.robot.name }}</div>
+              <div class="muted" style="font-size:.8rem;">{{ row.robot.locomotion_type }}</div>
+            </div>
+          </div>
+        </td>
         <td style="text-align:center">
           <form method="post" action="/events/{{ event.id }}/scrutineering/weighin/{{ row.weighin.id }}" style="display:flex; gap:.35rem; align-items:center; justify-content:center;">
             <input type="number" step="0.1" name="measured_weight_g" value="{{ row.weighin.measured_weight_g or '' }}" placeholder="g" style="width:5.5rem;">
@@ -51,7 +59,7 @@
         </td>
         {% endfor %}
         <td style="text-align:center">
-          {% if row.eligible %}<span class="badge badge-eligible">eligible</span>{% else %}<span class="badge badge-warn">not eligible</span>{% endif %}
+          {% if row.eligible %}<span class="badge badge-eligible">safe</span>{% else %}<span class="badge badge-warn">unsafe</span>{% endif %}
         </td>
       </tr>
       {% endfor %}
