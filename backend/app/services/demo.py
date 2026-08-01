@@ -349,8 +349,12 @@ async def _seed_judge_fixture(db: AsyncSession, session: DemoSession, acting_use
         )
         db.add(match)
         await db.flush()
-        db.add(MatchParticipant(match_id=match.id, robot_id=a, slot=0))
-        db.add(MatchParticipant(match_id=match.id, robot_id=b, slot=1))
+        # Real team captains generally mark their own robot ready to load well before the judge
+        # actually calls them up - only an eligible robot's captain would plausibly have done
+        # that already, so the (rare) still-ineligible ones stay at the unknown default.
+        for robot_id, slot in ((a, 0), (b, 1)):
+            readiness = "unknown" if robot_id in still_ineligible_robot_ids else "ready_to_load"
+            db.add(MatchParticipant(match_id=match.id, robot_id=robot_id, slot=slot, readiness=readiness))
     await db.flush()
 
 
