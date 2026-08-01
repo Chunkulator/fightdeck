@@ -215,10 +215,21 @@ function updateServerClockOffset(serverNowMs) {
 const SERVER_TIME_RESYNC_MS = 10000;
 
 async function resyncServerClockOffset() {
+  const t0 = Date.now();
   try {
     const resp = await fetch("/api/server-time", { cache: "no-store", credentials: "same-origin" });
     const data = await resp.json();
-    updateServerClockOffset(data.now_ms);
+    const roundTripMs = Date.now() - t0;
+    // The server stamped now_ms partway through this request/response round trip, not at the
+    // instant we're about to treat it as "now" - uncorrected, however long the round trip took
+    // shows up directly as error in the offset. Assuming symmetric latency (the standard
+    // NTP-style approximation), the server's clock was at roughly now_ms + half the round trip
+    // by the time the response actually arrived. Request latency varies tick to tick (a few ms
+    // one time, a couple hundred the next on a flaky connection), and this offset feeds a clock
+    // that's already ticking on-screen - an uncompensated jump big enough can visibly skip (or,
+    // the other direction, rewind) a displayed second. See also the monotonic clamp in
+    // tickClock/tickQueueClock, which catches whatever jitter this doesn't.
+    updateServerClockOffset(data.now_ms + roundTripMs / 2);
   } catch {
     // transient fetch failure - leave the existing offset in place rather than disrupt the clock
   }
@@ -255,6 +266,27 @@ function makeRemainingClock(el, remainingAtStart) {
     }
     const elapsedS = (Date.now() - pageLoadMs) / 1000;
     return Math.max(0, remainingAtStart - elapsedS);
+  };
+}
+
+// Wraps a raw "remaining seconds" reading so the *displayed* whole-second value can never jump
+// by more than one between consecutive renders, in either direction. A mid-match server-time
+// resync (see resyncServerClockOffset) nudges the shared clock offset by however much request
+// latency varied between resyncs - a tick that lands right after one can see `remaining` jump by
+// more than a second, which otherwise either skips a digit the judge should have seen, or (worse)
+// briefly ticks the clock backward. getRemaining() is still computed fresh from absolute time on
+// every call, so clamping the *display* here never accumulates drift - it just holds the shown
+// value back (or steady) for at most a tick or two while the next natural tick catches up.
+function makeMonotonicFloor() {
+  let last = null;
+  return (remaining) => {
+    let floored = Math.floor(remaining);
+    if (last !== null) {
+      if (floored > last) floored = last;
+      else if (floored < last - 1) floored = last - 1;
+    }
+    last = floored;
+    return floored;
   };
 }
 
@@ -328,19 +360,20 @@ function tickClock() {
 
   const remainingAtStart = parseInt(el.dataset.remaining, 10);
   const getRemaining = makeRemainingClock(el, remainingAtStart);
+  const monotonicFloor = makeMonotonicFloor();
   const blocking = el.dataset.blocking === "1";
   const timeExpireForm = document.getElementById("time-expire-form");
   let submitted = false;
 
   const render = () => {
     const remaining = getRemaining();
-    const flooredRemaining = Math.floor(remaining);
+    const flooredRemaining = monotonicFloor(remaining);
     const m = Math.floor(flooredRemaining / 60).toString().padStart(2, "0");
     const s = (flooredRemaining % 60).toString().padStart(2, "0");
     el.textContent = `${m}:${s}`;
-    updatePhaseBar(remaining);
+    updatePhaseBar(flooredRemaining);
 
-    if (remaining <= 0 && !blocking && !submitted && timeExpireForm) {
+    if (flooredRemaining <= 0 && !blocking && !submitted && timeExpireForm) {
       submitted = true;
       timeExpireForm.requestSubmit ? timeExpireForm.requestSubmit() : timeExpireForm.submit();
     }
@@ -360,9 +393,10 @@ function tickQueueClock() {
   if (el.dataset.running !== "1") return;
 
   const getRemaining = makeRemainingClock(el, remainingAtStart);
+  const monotonicFloor = makeMonotonicFloor();
   const render = () => {
     const remaining = getRemaining();
-    const floored = Math.floor(remaining);
+    const floored = monotonicFloor(remaining);
     const m = Math.floor(floored / 60).toString().padStart(2, "0");
     const s = (floored % 60).toString().padStart(2, "0");
     el.textContent = `${m}:${s}`;

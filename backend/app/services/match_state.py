@@ -245,7 +245,12 @@ async def start_timer(db: AsyncSession, match: Match, user_id: str | None = None
     match.state = "active"
     match.clock_started_at = now or datetime.utcnow()
     match.pause_reason = None
-    match.active_countdown_kind = None  # clears the pre-match "3,2,1,fight" beat, if any
+    # fully clears the pre-match "3,2,1,fight" beat, if any - countdown_remaining_seconds already
+    # guards on active_countdown_kind alone, so leaving started_at/seconds stale here was
+    # harmless in practice, but there's no reason to leave dead data sitting on the row
+    match.active_countdown_kind = None
+    match.active_countdown_started_at = None
+    match.active_countdown_seconds = None
     await log_event(db, match, "match_timer_started", user_id=user_id)
     await db.commit()
     await _broadcast_match(db, match)
