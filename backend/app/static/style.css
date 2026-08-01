@@ -177,9 +177,10 @@ th { color: var(--muted); font-weight: 600; font-size: .85rem; text-transform: u
 }
 .result-edit-toggle:hover { color: var(--text); border-color: var(--text); }
 /* result_badge's two slots for a completed match - the normal badge and the (usually hidden)
-   "Winner?" reassignment button - live in the same spot, one shown at a time (see
-   toggleResultEdit in live.js). */
-.result-edit-slot { display: none; }
+   "Winner?"/"DNS?" reassignment buttons - live in the same spot, one shown at a time (see
+   toggleResultEdit in live.js). Row layout + wrap so the pair still fits a narrow name-stack
+   column on mobile instead of overflowing. */
+.result-edit-slot { display: none; gap: .3rem; flex-wrap: wrap; }
 @media (max-width: 480px) {
   .up-next-thumb { height: 40px; width: 40px; }
   .up-next-name { font-size: .9rem; }

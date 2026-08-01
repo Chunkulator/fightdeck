@@ -416,6 +416,12 @@ async def declare_end_condition(
         for p in participants:
             p.result = "tie"
             p.placement = 1
+            # Everyone forfeited (all-DNS), not just tied on merit - each still gets its own
+            # elimination_reason so the queue's per-robot badge (result_badge in judge_queue.html)
+            # shows DNS instead of leaving the row with no badge at all.
+            if condition == "forfeit":
+                p.elimination_reason = condition
+                p.eliminated_at = datetime.utcnow()
         if condition == "knockout":
             decided_by = "double_knockout"
     else:
@@ -616,6 +622,41 @@ async def edit_decision(db: AsyncSession, match: Match, winner_robot_id: str, us
         p.eliminated_at = None
     match.decided_by = "judges_decision"
     await log_event(db, match, "decision_edited", robot_id=winner_robot_id, user_id=user_id)
+    await db.commit()
+    await _broadcast_match(db, match, kind="match_complete")
+    return match
+
+
+async def edit_disqualify(db: AsyncSession, match: Match, robot_id: str, user_id: str | None = None) -> Match:
+    """Recent Matches panel's pencil control, DNS side - retroactively disqualifies one
+    participant of an already-complete match (e.g. a post-match weigh-in violation), rather than
+    reassigning the winner outright (see edit_decision). Mirrors declare_end_condition's forfeit
+    logic: whoever's left un-disqualified wins if there's exactly one of them, or it's an
+    all-DNS tie (see the forfeit branch of declare_end_condition) if disqualifying this robot
+    empties the field entirely - otherwise (2+ still standing) only this one robot's own badge
+    changes, leaving whatever the others' results already were. Like edit_decision,
+    completed_at is left untouched so this can't disturb the Recent Matches panel's
+    queue_position-based ordering."""
+    if match.state != "complete" or match.match_type == "rumble":
+        return match
+    participants = await _load_participants(db, match.id)
+    target = next((p for p in participants if p.robot_id == robot_id), None)
+    if not target:
+        return match
+    target.result = "loss"
+    target.elimination_reason = "forfeit"
+    target.eliminated_at = datetime.utcnow()
+    target.placement = None
+    still_standing = [p for p in participants if p.elimination_reason != "forfeit"]
+    if len(still_standing) == 1:
+        still_standing[0].result = "win"
+        still_standing[0].placement = 1
+    elif not still_standing:
+        for p in participants:
+            p.result = "tie"
+            p.placement = 1
+    match.decided_by = "forfeit"
+    await log_event(db, match, "decision_edited_dns", robot_id=robot_id, user_id=user_id)
     await db.commit()
     await _broadcast_match(db, match, kind="match_complete")
     return match

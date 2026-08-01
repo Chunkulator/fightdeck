@@ -18,7 +18,7 @@ function toggleResultEdit(btn) {
   if (!row) return;
   const opening = btn.getAttribute("aria-label") !== "Cancel edit";
   row.querySelectorAll(".result-badge-slot").forEach((el) => { el.style.display = opening ? "none" : ""; });
-  row.querySelectorAll(".result-edit-slot").forEach((el) => { el.style.display = opening ? "inline-block" : "none"; });
+  row.querySelectorAll(".result-edit-slot").forEach((el) => { el.style.display = opening ? "flex" : "none"; });
   const caption = row.nextElementSibling;
   if (caption && caption.classList.contains("result-edit-caption")) caption.style.display = opening ? "block" : "none";
   btn.innerHTML = opening ? "&#10005;" : "&#9998;";

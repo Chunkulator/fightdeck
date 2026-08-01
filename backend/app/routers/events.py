@@ -1121,13 +1121,27 @@ async def action_decision_edit(
     event_id: str, arena_id: str, match_id: str = Form(...), winner_robot_id: str = Form(...),
     user: User = Depends(require_user), db: AsyncSession = Depends(get_db),
 ):
-    """Recent Matches panel's pencil control (see judge_queue.html's result-edit-panel) - lets a
+    """Recent Matches panel's pencil control (see judge_queue.html's result-edit-slot) - lets a
     judge correct an already-decided match's winner after the fact. Unlike action_decision, which
     only ever resolves a still-pending awaiting_decision match, this targets an already-complete
     one; see match_state.edit_decision for how the reassignment itself works."""
     match = await db.get(Match, match_id)
     if match:
         await match_state.edit_decision(db, match, winner_robot_id, user.id)
+    return RedirectResponse(url=f"/events/{event_id}/judge/{arena_id}", status_code=303)
+
+
+@router.post("/{event_id}/judge/{arena_id}/decision/edit-dns")
+async def action_decision_edit_dns(
+    event_id: str, arena_id: str, match_id: str = Form(...), robot_id: str = Form(...),
+    user: User = Depends(require_user), db: AsyncSession = Depends(get_db),
+):
+    """Recent Matches panel's pencil control, DNS side - the red "DNS?" button next to the green
+    "Winner?" one, for retroactively disqualifying a participant instead of reassigning the win;
+    see match_state.edit_disqualify for how the rest of the field is affected."""
+    match = await db.get(Match, match_id)
+    if match:
+        await match_state.edit_disqualify(db, match, robot_id, user.id)
     return RedirectResponse(url=f"/events/{event_id}/judge/{arena_id}", status_code=303)
 
 
