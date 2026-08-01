@@ -322,11 +322,19 @@ async def _seed_judge_fixture(db: AsyncSession, session: DemoSession, acting_use
     # fought needs real repair time before it's safe to fight again, so each entrant normally
     # gets exactly one scheduled match per session, spread across the whole program rather than
     # clustered. With an even-sized roster that's just "shuffle, then pair up consecutively" -
-    # nobody repeats at all, which is the common case here (20 robots -> 10 matches). If the
-    # roster were ever odd-sized, the leftover robot simply doesn't fight this session rather
-    # than forcing a second match for someone.
+    # nobody repeats at all. One match is a 3-way rumble instead of a straight pair - exercises
+    # the judge console's already-generic N-participant handling (robot-columns/KO/release all
+    # loop over match.participants rather than assuming exactly two) - which leaves one extra
+    # robot short of a pair; same as an odd-sized roster, that leftover robot simply doesn't
+    # fight this session rather than forcing a second match for someone.
     shuffled_robot_ids = random.sample(all_robot_ids, len(all_robot_ids))
-    pairs = list(zip(shuffled_robot_ids[0::2], shuffled_robot_ids[1::2]))
+    three_way_group = tuple(shuffled_robot_ids[:3])
+    paired_ids = shuffled_robot_ids[3:]
+    pairs = list(zip(paired_ids[0::2], paired_ids[1::2]))
+    # the first two matches become each partition's pre-loaded Load In slot (see partition_slots
+    # below) - inserting the 3-way group after those keeps both slots simple 1v1 bouts and puts
+    # the rumble in the shared Up Next pool instead, where the user asked to see it.
+    match_groups = pairs[:2] + [three_way_group] + pairs[2:]
 
     # Everyone passes full inspection except the last couple of robots in the shuffle order, so
     # the eligibility-warning path (prominent warning, not a hard block) still has something to
@@ -341,7 +349,12 @@ async def _seed_judge_fixture(db: AsyncSession, session: DemoSession, acting_use
         for item in items:
             db.add(RobotEventInspectionStatus(robot_id=robot_id, item_id=item.id, status="passed", checked_at=datetime.utcnow()))
 
-    for position, (a, b) in enumerate(pairs):
+    # A couple of eligible robots' captains just haven't gotten around to marking ready yet
+    # either - distinct from the still-ineligible ones above, so the Load In tile shows both
+    # "not ready" reasons a judge would actually see at a real event.
+    not_yet_ready_robot_ids = set(shuffled_robot_ids[-4:-2])
+
+    for position, robot_group in enumerate(match_groups):
         match = Match(
             stage_id=stage.id, arena_id=arena.id, queue_position=position,
             partition_id=partition_slots[position] if position < len(partition_slots) else None,
@@ -350,10 +363,12 @@ async def _seed_judge_fixture(db: AsyncSession, session: DemoSession, acting_use
         db.add(match)
         await db.flush()
         # Real team captains generally mark their own robot ready to load well before the judge
-        # actually calls them up - only an eligible robot's captain would plausibly have done
-        # that already, so the (rare) still-ineligible ones stay at the unknown default.
-        for robot_id, slot in ((a, 0), (b, 1)):
-            readiness = "unknown" if robot_id in still_ineligible_robot_ids else "ready_to_load"
+        # actually calls them up - most robots seed already at ready_to_load, except the
+        # still-ineligible ones (whose captain wouldn't plausibly have done that yet either) and
+        # a couple of eligible ones left at the unknown default on purpose (see above).
+        for slot, robot_id in enumerate(robot_group):
+            not_ready = robot_id in still_ineligible_robot_ids or robot_id in not_yet_ready_robot_ids
+            readiness = "unknown" if not_ready else "ready_to_load"
             db.add(MatchParticipant(match_id=match.id, robot_id=robot_id, slot=slot, readiness=readiness))
     await db.flush()
 
