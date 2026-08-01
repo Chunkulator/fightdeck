@@ -218,16 +218,15 @@ RUMBLE_READINESS_STATES = ["ready_to_load", "loading_in", "loaded_in", RTF]
 
 
 async def set_all_readiness(db: AsyncSession, match: Match, readiness: str, user_id: str | None = None) -> Match:
-    """A rumble's blanket Load In control (see Match.match_type) - one action moves every loaded
-    robot to the same readiness together, since a rumble never tracks who's individually ready.
-    No dns/unknown here (unlike set_readiness) - a robot that can't fight just isn't loaded into
-    the rumble in the first place, rather than being marked dns alongside everyone else."""
+    """A rumble's blanket Load In control (see Match.match_type) - it's an open call, not a
+    roster (no MatchParticipant rows track who's actually in it - whichever robots are still
+    working just get brought up and loaded in ad-hoc by their captains, entirely outside what
+    this app records), so there's no per-robot readiness to set - just the cohort's own single
+    shared readiness state on the match itself. No dns/unknown here (unlike set_readiness)."""
     if readiness not in RUMBLE_READINESS_STATES:
         return match
-    participants = await _load_participants(db, match.id)
-    for participant in participants:
-        participant.readiness = readiness
-    await log_event(db, match, "readiness_changed_all", data={"readiness": readiness}, user_id=user_id)
+    match.rumble_readiness = readiness
+    await log_event(db, match, "rumble_readiness_changed", data={"readiness": readiness}, user_id=user_id)
     await db.commit()
     await _broadcast_match(db, match)
     return match
@@ -235,16 +234,22 @@ async def set_all_readiness(db: AsyncSession, match: Match, readiness: str, user
 
 async def begin_pre_match_countdown(db: AsyncSession, match: Match, user_id: str | None = None, now: datetime | None = None) -> Match:
     """The "3, 2, 1, fight" beat before the match clock actually starts. No-ops unless every
-    participant is ready_to_fight. Ineligible competitors (failed weigh-in/inspection) are
-    surfaced as a prominent warning on the judge console, not a hard block here - a judge can
-    still choose to start the fight anyway (see docs/ARCHITECTURE.md #1).
+    participant is ready_to_fight (a rumble - see Match.match_type - has no participants to
+    check at all, so it goes by its own single cohort-wide rumble_readiness instead). Ineligible
+    competitors (failed weigh-in/inspection) are surfaced as a prominent warning on the judge
+    console, not a hard block here - a judge can still choose to start the fight anyway (see
+    docs/ARCHITECTURE.md #1).
 
     `now` lets a caller starting several matches at once (one per arena partition, see
     docs/ARCHITECTURE.md #18) pass the same timestamp to each, so their pre-match beats stay in
     lockstep instead of drifting apart by however long the loop takes to run."""
-    participants = await _load_participants(db, match.id)
-    if not all(p.readiness == RTF for p in participants):
-        return match
+    if match.match_type == "rumble":
+        if match.rumble_readiness != RTF:
+            return match
+    else:
+        participants = await _load_participants(db, match.id)
+        if not all(p.readiness == RTF for p in participants):
+            return match
     duration = match.ruleset_snapshot.get("pre_match_countdown_seconds", 4)
     match.state = "countdown"
     match.active_countdown_kind = "pre_match"
@@ -490,6 +495,8 @@ async def cancel_match(db: AsyncSession, match: Match, user_id: str | None = Non
     match.decided_by = None
     match.completed_at = None
     match.partition_id = None  # frees the partition slot (if any) back to the shared queue
+    if match.match_type == "rumble":
+        match.rumble_readiness = "ready_to_load"
 
     for p in participants:
         p.result = "unknown"

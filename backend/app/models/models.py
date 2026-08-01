@@ -301,13 +301,16 @@ class Match(Base):
     queue_position: Mapped[int] = mapped_column(default=0)
     round_label: Mapped[str | None] = mapped_column(String, nullable=True)  # e.g. "Round 2", "Quarter Final"
     match_type: Mapped[str] = mapped_column(default="standard")
-    # standard|rumble - a rumble takes as many participants as are loaded in and never tracks
-    # individual results: no per-robot readiness (one blanket Ready to Load/Loading In/Loaded
-    # In/Ready to Fight control governs the whole cohort at once - see
-    # match_state.set_all_readiness), no KO/release/tap-out/judges'-decision once it's running -
-    # just the shared timer, pause/resume, cancel, and the phase bar. Time running out completes
-    # it directly (decided_by="time_expired") rather than handing off to an informal decision,
-    # since there's nothing tracked to decide between (see match_state.time_expire).
+    # standard|rumble - a rumble is an open call, not a scheduled roster: it has no
+    # MatchParticipant rows at all, since which robots actually turn up and get loaded in ad-hoc
+    # by their captains isn't something this app tracks. No per-robot readiness, no
+    # KO/release/tap-out/judges'-decision once it's running - just rumble_readiness below (one
+    # blanket Ready to Load/Loading In/Loaded In/Ready to Fight control for the whole cohort at
+    # once, see match_state.set_all_readiness) and, once started, the shared timer,
+    # pause/resume, cancel, and the phase bar.
+    rumble_readiness: Mapped[str | None] = mapped_column(String, nullable=True)
+    # ready_to_load|loading_in|loaded_in|ready_to_fight - only meaningful for match_type="rumble"
+    # (None for a standard match); see match_type's docstring above.
     state: Mapped[str] = mapped_column(default="scheduled")
     # scheduled|loading|countdown|active|paused|awaiting_decision|complete
     pause_reason: Mapped[str | None] = mapped_column(String, nullable=True)  # unstick|safety_inspection

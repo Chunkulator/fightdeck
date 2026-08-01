@@ -521,23 +521,33 @@ Most arenas have zero partitions and behave exactly as before this existed.
 
 ## 19. Rumble matches
 
-`Match.match_type` (`standard`|`rumble`) marks a match that takes as many participants as are
-loaded in and never tracks any of them individually - no per-robot readiness, no KO/release
-countdowns, no tap-out, no judges' decision naming a winner. Time behavior itself isn't
-rumble-specific - `match_state.time_expire` runs exactly the same for both, landing in
-`awaiting_decision` either way (see #6) - a rumble just has nothing for that step to resolve
-between, so `match_state.complete_rumble` (a single "Mark Complete" action, no `winner_robot_id`)
-is how it actually leaves that state instead of `submit_informal_decision`.
+`Match.match_type` (`standard`|`rumble`) marks an open-call match rather than a scheduled
+roster: a rumble has **no `MatchParticipant` rows at all**. Whichever robots are still working
+just get brought up and loaded in ad-hoc by their captains as the rumble forms - which specific
+robots those are isn't something this app tracks, so there's nothing to attach a per-robot
+readiness, KO/release countdown, tap-out, or judges'-decision winner to. Since there's no
+per-robot state to hold the Load In cohort's progress, `Match.rumble_readiness` (same four
+values as participant readiness, minus dns/unknown) holds it at the match level instead - one
+shared state for however many robots are physically in the pen. Time behavior itself isn't
+rumble-specific - `match_state.time_expire` runs exactly the same for both match types, landing
+in `awaiting_decision` either way (see #6) - a rumble just has no winner for that step to
+resolve between, so `match_state.complete_rumble` (a single "Mark Complete" action, no
+`winner_robot_id`) is how it actually leaves that state instead of `submit_informal_decision`.
 
-- **Load In**: `match_state.set_all_readiness` moves every participant to the same readiness at
-  once - the Load In tile shows the loaded robots read-only (photos/names, ineligibility
-  coloring preserved) plus four blanket buttons (Ready to Load/Loading In/Loaded In/Ready to
-  Fight - no dns/unknown; a robot that can't fight just isn't loaded in) instead of the standard
-  per-robot readiness grid. `all_ready_to_fight`/Start Match work unchanged once every
-  participant reaches ready_to_fight, same condition as a standard match.
+- **Load In**: no robot grid at all (there's no roster to show) - just an "open call" note and
+  four blanket buttons (Ready to Load/Loading In/Loaded In/Ready to Fight) that set
+  `match.rumble_readiness` directly via `match_state.set_all_readiness`. Start Match becomes
+  available once `rumble_readiness == "ready_to_fight"` - the standard match's equivalent
+  per-participant check (and `_partition_readiness`'s shared-clock gate, see #18) both
+  special-case `match_type == "rumble"` to read this field instead of iterating
+  `match.participants`, since `all(...)` over an empty participant list is vacuously true and
+  would otherwise let an unready rumble start immediately.
 - **Live view**: once running, a rumble's partition-panel fragment renders nothing at all - the
   shared clock, pause/resume, cancel, and phase bar (all outside the panel, see #18) are the
   whole UI. `Judge's Decision` is hidden while paused (nothing to decide early); Cancel Match
-  still works unchanged.
-- **Demo**: the judge demo seeds one 5-robot rumble at the very end of the queue (see
+  still works, and additionally resets `rumble_readiness` back to `ready_to_load`.
+- **Up Next / Recent Matches**: `matchup_row` (`judge_queue.html`) shows a plain "Rumble" label
+  instead of a matchup line whenever `match_type == "rumble"`, in every context - there's never a
+  real roster to display, before or after the fact.
+- **Demo**: the judge demo seeds one empty rumble at the very end of the queue (see
   `app.services.demo`), landing in the shared Up Next pool like any other unassigned match.

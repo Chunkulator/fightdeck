@@ -20,10 +20,17 @@
    of the match was ultimately decided (e.g. one robot KO'd, the other two going to a judges'
    decision in a 3-way). A plain judges'-decision win only badges the winner - the loser side of
    a judges' decision (no elimination_reason - it wasn't tapped/knocked out, the judges just
-   preferred the other robot) gets no badge at all. #}
-{% macro result_badge(p) %}{% if p.elimination_reason == 'knockout' %}<span class="badge badge-warn">Knocked Out</span>{% elif p.elimination_reason == 'tap_out' %}<span class="badge badge-warn">Tapped Out</span>{% elif p.elimination_reason == 'forfeit' %}<span class="badge badge-warn">Forfeited</span>{% elif p.result == 'win' %}<span class="badge badge-eligible">Winner</span>{% endif %}{% endmacro %}
+   preferred the other robot) gets no badge text, but still gets an invisible one of the same
+   size (visibility:hidden, not a conditional empty string) so the winner's real badge doesn't
+   pull that name up out of line with everyone else's - every row reserves the same badge-height
+   space whether or not it ends up filled. #}
+{% macro result_badge(p) %}{% if p.elimination_reason == 'knockout' %}<span class="badge badge-warn">Knocked Out</span>{% elif p.elimination_reason == 'tap_out' %}<span class="badge badge-warn">Tapped Out</span>{% elif p.elimination_reason == 'forfeit' %}<span class="badge badge-warn">Forfeited</span>{% elif p.result == 'win' %}<span class="badge badge-eligible">Winner</span>{% else %}<span class="badge" style="visibility:hidden;">&nbsp;</span>{% endif %}{% endmacro %}
 
-{% macro matchup_row(m) %}{% if m.participants|length == 2 %}
+{% macro matchup_row(m) %}{% if m.match_type == 'rumble' %}
+{# An open call, not a scheduled roster (see Match.match_type) - there's never a participant
+   list to show, in any context (Up Next, Recent Matches, or anywhere else this is called). #}
+<div class="up-next-body-multi"><span class="up-next-name">Rumble</span></div>
+{% elif m.participants|length == 2 %}
 <div class="up-next-side up-next-side-left">
   {% if m.participants[0].robot.photo_url %}<img class="up-next-thumb" src="{{ m.participants[0].robot.photo_url }}" alt="">{% endif %}
   <div class="up-next-name-stack">
@@ -31,7 +38,10 @@
     {{ result_badge(m.participants[0]) }}
   </div>
 </div>
-<span class="muted up-next-vs">vs</span>
+<div class="up-next-vs-stack">
+  <span class="muted up-next-vs">vs</span>
+  <span class="badge" style="visibility:hidden;">&nbsp;</span>
+</div>
 <div class="up-next-side up-next-side-right">
   <div class="up-next-name-stack">
     <span class="up-next-name">{{ robot_name(m.participants[-1]) }}</span>
@@ -129,33 +139,26 @@
     </form>
     {% endif %}
   </div>
-  {% set all_ready_to_fight = next_match.participants|selectattr('readiness', 'equalto', 'ready_to_fight')|list|length == next_match.participants|length %}
-  {% set dns_participants = next_match.participants|selectattr('readiness', 'equalto', 'dns')|list %}
-  {% set can_forfeit = dns_participants|length > 0 and dns_participants|length >= next_match.participants|length - 1 %}
   {% if next_match.match_type == 'rumble' %}
-  {# A rumble tracks no individual readiness (see Match.match_type) - just who's loaded in,
-     shown read-only, and one blanket control moving the whole cohort together. #}
-  <p class="muted" style="text-align:center; font-size:.85rem;">Rumble - {{ next_match.participants|length }} robot{{ 's' if next_match.participants|length != 1 }} loaded in.</p>
-  <div class="robot-columns">
-    {% for p in next_match.participants %}
-    <div class="robot-column">
-      {% if p.robot.photo_url %}<img src="{{ p.robot.photo_url }}" alt="" style="align-self:center; border:none; width:100px; height:100px; object-fit:cover; border-radius:8px;">{% endif %}
-      <h4 class="{{ 'robot-name-ineligible' if p.robot_id in ineligible_robot_ids }}" style="margin:0; text-align:center;">{% if p.robot_id in ineligible_robot_ids %}⚠ {% endif %}{{ p.robot.name }}</h4>
-    </div>
-    {% endfor %}
-  </div>
+  {# An open call, not a scheduled roster (see Match.match_type) - no participants to show at
+     all, just one blanket control moving the whole (untracked) cohort together. #}
+  <p class="muted" style="text-align:center; font-size:.85rem;">Open call - any registered robot may be brought to the arena and loaded in. Not tracked individually.</p>
   {% set rumble_states = ['ready_to_load', 'loading_in', 'loaded_in', 'ready_to_fight'] %}
-  {% set current_readiness = next_match.participants[0].readiness if next_match.participants else none %}
   <div class="btn-grid" style="margin-top:1rem;">
     {% for state in rumble_states %}
     <form method="post" action="/events/{{ event.id }}/judge/{{ arena.id }}/readiness/set-all">
       <input type="hidden" name="readiness" value="{{ state }}">
       <input type="hidden" name="partition" value="{{ selected_partition_id or '' }}">
-      <button type="submit" class="{{ 'btn-success' if current_readiness == state else 'btn-outline' }}" style="width:100%;">{{ readiness_labels[state] }}</button>
+      <button type="submit" class="{{ 'btn-success' if next_match.rumble_readiness == state else 'btn-outline' }}" style="width:100%;">{{ readiness_labels[state] }}</button>
     </form>
     {% endfor %}
   </div>
+  {% set all_ready_to_fight = next_match.rumble_readiness == 'ready_to_fight' %}
+  {% set can_forfeit = false %}
   {% else %}
+  {% set all_ready_to_fight = next_match.participants|selectattr('readiness', 'equalto', 'ready_to_fight')|list|length == next_match.participants|length %}
+  {% set dns_participants = next_match.participants|selectattr('readiness', 'equalto', 'dns')|list %}
+  {% set can_forfeit = dns_participants|length > 0 and dns_participants|length >= next_match.participants|length - 1 %}
   <p class="muted" style="text-align:center; font-size:.85rem;">Select each robot's current readiness.</p>
   <div class="robot-columns">
     {% for p in next_match.participants %}

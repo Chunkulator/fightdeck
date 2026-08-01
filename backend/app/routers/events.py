@@ -466,7 +466,13 @@ async def _partition_readiness(db: AsyncSession, arena_id: str, partitions: list
         m = await _next_up_match_for_slot(db, arena_id, slot_id)
         if m:
             matches.append(m)
-            if not all(p.readiness == "ready_to_fight" for p in m.participants):
+            # a rumble has no participants at all to check (see Match.match_type) - its own
+            # single cohort-wide rumble_readiness stands in for "every participant ready", since
+            # `all(...)` on an empty participant list would otherwise be vacuously true
+            is_ready = m.rumble_readiness == "ready_to_fight" if m.match_type == "rumble" else all(
+                p.readiness == "ready_to_fight" for p in m.participants
+            )
+            if not is_ready:
                 not_ready_names.append(slot_name)
     return (not not_ready_names, matches, not_ready_names)
 

@@ -84,7 +84,7 @@
 </div>
 {% elif match and match.state == 'complete' and match.match_type == 'rumble' %}
 <div style="margin-top:1rem; text-align:center;">
-  <div class="matchup">{% for p in match.participants %}{{ p.robot.name }}{% if not loop.last %} <span class="muted">vs</span> {% endif %}{% endfor %}</div>
+  <p class="muted">Rumble</p>
   <p><span class="badge badge-complete">{{ match.decided_by.replace('_',' ') if match.decided_by }}</span></p>
 </div>
 {% elif match and match.state == 'complete' %}
