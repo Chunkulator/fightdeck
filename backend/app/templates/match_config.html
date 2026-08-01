@@ -6,10 +6,13 @@
 <p><a href="/events/{{ event.id }}/judge/{{ arena.id }}" class="muted">&larr; Match queue</a></p>
 <h1>Match Rules</h1>
 <p class="muted" style="margin-top:-.75rem;">
-  {% for p in match.participants %}{{ p.robot.name }}{% if not loop.last %} <span class="muted">vs</span> {% endif %}{% endfor %}
-  {% if match.match_type == 'rumble' %}Rumble{% endif %}
+  {% for m in matches %}{% if not loop.first %} &middot; {% endif %}{% for p in m.participants %}{{ p.robot.name }}{% if not loop.last %} <span class="muted">vs</span> {% endif %}{% endfor %}{% if m.match_type == 'rumble' %}Rumble{% endif %}{% endfor %}
 </p>
+{% if matches|length > 1 %}
+<p class="muted" style="font-size:.85rem;">This arena's partitions share one clock, so this sets the rules for all {{ matches|length }} matches currently loaded here at once - it won't change any other match.</p>
+{% else %}
 <p class="muted" style="font-size:.85rem;">This overrides the rules for this match only - it won't change any other match.</p>
+{% endif %}
 
 {% set form_action = "/events/" + event.id + "/judge/" + arena.id + "/match-config" %}
 {% set cancel_url = "/events/" + event.id + "/judge/" + arena.id %}

@@ -5,8 +5,6 @@
    (phase_obstacles, JSON-encoded) rather than exposed as its own UI - nothing in the app reads
    per-phase obstacle flags yet, so there's nothing meaningful to edit there today. #}
 <form method="post" action="{{ form_action }}">
-  <input type="hidden" name="match_id" value="{{ match.id }}">
-
   <div class="card" style="margin-bottom:1rem;">
     <h3 style="margin-top:0;">Phases</h3>
     <p class="muted" style="font-size:.85rem; margin-top:-.5rem;">Total match length is the sum of every phase's duration. At least one phase is required.</p>

@@ -5,6 +5,7 @@ View tab), but which other tabs are visible depends on the viewer's league-wide 
 whether any of their teams have a robot entered here (-> Compete). See
 docs/ARCHITECTURE.md #4 and #14.
 """
+import copy
 import json
 from datetime import datetime, timezone
 
@@ -643,9 +644,17 @@ async def action_load_in(
         target = await db.get(Match, match_id)
         if target and target.arena_id == arena_id and target.state in QUEUED_STATES:
             current = await _next_up_match_for_slot(db, arena_id, selected_partition_id)
+            # Every match loaded across this arena's partitions runs under one shared clock
+            # together (see docs/ARCHITECTURE.md #18) and so must share one ruleset - a newly
+            # loaded match adopts whatever's already loaded elsewhere in this arena, rather than
+            # keeping its own snapshot and clashing with the others (see match_config_form).
+            _, currently_loaded, _ = await _partition_readiness(db, arena_id, partitions)
+            other_loaded = [m for m in currently_loaded if m.id != target.id and (not current or m.id != current.id)]
             if current and current.id != target.id:
                 current.partition_id = None
             target.partition_id = selected_partition_id
+            if other_loaded:
+                target.ruleset_snapshot = other_loaded[0].ruleset_snapshot
             await db.commit()
         return RedirectResponse(url=f"/events/{event_id}/judge/{arena_id}?partition={selected_partition_id}", status_code=303)
 
@@ -727,24 +736,27 @@ async def match_config_form(
     request: Request, event_id: str, arena_id: str, match_id: str,
     user: User = Depends(require_user), db: AsyncSession = Depends(get_db),
 ):
-    """The judge's per-match rules override, reachable from the Load In panel's "Match Rules"
-    button - only while the match hasn't started yet (see match_state.update_ruleset_snapshot's
-    docstring for why). Renders ruleset_config_form.html, the same reusable form a future
-    weight-class/stage-level editor will also include - this route's only job is handing
-    match_config.html the current snapshot (defaults filled in) and where to POST it back to."""
+    """The judge's rules override, reachable from the Load In panel's "Match Rules" button -
+    only while the match hasn't started yet (see match_state.update_ruleset_snapshot's docstring
+    for why). Despite the button living on one specific partition's Load In tile, this edits the
+    rules for *every* match currently loaded across the arena's partitions at once, not just the
+    one clicked - they all run under one shared clock together (see docs/ARCHITECTURE.md #18),
+    so they can't disagree on phase timings/durations from each other. `match_id` (whichever tile
+    the judge actually clicked) is only used to pick which of those matches' current snapshot
+    pre-fills the form - by the time this is reachable at all they should already agree (see
+    action_load_in and action_match_config_save), so any of them would do. Renders
+    ruleset_config_form.html, the same reusable form a future weight-class/stage-level editor
+    will also include."""
     event = await db.get(Event, event_id)
     arena = await db.get(Arena, arena_id)
     ctx = await _viewer_context(db, user, event)
     if not ctx["is_judge"]:
         return RedirectResponse(url=f"/events/{event_id}?error=not_authorized")
-    result = await db.execute(
-        select(Match)
-        .where(Match.id == match_id, Match.arena_id == arena_id)
-        .options(selectinload(Match.participants).selectinload(MatchParticipant.robot))
-    )
-    match = result.scalar_one_or_none()
-    if not match or match.state not in QUEUED_STATES:
+    partitions = await _arena_partitions(db, arena_id)
+    _, matches, _ = await _partition_readiness(db, arena_id, partitions)
+    if not matches:
         return RedirectResponse(url=f"/events/{event_id}/judge/{arena_id}", status_code=303)
+    base_match = next((m for m in matches if m.id == match_id), matches[0])
     return templates.TemplateResponse(
         request,
         "match_config.html",
@@ -752,9 +764,9 @@ async def match_config_form(
             "user": user,
             "event": event,
             "arena": arena,
-            "match": match,
-            "config": _ruleset_config_with_defaults(match.ruleset_snapshot),
-            "is_rumble": match.match_type == "rumble",
+            "matches": matches,
+            "config": _ruleset_config_with_defaults(base_match.ruleset_snapshot),
+            "is_rumble": all(m.match_type == "rumble" for m in matches),
             **ctx,
         },
     )
@@ -762,7 +774,7 @@ async def match_config_form(
 
 @router.post("/{event_id}/judge/{arena_id}/match-config")
 async def action_match_config_save(
-    event_id: str, arena_id: str, match_id: str = Form(...),
+    event_id: str, arena_id: str,
     phase_name: list[str] = Form(default=[]),
     phase_duration_seconds: list[str] = Form(default=[]),
     phase_obstacles: list[str] = Form(default=[]),
@@ -772,13 +784,18 @@ async def action_match_config_save(
     tap_out_enabled: bool = Form(False),
     user: User = Depends(require_user), db: AsyncSession = Depends(get_db),
 ):
-    """Saves the judge's per-match rules override onto ruleset_snapshot (see
-    match_state.update_ruleset_snapshot). ko_countdown_seconds/release_timer_seconds are optional
-    because ruleset_config_form.html doesn't render those inputs at all for a rumble match - in
-    that case the match's existing values are carried forward unchanged (they're inert for a
-    rumble either way - see docs/ARCHITECTURE.md #19)."""
-    match = await db.get(Match, match_id)
-    if not match or match.arena_id != arena_id or match.state not in QUEUED_STATES:
+    """Saves the judge's rules override onto every match currently loaded across the arena's
+    partitions at once (see match_config_form's docstring for why - one shared clock, one
+    ruleset). Re-derives that set fresh rather than trusting anything from the GET request, so a
+    race (a match starting, or a new one being loaded into another partition) between viewing
+    the form and submitting it can't apply the change somewhere stale. ko_countdown_seconds/
+    release_timer_seconds are optional because ruleset_config_form.html doesn't render those
+    inputs at all when every loaded match is a rumble - in that case whichever match's existing
+    values get carried forward unchanged (inert for a rumble either way - see
+    docs/ARCHITECTURE.md #19)."""
+    partitions = await _arena_partitions(db, arena_id)
+    _, matches, _ = await _partition_readiness(db, arena_id, partitions)
+    if not matches:
         return RedirectResponse(url=f"/events/{event_id}/judge/{arena_id}", status_code=303)
 
     def clamp_int(raw: str | None, minimum: int, default: int) -> int:
@@ -807,16 +824,18 @@ async def action_match_config_save(
     if tap_out_enabled:
         end_conditions.append("tap_out")
 
+    reference_snapshot = matches[0].ruleset_snapshot
     config = {
         "phases": phases,
-        "ko_countdown_seconds": clamp_int(ko_countdown_seconds, 1, match.ruleset_snapshot.get("ko_countdown_seconds", DEFAULT_KO_COUNTDOWN_SECONDS)),
-        "release_timer_seconds": clamp_int(release_timer_seconds, 0, match.ruleset_snapshot.get("release_timer_seconds", DEFAULT_RELEASE_TIMER_SECONDS)),
+        "ko_countdown_seconds": clamp_int(ko_countdown_seconds, 1, reference_snapshot.get("ko_countdown_seconds", DEFAULT_KO_COUNTDOWN_SECONDS)),
+        "release_timer_seconds": clamp_int(release_timer_seconds, 0, reference_snapshot.get("release_timer_seconds", DEFAULT_RELEASE_TIMER_SECONDS)),
         "pre_match_countdown_seconds": clamp_int(pre_match_countdown_seconds, 0, DEFAULT_PRE_MATCH_COUNTDOWN_SECONDS),
         "end_conditions": end_conditions,
-        "judges_decision_mode": match.ruleset_snapshot.get("judges_decision_mode", "informal"),
-        "crowd_vote_authoritative": match.ruleset_snapshot.get("crowd_vote_authoritative", False),
+        "judges_decision_mode": reference_snapshot.get("judges_decision_mode", "informal"),
+        "crowd_vote_authoritative": reference_snapshot.get("crowd_vote_authoritative", False),
     }
-    await match_state.update_ruleset_snapshot(db, match, config, user.id)
+    for m in matches:
+        await match_state.update_ruleset_snapshot(db, m, copy.deepcopy(config), user.id)
     return RedirectResponse(url=f"/events/{event_id}/judge/{arena_id}", status_code=303)
 
 
