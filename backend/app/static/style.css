@@ -147,15 +147,22 @@ th { color: var(--muted); font-weight: 600; font-size: .85rem; text-transform: u
    hugging "vs", instead of the whole row wrapping (the old single-line layout) or getting
    truncated (worse - the name becomes unreadable, not just two lines tall). */
 .up-next-side { flex: 1; min-width: 0; display: flex; align-items: center; justify-content: space-between; gap: .5rem; }
-.up-next-side-left .up-next-name { text-align: right; }
-.up-next-side-right .up-next-name { text-align: left; }
+/* The name+result-badge stack (badge only ever renders for a decided match - see result_badge
+   in judge_queue.html - so this is empty space for Up Next's still-unfought matches). Alignment
+   matches the side it's on so a wrapped second name line, and the badge under it, both still
+   hug "vs" in the middle rather than the row's own outer edge. */
+.up-next-name-stack { display: flex; flex-direction: column; gap: .2rem; }
+.up-next-side-left .up-next-name-stack { align-items: flex-end; text-align: right; }
+.up-next-side-right .up-next-name-stack { align-items: flex-start; text-align: left; }
 .up-next-name { font-size: 1rem; font-weight: 700; line-height: 1.2; }
 .up-next-vs { flex-shrink: 0; font-size: .8rem; }
-.up-next-body-multi { flex: 1; text-align: center; font-size: .95rem; font-weight: 700; }
+.up-next-body-multi { flex: 1; display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: .5rem; }
+.up-next-multi-participant { display: flex; flex-direction: column; align-items: center; gap: .2rem; font-size: .95rem; font-weight: 700; }
 /* Recent Matches reuses the exact same matchup row (icon/name/vs layout, see matchup_row in
    judge_queue.html) as Up Next, just without the drag/click affordances - it's read-only, each
-   row is immediately followed by either decision buttons or a result badge, not another row. */
-.recent-match-row { border-top: 1px solid var(--border); padding: .4rem 0; display: flex; align-items: center; gap: .4rem; min-height: 64px; }
+   row is immediately followed by either decision buttons or (once each robot has its own result
+   badge) nothing else, so a bit of margin keeps back-to-back decided matches from crowding. */
+.recent-match-row { border-top: 1px solid var(--border); padding: .4rem 0; margin-bottom: .3rem; display: flex; align-items: center; gap: .4rem; min-height: 64px; }
 @media (max-width: 480px) {
   .up-next-thumb { height: 40px; width: 40px; }
   .up-next-name { font-size: .9rem; }

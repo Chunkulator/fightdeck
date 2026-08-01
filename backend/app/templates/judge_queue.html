@@ -13,24 +13,45 @@
 </div>
 {% endif %}
 
-{% macro colored_matchup(participants, show_thumb=true) %}{% for p in participants %}{% if show_thumb and p.robot.photo_url %}<img class="matchup-thumb" src="{{ p.robot.photo_url }}" alt="">{% endif %}{% if p.robot_id in ineligible_robot_ids %}<span class="robot-name-ineligible">{{ p.robot.name }}</span>{% elif p.readiness == 'unknown' %}<span class="robot-name-not-ready">{{ p.robot.name }}</span>{% else %}{{ p.robot.name }}{% endif %}{% if not loop.last %} <span class="muted">vs</span> {% endif %}{% endfor %}{% endmacro %}
+{% macro robot_name(p) %}{% if p.robot_id in ineligible_robot_ids %}<span class="robot-name-ineligible">{{ p.robot.name }}</span>{% elif p.readiness == 'unknown' %}<span class="robot-name-not-ready">{{ p.robot.name }}</span>{% else %}{{ p.robot.name }}{% endif %}{% endmacro %}
 
-{% macro robot_name(p) %}{% if p.robot_id in ineligible_robot_ids %}<span class="robot-name-ineligible">{{ p.robot.name }}</span>{% elif p.readiness == 'unknown' %}<span class="robot-name-not-ready">{{ p.robot.name }}</span>{% else %}{{ p.robot.name }}{% endif %}{% if p.result == 'eliminated' %} <span class="muted">(counted out)</span>{% elif p.result in ['win', 'loss', 'tie'] %} <span class="muted">({{ p.result }})</span>{% endif %}{% endmacro %}
+{# One badge per robot rather than one badge summarising the whole match - a knockout/tap-out/
+   forfeit badge is about that specific robot's own exit, so it shows regardless of how the rest
+   of the match was ultimately decided (e.g. one robot KO'd, the other two going to a judges'
+   decision in a 3-way). A plain judges'-decision win only badges the winner - the loser side of
+   a judges' decision (no elimination_reason - it wasn't tapped/knocked out, the judges just
+   preferred the other robot) gets no badge at all. #}
+{% macro result_badge(p) %}{% if p.elimination_reason == 'knockout' %}<span class="badge badge-warn">Knocked Out</span>{% elif p.elimination_reason == 'tap_out' %}<span class="badge badge-warn">Tapped Out</span>{% elif p.elimination_reason == 'forfeit' %}<span class="badge badge-warn">Forfeited</span>{% elif p.result == 'win' %}<span class="badge badge-eligible">Winner</span>{% endif %}{% endmacro %}
 
 {% macro matchup_row(m) %}{% if m.participants|length == 2 %}
 <div class="up-next-side up-next-side-left">
   {% if m.participants[0].robot.photo_url %}<img class="up-next-thumb" src="{{ m.participants[0].robot.photo_url }}" alt="">{% endif %}
-  <span class="up-next-name">{{ robot_name(m.participants[0]) }}</span>
+  <div class="up-next-name-stack">
+    <span class="up-next-name">{{ robot_name(m.participants[0]) }}</span>
+    {{ result_badge(m.participants[0]) }}
+  </div>
 </div>
 <span class="muted up-next-vs">vs</span>
 <div class="up-next-side up-next-side-right">
-  <span class="up-next-name">{{ robot_name(m.participants[-1]) }}</span>
+  <div class="up-next-name-stack">
+    <span class="up-next-name">{{ robot_name(m.participants[-1]) }}</span>
+    {{ result_badge(m.participants[-1]) }}
+  </div>
   {% if m.participants[-1].robot.photo_url %}<img class="up-next-thumb" src="{{ m.participants[-1].robot.photo_url }}" alt="">{% endif %}
 </div>
 {% else %}
-{# 3+-way (rumble) matches don't fit the two-sided layout above - fall back to the original
-   inline "A vs B vs C" listing, small thumb per robot, centered. #}
-<div class="up-next-body-multi">{{ colored_matchup(m.participants, show_thumb=True) }}</div>
+{# 3+-way (rumble) matches don't fit the two-sided layout above - fall back to a centered,
+   wrapping list of small per-robot blocks (icon, name, badge). #}
+<div class="up-next-body-multi">
+  {% for p in m.participants %}
+  <div class="up-next-multi-participant">
+    {% if p.robot.photo_url %}<img class="matchup-thumb" src="{{ p.robot.photo_url }}" alt="">{% endif %}
+    <span class="up-next-name">{{ robot_name(p) }}</span>
+    {{ result_badge(p) }}
+  </div>
+  {% if not loop.last %}<span class="muted up-next-vs">vs</span>{% endif %}
+  {% endfor %}
+</div>
 {% endif %}{% endmacro %}
 
 {% macro partition_tabs() %}{% if partitions|length > 1 %}
@@ -60,8 +81,6 @@
     <form method="post" action="/events/{{ event.id }}/judge/{{ arena.id }}/decision"><input type="hidden" name="match_id" value="{{ m.id }}"><input type="hidden" name="winner_robot_id" value="{{ p.robot.id }}"><button class="btn-success" style="width:100%">Winner: {{ p.robot.name }}</button></form>
     {% endfor %}
   </div>
-  {% else %}
-  <p style="text-align:center; margin:.2rem 0 .75rem;"><span class="badge badge-complete">{{ m.decided_by.replace('_',' ') if m.decided_by }}</span></p>
   {% endif %}
   {% endfor %}
 </div>
