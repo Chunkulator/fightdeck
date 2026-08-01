@@ -238,11 +238,16 @@ async def set_all_readiness(db: AsyncSession, match: Match, readiness: str, user
 
 async def begin_pre_match_countdown(db: AsyncSession, match: Match, user_id: str | None = None, now: datetime | None = None) -> Match:
     """The "3, 2, 1, fight" beat before the match clock actually starts. No-ops unless every
-    participant is ready_to_fight (a rumble - see Match.match_type - has no participants to
-    check at all, so it goes by its own single cohort-wide rumble_readiness instead). Ineligible
-    competitors (failed weigh-in/inspection) are surfaced as a prominent warning on the judge
-    console, not a hard block here - a judge can still choose to start the fight anyway (see
-    docs/ARCHITECTURE.md #1).
+    *fighting* participant is ready_to_fight (a rumble - see Match.match_type - has no
+    participants to check at all, so it goes by its own single cohort-wide rumble_readiness
+    instead). A robot marked dns doesn't count towards "every participant ready" and doesn't
+    need to itself be ready_to_fight - it's sitting out, not fighting - but there must be at
+    least two other participants actually fighting for that to make sense (exactly one
+    non-dns participant is the existing "everyone else forfeited" case, handled separately by
+    declare_end_condition/the Load In panel's Forfeit button, not by starting a fight nobody's
+    in). Ineligible competitors (failed weigh-in/inspection) are surfaced as a prominent warning
+    on the judge console, not a hard block here - a judge can still choose to start the fight
+    anyway (see docs/ARCHITECTURE.md #1).
 
     `now` lets a caller starting several matches at once (one per arena partition, see
     docs/ARCHITECTURE.md #18) pass the same timestamp to each, so their pre-match beats stay in
@@ -250,14 +255,28 @@ async def begin_pre_match_countdown(db: AsyncSession, match: Match, user_id: str
     if match.match_type == "rumble":
         if match.rumble_readiness != RTF:
             return match
+        participants = []
     else:
         participants = await _load_participants(db, match.id)
-        if not all(p.readiness == RTF for p in participants):
+        fighting = [p for p in participants if p.readiness != "dns"]
+        if len(fighting) < 2 or not all(p.readiness == RTF for p in fighting):
             return match
+    now = now or datetime.utcnow()
+    # A dns robot never fights - score it out right now, before the live view (and its
+    # KO/Release/Tap Out controls) ever shows this match, rather than leaving it in limbo
+    # until some later decision point. It already reads exactly like any other forfeit
+    # (elimination_reason 'forfeit' -> the DNS badge in result_badge/judge_queue.html) whether
+    # the fight between the rest ends in a knockout or goes to a judges' decision.
+    for p in participants:
+        if p.readiness == "dns":
+            p.result = "loss"
+            p.placement = 2
+            p.elimination_reason = "forfeit"
+            p.eliminated_at = now
     duration = match.ruleset_snapshot.get("pre_match_countdown_seconds", 4)
     match.state = "countdown"
     match.active_countdown_kind = "pre_match"
-    match.active_countdown_started_at = now or datetime.utcnow()
+    match.active_countdown_started_at = now
     match.active_countdown_seconds = duration
     await log_event(db, match, "pre_match_countdown_started", data={"duration_seconds": duration}, user_id=user_id)
     await db.commit()
@@ -404,28 +423,34 @@ async def declare_end_condition(
     user_id: str | None = None,
 ) -> Match:
     """tap_out / forfeit: whoever's in losing_robot_ids loses (or is eliminated for knockout),
-    everyone else in the match wins - unless that's *everyone*, in which case there's no winner
-    and it's a tie instead (a full-house knockout - historically 'double_knockout' - or an
-    all-dns forfeit; either way nobody's left standing to award the win to). These are
-    clear-cut so we go straight to 'complete' - no separate awaiting_decision step needed,
-    unlike a time-expiry judges' decision."""
+    everyone else still fighting wins - unless that's *everyone still fighting*, in which case
+    there's no winner and it's a tie instead (a full-house knockout - historically
+    'double_knockout' - or an all-dns forfeit; either way nobody's left standing to award the
+    win to). Only ever touches participants still result == 'unknown' - a robot already scored
+    as dns (see begin_pre_match_countdown) sat this fight out entirely and keeps its own DNS
+    badge no matter how the rest of the field resolves, rather than being swept up into a "wins
+    by default" or "part of the tie" outcome it was never actually part of. These are clear-cut
+    so we go straight to 'complete' - no separate awaiting_decision step needed, unlike a
+    time-expiry judges' decision."""
     participants = await _load_participants(db, match.id)
+    fighting = [p for p in participants if p.result == "unknown"]
     losing_set = set(losing_robot_ids)
     decided_by = condition
-    if len(participants) > 1 and losing_set == {p.robot_id for p in participants}:
-        for p in participants:
+    if len(fighting) > 1 and losing_set == {p.robot_id for p in fighting}:
+        for p in fighting:
             p.result = "tie"
             p.placement = 1
-            # Everyone forfeited (all-DNS), not just tied on merit - each still gets its own
-            # elimination_reason so the queue's per-robot badge (result_badge in judge_queue.html)
-            # shows DNS instead of leaving the row with no badge at all.
+            # Everyone still fighting forfeited (all-DNS) or was knocked out together, not just
+            # tied on merit - each still gets its own elimination_reason so the queue's per-robot
+            # badge (result_badge in judge_queue.html) shows DNS instead of leaving the row with
+            # no badge at all.
             if condition == "forfeit":
                 p.elimination_reason = condition
                 p.eliminated_at = datetime.utcnow()
         if condition == "knockout":
             decided_by = "double_knockout"
     else:
-        for p in participants:
+        for p in fighting:
             if p.robot_id in losing_set:
                 p.result = "eliminated" if condition != "forfeit" else "loss"
                 p.placement = 2
@@ -451,10 +476,14 @@ async def resolve_countdown(db: AsyncSession, match: Match, user_id: str | None 
     """Called when the KO countdown's own window (client-ticked, default 10s) runs out.
     Whoever is toggled 'being counted' at that moment is knocked out; whoever isn't wins -
     unless more than one robot survives the count, in which case there's no clear single
-    winner and it's handed to the judges' decision instead of guessing."""
+    winner and it's handed to the judges' decision instead of guessing. Survivors are counted
+    among still-fighting (result == 'unknown') participants only - a robot already scored dns
+    (see begin_pre_match_countdown) was never in this count to begin with, so it shouldn't
+    inflate the survivor tally and block a clear-cut win the actual fighters earned."""
     participants = await _load_participants(db, match.id)
-    counted = [p.robot_id for p in participants if p.being_counted]
-    survivor_count = len(participants) - len(counted)
+    fighting = [p for p in participants if p.result == "unknown"]
+    counted = [p.robot_id for p in fighting if p.being_counted]
+    survivor_count = len(fighting) - len(counted)
 
     if not counted:
         match.ko_countdown_started_at_elapsed = None

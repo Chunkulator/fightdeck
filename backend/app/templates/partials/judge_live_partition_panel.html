@@ -27,7 +27,10 @@
 {% set ko_enabled = 'ko_countdown' in match.ruleset_snapshot.get('end_conditions', []) or 'knockout' in match.ruleset_snapshot.get('end_conditions', []) or 'double_knockout' in match.ruleset_snapshot.get('end_conditions', []) %}
 {% set controls_disabled = 'disabled' if match.state == 'countdown' else '' %}
 <div class="robot-columns">
-  {% for p in match.participants %}
+  {% for p in match.participants if p.result == 'unknown' %}
+  {# A dns robot (see match_state.begin_pre_match_countdown) is already scored out before the
+     fight ever goes live - it never gets a column here, so the judge only sees KO/Release/Tap
+     Out controls for whoever's actually fighting. #}
   <div class="robot-column">
     {% if p.robot.photo_url %}<img src="{{ p.robot.photo_url }}" alt="" style="align-self:center; width:120px; height:120px; object-fit:cover; border-radius:8px;">{% endif %}
     <h4>{{ p.robot.name }}</h4>
@@ -73,6 +76,8 @@
     {% for p in match.participants %}
     {{ p.robot.name }}
     {% if p.result == 'eliminated' %}<span class="muted" style="font-size:.8rem;">(counted out)</span>
+    {% elif p.elimination_reason == 'forfeit' %}<span class="muted" style="font-size:.8rem;">(DNS)</span>
+    {% elif p.elimination_reason == 'disqualified' %}<span class="muted" style="font-size:.8rem;">(DSQ)</span>
     {% elif p.result == 'unknown' %}
     <form method="post" action="/events/{{ event.id }}/judge/{{ arena.id }}/decision" style="display:inline;">
       <input type="hidden" name="match_id" value="{{ match.id }}">

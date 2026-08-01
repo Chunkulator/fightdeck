@@ -454,11 +454,11 @@ async def _decided_match_for_slot(db: AsyncSession, arena_id: str, partition_id:
 
 async def _partition_readiness(db: AsyncSession, arena_id: str, partitions: list[ArenaPartition]) -> tuple[bool, list[Match], list[str]]:
     """Whether every partition slot currently holding a match (or the single unpartitioned slot)
-    has all its participants ready_to_fight - an empty slot (nothing loaded there) doesn't block
-    starting the ones that are ready, but a slot WITH a match that isn't fully ready blocks
-    starting *any* of them, since one shared clock is about to start for the whole group (see
-    docs/ARCHITECTURE.md #18). Returns (all_ready, every loaded match regardless of readiness,
-    names of the not-yet-ready partitions for the Load In pane's message)."""
+    is ready to start - an empty slot (nothing loaded there) doesn't block starting the ones that
+    are ready, but a slot WITH a match that isn't fully ready blocks starting *any* of them,
+    since one shared clock is about to start for the whole group (see docs/ARCHITECTURE.md #18).
+    Returns (all_ready, every loaded match regardless of readiness, names of the not-yet-ready
+    partitions for the Load In pane's message)."""
     slots = [(p.id, p.name) for p in partitions] or [(None, None)]
     matches = []
     not_ready_names = []
@@ -466,12 +466,16 @@ async def _partition_readiness(db: AsyncSession, arena_id: str, partitions: list
         m = await _next_up_match_for_slot(db, arena_id, slot_id)
         if m:
             matches.append(m)
-            # a rumble has no participants at all to check (see Match.match_type) - its own
-            # single cohort-wide rumble_readiness stands in for "every participant ready", since
-            # `all(...)` on an empty participant list would otherwise be vacuously true
-            is_ready = m.rumble_readiness == "ready_to_fight" if m.match_type == "rumble" else all(
-                p.readiness == "ready_to_fight" for p in m.participants
-            )
+            if m.match_type == "rumble":
+                # No participants at all to check (see Match.match_type) - its own single
+                # cohort-wide rumble_readiness stands in for "every participant ready".
+                is_ready = m.rumble_readiness == "ready_to_fight"
+            else:
+                # A robot marked dns sits this match out rather than needing to itself be
+                # ready_to_fight (see match_state.begin_pre_match_countdown) - "ready" only
+                # requires the ones actually fighting, and there must be at least two of them.
+                fighting = [p for p in m.participants if p.readiness != "dns"]
+                is_ready = len(fighting) >= 2 and all(p.readiness == "ready_to_fight" for p in fighting)
             if not is_ready:
                 not_ready_names.append(slot_name)
     return (not not_ready_names, matches, not_ready_names)

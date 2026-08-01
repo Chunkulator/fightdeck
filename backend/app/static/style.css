@@ -185,6 +185,15 @@ th { color: var(--muted); font-weight: 600; font-size: .85rem; text-transform: u
    toggleResultEdit in live.js). Row layout + wrap so the pair still fits a narrow name-stack
    column on mobile instead of overflowing. */
 .result-edit-slot { display: none; gap: .3rem; flex-wrap: wrap; }
+/* Left-side robots have their name/badge right-aligned (see .up-next-side-left .up-next-name-stack
+   above) - the edit slot's own row of buttons needs the same treatment, or it hugs the left edge
+   of whatever extra width the buttons add beyond the name instead of hugging "vs" like everything
+   else in that column does. */
+.up-next-side-left .result-edit-slot { justify-content: flex-end; }
+/* Bigger than a plain badge (this is a real decision, not just a label) and, since "Winner" and
+   "DSQ" are different lengths, a shared min-width so the pair lines up evenly instead of DSQ
+   looking small next to Winner. */
+.result-edit-btn { padding: .45rem 1rem; font-size: .85rem; border-radius: 6px; min-width: 5.5rem; }
 @media (max-width: 480px) {
   .up-next-thumb { height: 40px; width: 40px; }
   .up-next-name { font-size: .9rem; }
