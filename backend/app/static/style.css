@@ -140,12 +140,15 @@ th { color: var(--muted); font-weight: 600; font-size: .85rem; text-transform: u
 .up-next-item:hover { background: var(--panel2); border-radius: 8px; }
 .up-next-item.dragging { opacity: .35; }
 .up-next-thumb { height: 64px; width: 64px; object-fit: cover; border-radius: 8px; flex-shrink: 0; }
-/* Left robot (icon then name, left-aligned) and right robot (name then icon, right-aligned) each
-   get half the row, with "vs" fixed in the middle - a name that doesn't fit wraps onto a second
-   line within its own half instead of the whole row wrapping (the old single-line layout) or
-   getting truncated (worse - the name becomes unreadable, not just two lines tall). */
-.up-next-side { flex: 1; min-width: 0; display: flex; align-items: center; gap: .5rem; }
-.up-next-side-right { flex-direction: row-reverse; text-align: right; }
+/* Each robot gets half the row, icon on its own outer edge and name pushed up against "vs" in
+   the middle (space-between, with each side's DOM order - icon-then-name on the left,
+   name-then-icon on the right - doing the mirroring) - symmetric around "vs" except for the
+   grab handle. A name that doesn't fit wraps onto a second line within its own half, still
+   hugging "vs", instead of the whole row wrapping (the old single-line layout) or getting
+   truncated (worse - the name becomes unreadable, not just two lines tall). */
+.up-next-side { flex: 1; min-width: 0; display: flex; align-items: center; justify-content: space-between; gap: .5rem; }
+.up-next-side-left .up-next-name { text-align: right; }
+.up-next-side-right .up-next-name { text-align: left; }
 .up-next-name { font-size: 1rem; font-weight: 700; line-height: 1.2; }
 .up-next-vs { flex-shrink: 0; font-size: .8rem; }
 @media (max-width: 480px) {
