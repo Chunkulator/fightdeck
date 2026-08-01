@@ -7,6 +7,24 @@ function toggleCancelConfirm() {
   btn.style.display = btn.style.display === "none" ? "inline-block" : "none";
 }
 
+// Recent Matches panel's pencil control - purely client-side swap of each participant's normal
+// result badge for a "Winner?" reassignment button in the exact same slot (see result_badge in
+// judge_queue.html), so an in-edit row looks exactly like a still-pending awaiting_decision one.
+// Nothing is submitted (and no match state changes) until a judge actually picks a winner, so
+// the "X" undoing back to the pencil is just hiding those buttons again, no server round-trip
+// needed to "undo" an edit that was never sent.
+function toggleResultEdit(btn) {
+  const row = btn.closest(".recent-match-row");
+  if (!row) return;
+  const opening = btn.getAttribute("aria-label") !== "Cancel edit";
+  row.querySelectorAll(".result-badge-slot").forEach((el) => { el.style.display = opening ? "none" : ""; });
+  row.querySelectorAll(".result-edit-slot").forEach((el) => { el.style.display = opening ? "inline-block" : "none"; });
+  const caption = row.nextElementSibling;
+  if (caption && caption.classList.contains("result-edit-caption")) caption.style.display = opening ? "block" : "none";
+  btn.innerHTML = opening ? "&#10005;" : "&#9998;";
+  btn.setAttribute("aria-label", opening ? "Cancel edit" : "Edit result");
+}
+
 // Pages with a #ajax-zone element (judge console, scrutineering) patch just that zone in
 // place instead of a full page reload/navigation on every form submit - avoids the visible
 // reflow/glitch/scroll-jump a real navigation causes. Every other page (event hub tabs, etc.)

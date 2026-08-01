@@ -71,7 +71,7 @@
         <div class="phase-segment" style="width:{{ (phase.duration_seconds / phase_progress.total_seconds * 100)|round(2) }}%; background:{{ phase.color }};"></div>
         {% endfor %}
         <div id="phase-bar-fill" style="position:absolute; top:0; left:0; height:100%; background:rgba(0,0,0,.45); width:{{ (phase_progress.elapsed_seconds / phase_progress.total_seconds * 100)|round(2) }}%;"></div>
-        <div id="phase-bar-countdown" style="position:absolute; top:0; left:0; height:100%; display:none; align-items:center; justify-content:flex-end; padding-right:.5rem; font-weight:800; font-size:1.1rem; color:#fff; text-shadow:0 1px 3px rgba(0,0,0,.8);"></div>
+        <div id="phase-bar-countdown" style="position:absolute; top:0; left:0; height:100%; display:none; align-items:center; justify-content:flex-end; padding-right:.5rem; font-weight:800; font-size:2.2rem; color:#fff; text-shadow:0 1px 3px rgba(0,0,0,.8);"></div>
       </div>
     </div>
     {% endif %}

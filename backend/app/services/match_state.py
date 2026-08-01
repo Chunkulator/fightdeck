@@ -593,6 +593,34 @@ async def submit_informal_decision(
     return match
 
 
+async def edit_decision(db: AsyncSession, match: Match, winner_robot_id: str, user_id: str | None = None) -> Match:
+    """Recent Matches panel's pencil control - corrects an already-complete match's winner after
+    the fact. Unlike submit_informal_decision (which only ever touches still-pending
+    participants), this always reassigns every participant: the original call might have been a
+    knockout, tap-out, forfeit or judges' decision, and an edit always resolves to a clean
+    judges'-decision-style win rather than trying to merge with whatever elimination_reason/badge
+    the original decision carried. completed_at is left untouched, so this never disturbs the
+    Recent Matches panel's queue_position-based ordering (see _recent_matches_for_arena in
+    app.routers.events) - editing a result doesn't make it jump around the list."""
+    if match.state != "complete" or match.match_type == "rumble":
+        return match
+    participants = await _load_participants(db, match.id)
+    for p in participants:
+        if p.robot_id == winner_robot_id:
+            p.result = "win"
+            p.placement = 1
+        else:
+            p.result = "loss"
+            p.placement = 2
+        p.elimination_reason = None
+        p.eliminated_at = None
+    match.decided_by = "judges_decision"
+    await log_event(db, match, "decision_edited", robot_id=winner_robot_id, user_id=user_id)
+    await db.commit()
+    await _broadcast_match(db, match, kind="match_complete")
+    return match
+
+
 async def complete_rumble(db: AsyncSession, match: Match, user_id: str | None = None) -> Match:
     """A rumble (see Match.match_type) times out into 'awaiting_decision' exactly like a
     standard match (see time_expire) - but it never tracked individual results, so there's no

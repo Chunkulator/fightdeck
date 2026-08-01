@@ -510,18 +510,26 @@ async def _recent_matches_for_arena(db: AsyncSession, arena_id: str, completed_l
     needs to see all of them) plus the `completed_limit` most recently completed matches, newest
     first. Returns (combined list, has_more) - has_more drives whether the "Earlier matches"
     button renders at all, fetching one extra completed row to answer that without a separate
-    count query."""
+    count query.
+
+    Both buckets are ordered by queue_position (descending), not completed_at: queue_position is
+    assigned once at scheduling and never changes, whereas completed_at is stamped fresh the
+    instant a judge enters a decision. Sorting the combined list by completed_at would make a
+    match jump straight to the top of the completed bucket the moment it's decided, reshuffling
+    the whole panel out from under the judge mid-click. queue_position keeps every match's slot
+    stable across its awaiting_decision -> complete transition."""
     awaiting = await _awaiting_decision_matches_for_arena(db, arena_id)
     result = await db.execute(
         select(Match)
         .where(Match.arena_id == arena_id, Match.state == "complete")
         .options(selectinload(Match.participants).selectinload(MatchParticipant.robot))
-        .order_by(Match.completed_at.desc())
+        .order_by(Match.queue_position.desc())
         .limit(completed_limit + 1)
     )
     completed = list(result.scalars().all())
     has_more = len(completed) > completed_limit
-    return awaiting + completed[:completed_limit], has_more
+    combined = sorted(awaiting + completed[:completed_limit], key=lambda m: m.queue_position, reverse=True)
+    return combined, has_more
 
 
 @router.get("/{event_id}/judge")
@@ -1105,6 +1113,21 @@ async def action_rumble_complete(
     match = await db.get(Match, match_id)
     if match and match.state == "awaiting_decision":
         await match_state.complete_rumble(db, match, user.id)
+    return RedirectResponse(url=f"/events/{event_id}/judge/{arena_id}", status_code=303)
+
+
+@router.post("/{event_id}/judge/{arena_id}/decision/edit")
+async def action_decision_edit(
+    event_id: str, arena_id: str, match_id: str = Form(...), winner_robot_id: str = Form(...),
+    user: User = Depends(require_user), db: AsyncSession = Depends(get_db),
+):
+    """Recent Matches panel's pencil control (see judge_queue.html's result-edit-panel) - lets a
+    judge correct an already-decided match's winner after the fact. Unlike action_decision, which
+    only ever resolves a still-pending awaiting_decision match, this targets an already-complete
+    one; see match_state.edit_decision for how the reassignment itself works."""
+    match = await db.get(Match, match_id)
+    if match:
+        await match_state.edit_decision(db, match, winner_robot_id, user.id)
     return RedirectResponse(url=f"/events/{event_id}/judge/{arena_id}", status_code=303)
 
 
