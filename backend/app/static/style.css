@@ -136,7 +136,11 @@ th { color: var(--muted); font-weight: 600; font-size: .85rem; text-transform: u
 .readiness-grid label:has(input:checked) { border-color: var(--blue); background: var(--panel2); color: var(--blue); }
 .readiness-grid input[type="radio"] { position: absolute; opacity: 0; pointer-events: none; }
 
-.up-next-item { border-top: 1px solid var(--border); padding: .4rem 0; cursor: grab; user-select: none; display: flex; align-items: center; gap: .4rem; min-height: 64px; }
+/* flex-shrink:0 matters here - #up-next-list is itself a flex column with max-height+overflow-y
+   (see judge_queue.html), and without this a row taller than the others (a 3+-way match
+   wrapping to two lines - see .up-next-body-multi) can get compressed below its own content's
+   height instead of the column just scrolling, overlapping the row after it. */
+.up-next-item { border-top: 1px solid var(--border); padding: .4rem 0; cursor: grab; user-select: none; display: flex; align-items: center; gap: .4rem; min-height: 64px; flex-shrink: 0; }
 .up-next-item:hover { background: var(--panel2); border-radius: 8px; }
 .up-next-item.dragging { opacity: .35; }
 .up-next-thumb { height: 64px; width: 64px; object-fit: cover; border-radius: 8px; flex-shrink: 0; }
@@ -177,7 +181,7 @@ th { color: var(--muted); font-weight: 600; font-size: .85rem; text-transform: u
 }
 .result-edit-toggle:hover { color: var(--text); border-color: var(--text); }
 /* result_badge's two slots for a completed match - the normal badge and the (usually hidden)
-   "Winner?"/"DNS?" reassignment buttons - live in the same spot, one shown at a time (see
+   "Winner"/"DSQ" reassignment buttons - live in the same spot, one shown at a time (see
    toggleResultEdit in live.js). Row layout + wrap so the pair still fits a narrow name-stack
    column on mobile instead of overflowing. */
 .result-edit-slot { display: none; gap: .3rem; flex-wrap: wrap; }

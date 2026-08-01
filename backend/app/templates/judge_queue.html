@@ -16,25 +16,30 @@
 {% macro robot_name(p) %}{% if p.robot_id in ineligible_robot_ids %}<span class="robot-name-ineligible">{{ p.robot.name }}</span>{% elif p.readiness == 'unknown' %}<span class="robot-name-not-ready">{{ p.robot.name }}</span>{% else %}{{ p.robot.name }}{% endif %}{% endmacro %}
 
 {# One badge per robot rather than one badge summarising the whole match - a knockout/tap-out/
-   forfeit badge is about that specific robot's own exit, so it shows regardless of how the rest
+   DNS/DSQ badge is about that specific robot's own exit, so it shows regardless of how the rest
    of the match was ultimately decided (e.g. one robot KO'd, the other two going to a judges'
-   decision in a 3-way). A plain judges'-decision win only badges the winner - the loser side of
-   a judges' decision (no elimination_reason - it wasn't tapped/knocked out, the judges just
-   preferred the other robot) gets no badge text, but still gets an invisible one of the same
-   size (visibility:hidden, not a conditional empty string) so the winner's real badge doesn't
-   pull that name up out of line with everyone else's - every row reserves the same badge-height
-   space whether or not it ends up filled.
+   decision in a 3-way). DNS (elimination_reason 'forfeit') and DSQ (elimination_reason
+   'disqualified') are deliberately separate badges - DNS means the robot never started the
+   fight at all (see declare_end_condition), DSQ means it was disqualified after the fact, quite
+   possibly after actually fighting (see match_state.edit_disqualify) - conflating them would
+   erase that distinction from the record. A plain judges'-decision win only badges the winner -
+   the loser side of a judges' decision (no elimination_reason - it wasn't tapped/knocked
+   out/DNS/DSQ'd, the judges just preferred the other robot) gets no badge text, but still gets
+   an invisible one of the same size (visibility:hidden, not a conditional empty string) so the
+   winner's real badge doesn't pull that name up out of line with everyone else's - every row
+   reserves the same badge-height space whether or not it ends up filled.
 
    A still-pending survivor in an awaiting_decision match (see #6/#19 - a rumble has no
-   participants to reach this case at all) gets a small clickable "Winner?" button right in that
+   participants to reach this case at all) gets a small clickable "Winner" button right in that
    same slot instead of a plain badge - the judge's decision lives exactly where the resulting
    Winner badge will end up once it's made, rather than a separate oversized button elsewhere.
 
-   A completed (non-rumble) match also always renders a second, normally-hidden "Winner?" button
-   in this same slot (.result-edit-slot) - the Recent Matches panel's pencil control (see
-   toggleResultEdit in live.js) reveals these in place of the normal badges so an in-edit row
-   looks exactly like a still-pending awaiting_decision one, just reachable after the fact. #}
-{% macro result_badge(p, m) %}<span class="result-badge-slot">{% if p.elimination_reason == 'knockout' %}<span class="badge badge-warn">KO</span>{% elif p.elimination_reason == 'tap_out' %}<span class="badge badge-warn">Tap out</span>{% elif p.elimination_reason == 'forfeit' %}<span class="badge badge-warn">DNS</span>{% elif p.result == 'win' %}<span class="badge badge-eligible">Winner</span>{% elif m.state == 'awaiting_decision' and p.result == 'unknown' %}<form method="post" action="/events/{{ event.id }}/judge/{{ arena.id }}/decision" style="display:inline;"><input type="hidden" name="match_id" value="{{ m.id }}"><input type="hidden" name="winner_robot_id" value="{{ p.robot.id }}"><button type="submit" class="btn-success" style="padding:.3rem .8rem; font-size:.85rem; border-radius:6px;">Winner?</button></form>{% else %}<span class="badge" style="visibility:hidden;">&nbsp;</span>{% endif %}</span>{% if m.state == 'complete' and m.match_type != 'rumble' %}<span class="result-edit-slot"><form method="post" action="/events/{{ event.id }}/judge/{{ arena.id }}/decision/edit" style="display:inline;"><input type="hidden" name="match_id" value="{{ m.id }}"><input type="hidden" name="winner_robot_id" value="{{ p.robot.id }}"><button type="submit" class="btn-success" style="padding:.3rem .8rem; font-size:.85rem; border-radius:6px;">Winner?</button></form><form method="post" action="/events/{{ event.id }}/judge/{{ arena.id }}/decision/edit-dns" style="display:inline;"><input type="hidden" name="match_id" value="{{ m.id }}"><input type="hidden" name="robot_id" value="{{ p.robot.id }}"><button type="submit" class="btn-danger" style="padding:.3rem .8rem; font-size:.85rem; border-radius:6px;">DNS?</button></form></span>{% endif %}{% endmacro %}
+   A completed (non-rumble) match also always renders a second, normally-hidden pair of
+   "Winner"/"DSQ" buttons in this same slot (.result-edit-slot) - the Recent Matches panel's
+   pencil control (see toggleResultEdit in live.js) reveals these in place of the normal badges
+   so an in-edit row looks exactly like a still-pending awaiting_decision one, just reachable
+   after the fact, with disqualification as an extra option a live decision doesn't need. #}
+{% macro result_badge(p, m) %}<span class="result-badge-slot">{% if p.elimination_reason == 'knockout' %}<span class="badge badge-warn">KO</span>{% elif p.elimination_reason == 'tap_out' %}<span class="badge badge-warn">Tap out</span>{% elif p.elimination_reason == 'forfeit' %}<span class="badge badge-warn">DNS</span>{% elif p.elimination_reason == 'disqualified' %}<span class="badge badge-warn">DSQ</span>{% elif p.result == 'win' %}<span class="badge badge-eligible">Winner</span>{% elif m.state == 'awaiting_decision' and p.result == 'unknown' %}<form method="post" action="/events/{{ event.id }}/judge/{{ arena.id }}/decision" style="display:inline;"><input type="hidden" name="match_id" value="{{ m.id }}"><input type="hidden" name="winner_robot_id" value="{{ p.robot.id }}"><button type="submit" class="btn-success" style="padding:.3rem .8rem; font-size:.85rem; border-radius:6px;">Winner</button></form>{% else %}<span class="badge" style="visibility:hidden;">&nbsp;</span>{% endif %}</span>{% if m.state == 'complete' and m.match_type != 'rumble' %}<span class="result-edit-slot"><form method="post" action="/events/{{ event.id }}/judge/{{ arena.id }}/decision/edit" style="display:inline;"><input type="hidden" name="match_id" value="{{ m.id }}"><input type="hidden" name="winner_robot_id" value="{{ p.robot.id }}"><button type="submit" class="btn-success" style="padding:.3rem .8rem; font-size:.85rem; border-radius:6px;">Winner</button></form><form method="post" action="/events/{{ event.id }}/judge/{{ arena.id }}/decision/edit-dsq" style="display:inline;"><input type="hidden" name="match_id" value="{{ m.id }}"><input type="hidden" name="robot_id" value="{{ p.robot.id }}"><button type="submit" class="btn-danger" style="padding:.3rem .8rem; font-size:.85rem; border-radius:6px;">DSQ</button></form></span>{% endif %}{% endmacro %}
 
 {% macro matchup_row(m) %}{% if m.match_type == 'rumble' %}
 {# An open call, not a scheduled roster (see Match.match_type) - there's never a participant
@@ -97,6 +102,11 @@
     <div class="recent-match-body">{{ matchup_row(m) }}</div>
     {% if can_edit_result %}
     <button type="button" class="result-edit-toggle" onclick="toggleResultEdit(this)" aria-label="Edit result">&#9998;</button>
+    {% else %}
+    {# Same slot, same size, just not interactive - so rows that can't be edited yet (still
+       awaiting a decision) or ever (a rumble) still line up with the ones that can, rather than
+       their icon/name column shifting right to fill the gap. #}
+    <span class="result-edit-toggle" style="visibility:hidden;" aria-hidden="true">&#9998;</span>
     {% endif %}
   </div>
   {% if can_edit_result %}

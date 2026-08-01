@@ -77,13 +77,13 @@
     <form method="post" action="/events/{{ event.id }}/judge/{{ arena.id }}/decision" style="display:inline;">
       <input type="hidden" name="match_id" value="{{ match.id }}">
       <input type="hidden" name="winner_robot_id" value="{{ p.robot.id }}">
-      <button type="submit" class="btn-success" style="padding:.3rem .8rem; font-size:.85rem; border-radius:6px;">Winner?</button>
+      <button type="submit" class="btn-success" style="padding:.3rem .8rem; font-size:.85rem; border-radius:6px;">Winner</button>
     </form>
     {% endif %}
     {% if not loop.last %} <span class="muted">vs</span> {% endif %}
     {% endfor %}
   </div>
-  <p class="muted" style="font-size:.85rem; margin-top:.5rem;">This partition's fight is over - tap "Winner?" to enter the result.</p>
+  <p class="muted" style="font-size:.85rem; margin-top:.5rem;">This partition's fight is over - tap "Winner" to enter the result.</p>
 </div>
 {% elif match and match.state == 'complete' and match.match_type == 'rumble' %}
 <div style="margin-top:1rem; text-align:center;">

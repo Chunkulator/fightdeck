@@ -628,15 +628,18 @@ async def edit_decision(db: AsyncSession, match: Match, winner_robot_id: str, us
 
 
 async def edit_disqualify(db: AsyncSession, match: Match, robot_id: str, user_id: str | None = None) -> Match:
-    """Recent Matches panel's pencil control, DNS side - retroactively disqualifies one
+    """Recent Matches panel's pencil control, DSQ side - retroactively disqualifies one
     participant of an already-complete match (e.g. a post-match weigh-in violation), rather than
-    reassigning the winner outright (see edit_decision). Mirrors declare_end_condition's forfeit
-    logic: whoever's left un-disqualified wins if there's exactly one of them, or it's an
-    all-DNS tie (see the forfeit branch of declare_end_condition) if disqualifying this robot
-    empties the field entirely - otherwise (2+ still standing) only this one robot's own badge
-    changes, leaving whatever the others' results already were. Like edit_decision,
-    completed_at is left untouched so this can't disturb the Recent Matches panel's
-    queue_position-based ordering."""
+    reassigning the winner outright (see edit_decision). "disqualified" is its own
+    elimination_reason, distinct from "forfeit" (DNS) - a DSQ can happen to a robot that
+    genuinely fought, where DNS specifically means it never started at all (see
+    declare_end_condition) - so the two get their own badges (result_badge in judge_queue.html)
+    rather than being conflated. Mirrors declare_end_condition's forfeit logic otherwise:
+    whoever's left un-disqualified wins if there's exactly one of them, or it's an all-out tie if
+    disqualifying this robot empties the field entirely - otherwise (2+ still standing) only this
+    one robot's own badge changes, leaving whatever the others' results already were. Like
+    edit_decision, completed_at is left untouched so this can't disturb the Recent Matches
+    panel's queue_position-based ordering."""
     if match.state != "complete" or match.match_type == "rumble":
         return match
     participants = await _load_participants(db, match.id)
@@ -644,10 +647,10 @@ async def edit_disqualify(db: AsyncSession, match: Match, robot_id: str, user_id
     if not target:
         return match
     target.result = "loss"
-    target.elimination_reason = "forfeit"
+    target.elimination_reason = "disqualified"
     target.eliminated_at = datetime.utcnow()
     target.placement = None
-    still_standing = [p for p in participants if p.elimination_reason != "forfeit"]
+    still_standing = [p for p in participants if p.elimination_reason not in ("forfeit", "disqualified")]
     if len(still_standing) == 1:
         still_standing[0].result = "win"
         still_standing[0].placement = 1
@@ -655,8 +658,8 @@ async def edit_disqualify(db: AsyncSession, match: Match, robot_id: str, user_id
         for p in participants:
             p.result = "tie"
             p.placement = 1
-    match.decided_by = "forfeit"
-    await log_event(db, match, "decision_edited_dns", robot_id=robot_id, user_id=user_id)
+    match.decided_by = "disqualified"
+    await log_event(db, match, "decision_edited_dsq", robot_id=robot_id, user_id=user_id)
     await db.commit()
     await _broadcast_match(db, match, kind="match_complete")
     return match

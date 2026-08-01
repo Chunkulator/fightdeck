@@ -1131,14 +1131,15 @@ async def action_decision_edit(
     return RedirectResponse(url=f"/events/{event_id}/judge/{arena_id}", status_code=303)
 
 
-@router.post("/{event_id}/judge/{arena_id}/decision/edit-dns")
-async def action_decision_edit_dns(
+@router.post("/{event_id}/judge/{arena_id}/decision/edit-dsq")
+async def action_decision_edit_dsq(
     event_id: str, arena_id: str, match_id: str = Form(...), robot_id: str = Form(...),
     user: User = Depends(require_user), db: AsyncSession = Depends(get_db),
 ):
-    """Recent Matches panel's pencil control, DNS side - the red "DNS?" button next to the green
+    """Recent Matches panel's pencil control, DSQ side - the red "DSQ?" button next to the green
     "Winner?" one, for retroactively disqualifying a participant instead of reassigning the win;
-    see match_state.edit_disqualify for how the rest of the field is affected."""
+    see match_state.edit_disqualify for how the rest of the field is affected (and why DSQ is a
+    separate status from DNS)."""
     match = await db.get(Match, match_id)
     if match:
         await match_state.edit_disqualify(db, match, robot_id, user.id)
