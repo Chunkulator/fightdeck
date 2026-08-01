@@ -15,6 +15,8 @@
 
 {% macro colored_matchup(participants, show_thumb=true) %}{% for p in participants %}{% if show_thumb and p.robot.photo_url %}<img class="matchup-thumb" src="{{ p.robot.photo_url }}" alt="">{% endif %}{% if p.robot_id in ineligible_robot_ids %}<span class="robot-name-ineligible">{{ p.robot.name }}</span>{% elif p.readiness == 'unknown' %}<span class="robot-name-not-ready">{{ p.robot.name }}</span>{% else %}{{ p.robot.name }}{% endif %}{% if not loop.last %} <span class="muted">vs</span> {% endif %}{% endfor %}{% endmacro %}
 
+{% macro robot_name(p) %}{% if p.robot_id in ineligible_robot_ids %}<span class="robot-name-ineligible">{{ p.robot.name }}</span>{% elif p.readiness == 'unknown' %}<span class="robot-name-not-ready">{{ p.robot.name }}</span>{% else %}{{ p.robot.name }}{% endif %}{% endmacro %}
+
 {% macro partition_tabs() %}{% if partitions|length > 1 %}
 <div style="display:flex; gap:.5rem; margin-bottom:1rem; flex-wrap:wrap;">
   {% for p in partitions %}
@@ -140,12 +142,15 @@
   <div id="up-next-list" data-load-in-url="/events/{{ event.id }}/judge/{{ arena.id }}/load-in" data-reorder-url="/events/{{ event.id }}/judge/{{ arena.id }}/reorder" data-partition="{{ selected_partition_id or '' }}" style="display:flex; flex-direction:column; gap:.25rem; max-height:60vh; overflow-y:auto;">
     {% for m in upcoming_matches %}
     <div class="up-next-item" draggable="true" data-match-id="{{ m.id }}">
-      {% if m.participants[0].robot.photo_url %}<img class="up-next-thumb" src="{{ m.participants[0].robot.photo_url }}" alt="">{% endif %}
-      <div class="up-next-body">
-        <div class="matchup" style="font-size:1rem">{{ colored_matchup(m.participants, show_thumb=False) }}</div>
-        {% if m.round_label %}<p class="muted" style="margin:.15rem 0 0; font-size:.8rem;">{{ m.round_label }}</p>{% endif %}
+      <div class="up-next-side">
+        {% if m.participants[0].robot.photo_url %}<img class="up-next-thumb" src="{{ m.participants[0].robot.photo_url }}" alt="">{% endif %}
+        <span class="up-next-name">{{ robot_name(m.participants[0]) }}</span>
       </div>
-      {% if m.participants|length > 1 and m.participants[-1].robot.photo_url %}<img class="up-next-thumb" src="{{ m.participants[-1].robot.photo_url }}" alt="">{% endif %}
+      <span class="muted up-next-vs">vs</span>
+      <div class="up-next-side up-next-side-right">
+        {% if m.participants|length > 1 %}<span class="up-next-name">{{ robot_name(m.participants[-1]) }}</span>{% endif %}
+        {% if m.participants|length > 1 and m.participants[-1].robot.photo_url %}<img class="up-next-thumb" src="{{ m.participants[-1].robot.photo_url }}" alt="">{% endif %}
+      </div>
       <span class="drag-handle" aria-hidden="true">⠿</span>
     </div>
     {% endfor %}

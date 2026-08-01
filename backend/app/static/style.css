@@ -136,11 +136,22 @@ th { color: var(--muted); font-weight: 600; font-size: .85rem; text-transform: u
 .readiness-grid label:has(input:checked) { border-color: var(--blue); background: var(--panel2); color: var(--blue); }
 .readiness-grid input[type="radio"] { position: absolute; opacity: 0; pointer-events: none; }
 
-.up-next-item { border-top: 1px solid var(--border); padding: .4rem 0; cursor: grab; user-select: none; display: flex; align-items: stretch; gap: .6rem; min-height: 64px; }
+.up-next-item { border-top: 1px solid var(--border); padding: .4rem 0; cursor: grab; user-select: none; display: flex; align-items: center; gap: .4rem; min-height: 64px; }
 .up-next-item:hover { background: var(--panel2); border-radius: 8px; }
 .up-next-item.dragging { opacity: .35; }
 .up-next-thumb { height: 64px; width: 64px; object-fit: cover; border-radius: 8px; flex-shrink: 0; }
-.up-next-body { flex: 1; display: flex; flex-direction: column; justify-content: center; text-align: center; min-width: 0; }
+/* Left robot (icon then name, left-aligned) and right robot (name then icon, right-aligned) each
+   get half the row, with "vs" fixed in the middle - a name that doesn't fit wraps onto a second
+   line within its own half instead of the whole row wrapping (the old single-line layout) or
+   getting truncated (worse - the name becomes unreadable, not just two lines tall). */
+.up-next-side { flex: 1; min-width: 0; display: flex; align-items: center; gap: .5rem; }
+.up-next-side-right { flex-direction: row-reverse; text-align: right; }
+.up-next-name { font-size: 1rem; font-weight: 700; line-height: 1.2; }
+.up-next-vs { flex-shrink: 0; font-size: .8rem; }
+@media (max-width: 480px) {
+  .up-next-thumb { height: 40px; width: 40px; }
+  .up-next-name { font-size: .9rem; }
+}
 /* touch-action:none stops the browser's own touch-scroll from ever engaging on this handle, so
    a touch-drag here can reorder the list instead of just panning the page - the desktop mouse
    drag (HTML5 draggable on the whole row) doesn't have this problem, but touch input never
