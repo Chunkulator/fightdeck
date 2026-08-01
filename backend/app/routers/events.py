@@ -504,16 +504,18 @@ RECENT_MATCHES_PAGE_SIZE = 5
 async def _recent_matches_for_arena(db: AsyncSession, arena_id: str, completed_limit: int) -> tuple[list[Match], bool]:
     """The queue view's Recent Matches panel: every match still awaiting a decision (always
     shown in full - there's no reasonable "too many pending decisions to display" case, a judge
-    needs to see all of them) plus the `completed_limit` most recently completed matches, newest
-    first. Returns (combined list, has_more) - has_more drives whether the "Earlier matches"
-    button renders at all, fetching one extra completed row to answer that without a separate
-    count query.
+    needs to see all of them) plus the `completed_limit` most recently completed matches,
+    oldest first (newest at the bottom, closest to Load In/Up Next below it). Returns (combined
+    list, has_more) - has_more drives whether the "Earlier matches" button renders at all,
+    fetching one extra completed row to answer that without a separate count query. That button
+    sits above the list (see judge_queue.html) - loading more history inserts *older* matches,
+    which now belong above the current oldest entry, right where the button already is.
 
-    Both buckets are ordered by queue_position (descending), not completed_at: queue_position is
+    Both buckets are selected/ordered by queue_position, not completed_at: queue_position is
     assigned once at scheduling and never changes, whereas completed_at is stamped fresh the
     instant a judge enters a decision. Sorting the combined list by completed_at would make a
-    match jump straight to the top of the completed bucket the moment it's decided, reshuffling
-    the whole panel out from under the judge mid-click. queue_position keeps every match's slot
+    match jump to a different position in the list the moment it's decided, reshuffling the
+    whole panel out from under the judge mid-click. queue_position keeps every match's slot
     stable across its awaiting_decision -> complete transition."""
     awaiting = await _awaiting_decision_matches_for_arena(db, arena_id)
     result = await db.execute(
@@ -525,7 +527,7 @@ async def _recent_matches_for_arena(db: AsyncSession, arena_id: str, completed_l
     )
     completed = list(result.scalars().all())
     has_more = len(completed) > completed_limit
-    combined = sorted(awaiting + completed[:completed_limit], key=lambda m: m.queue_position, reverse=True)
+    combined = sorted(awaiting + completed[:completed_limit], key=lambda m: m.queue_position)
     return combined, has_more
 
 
