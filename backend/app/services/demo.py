@@ -328,14 +328,18 @@ async def _seed_judge_fixture(db: AsyncSession, session: DemoSession, acting_use
     shuffled_robot_ids = random.sample(all_robot_ids, len(all_robot_ids))
     pairs = list(zip(shuffled_robot_ids[0::2], shuffled_robot_ids[1::2]))
 
-    # first match's first robot passes full inspection so the eligibility-warning path
-    # (prominent warning, not a hard block) is visible on the others straight away without any
-    # extra clicks
+    # Everyone passes full inspection except the last couple of robots in the shuffle order, so
+    # the eligibility-warning path (prominent warning, not a hard block) still has something to
+    # show without making ineligibility - which should be the unusual case at a real event - the
+    # norm across the whole roster.
     items_result = await db.execute(select(InspectionItemDefinition).where(InspectionItemDefinition.weight_class_id == weight_class.id))
     items = items_result.scalars().all()
-    if pairs:
+    still_ineligible_robot_ids = set(shuffled_robot_ids[-2:])
+    for robot_id in shuffled_robot_ids:
+        if robot_id in still_ineligible_robot_ids:
+            continue
         for item in items:
-            db.add(RobotEventInspectionStatus(robot_id=pairs[0][0], item_id=item.id, status="passed", checked_at=datetime.utcnow()))
+            db.add(RobotEventInspectionStatus(robot_id=robot_id, item_id=item.id, status="passed", checked_at=datetime.utcnow()))
 
     for position, (a, b) in enumerate(pairs):
         match = Match(
