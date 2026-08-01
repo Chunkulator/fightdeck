@@ -72,16 +72,23 @@
   {% if m.participants[-1].robot.photo_url %}<img class="up-next-thumb" src="{{ m.participants[-1].robot.photo_url }}" alt="">{% endif %}
 </div>
 {% else %}
-{# 3+-way (rumble) matches don't fit the two-sided layout above - fall back to a stacked
-   column of per-robot blocks (icon, name, badge) - see .up-next-body-multi in style.css. #}
+{# 3+-way (rumble) matches don't fit the two-sided layout above - fall back to a row of
+   per-robot blocks (icon, name, badge underneath), wrapping onto more lines as needed on a
+   narrow screen (see .up-next-body-multi in style.css). Each "vs" is paired inside the same
+   wrapping unit as the participant before it (.up-next-multi-item), rather than being its own
+   separate item in the wrapped row - a flex-wrap row can't otherwise guarantee "vs" lands
+   between the two blocks it's supposed to separate once wrapping kicks in, it just goes
+   wherever wrap left a gap. #}
 <div class="up-next-body-multi">
   {% for p in m.participants %}
-  <div class="up-next-multi-participant">
-    {% if p.robot.photo_url %}<img class="matchup-thumb" src="{{ p.robot.photo_url }}" alt="">{% endif %}
-    <span class="up-next-name">{{ robot_name(p) }}</span>
-    {{ result_badge(p, m, reserve_slot=false) }}
+  <div class="up-next-multi-item">
+    <div class="up-next-multi-participant">
+      {% if p.robot.photo_url %}<img class="matchup-thumb" src="{{ p.robot.photo_url }}" alt="">{% endif %}
+      <span class="up-next-name">{{ robot_name(p) }}</span>
+      {{ result_badge(p, m, reserve_slot=false) }}
+    </div>
+    {% if not loop.last %}<span class="muted up-next-vs">vs</span>{% endif %}
   </div>
-  {% if not loop.last %}<span class="muted up-next-vs">vs</span>{% endif %}
   {% endfor %}
 </div>
 {% endif %}{% endmacro %}

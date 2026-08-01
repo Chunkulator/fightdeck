@@ -165,13 +165,15 @@ th { color: var(--muted); font-weight: 600; font-size: .85rem; text-transform: u
    neither name wraps. */
 .up-next-vs-stack { display: flex; flex-direction: column; align-items: center; gap: .2rem; flex-shrink: 0; }
 .up-next-vs { font-size: .8rem; }
-/* One participant per line rather than a wrapping row of them - a flex-wrap row can't predict
-   which line a "vs" separator lands on once a participant block's own height varies (a plain
-   badge is short, but the edit-mode Winner/DSQ button pair - see .result-edit-slot - is much
-   taller), so on a narrow screen "vs" ends up floating wherever wrap happened to leave a gap
-   instead of sitting between the two blocks it separates. A column has no such ambiguity: "vs"
-   is just the next child, always directly between the two participants around it. */
-.up-next-body-multi { flex: 1; display: flex; flex-direction: column; align-items: center; gap: .4rem; }
+/* All participants side by side in one row, wrapping onto more lines only when they don't fit
+   a narrow screen. Each "vs" is packaged into the same wrapping unit as the participant before
+   it (.up-next-multi-item) rather than being its own item in the row - a flex-wrap row can't
+   otherwise guarantee "vs" lands between the two blocks it separates once wrapping kicks in, it
+   just ends up wherever wrap left a gap. Pairing them means a line break can only ever happen
+   between one whole "participant + vs" unit and the next, so "vs" is always attached to the
+   participant right before it, never orphaned. */
+.up-next-body-multi { flex: 1; display: flex; flex-wrap: wrap; justify-content: center; align-items: flex-start; gap: .5rem; }
+.up-next-multi-item { display: flex; align-items: center; gap: .5rem; }
 .up-next-multi-participant { display: flex; flex-direction: column; align-items: center; gap: .2rem; font-size: .95rem; font-weight: 700; }
 /* Recent Matches reuses the exact same matchup row (icon/name/vs layout, see matchup_row in
    judge_queue.html) as Up Next, just without the drag/click affordances - it's read-only, each
