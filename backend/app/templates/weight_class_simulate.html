@@ -11,6 +11,51 @@
 
 {% set action_url = "/events/" + event.id + "/eo/weight-class/" + weight_class.id + "/simulate" %}
 
+{% macro bracket_match(m) %}
+<div class="bracket-match">
+  <div class="bracket-slot{{ ' bracket-winner' if m.winner and m.winner == m.entrant_a }}">{{ m.entrant_a or 'BYE' }}</div>
+  <div class="bracket-slot{{ ' bracket-winner' if m.winner and m.winner == m.entrant_b }}">{{ m.entrant_b or 'BYE' }}</div>
+</div>
+{% endmacro %}
+
+{% macro bracket_rounds_row(rounds) %}
+<div class="bracket-tree">
+  {% for round in rounds %}
+  <div class="bracket-column">
+    <div class="bracket-round-label">{{ round.round_label }}</div>
+    {% for m in round.matches %}{{ bracket_match(m) }}{% endfor %}
+  </div>
+  {% endfor %}
+</div>
+{% endmacro %}
+
+{% macro bracket_tree(bracket) %}
+<div class="bracket-tree">
+  {% for round in bracket.rounds %}
+  <div class="bracket-column">
+    <div class="bracket-round-label">{{ round.round_label }}</div>
+    {% for m in round.matches %}{{ bracket_match(m) }}{% endfor %}
+  </div>
+  {% endfor %}
+  {% if bracket.grand_final or bracket.bronze %}
+  <div class="bracket-column">
+    {% if bracket.grand_final %}
+    <div class="bracket-round-label">Grand Final</div>
+    {{ bracket_match(bracket.grand_final) }}
+    {% endif %}
+    {% if bracket.bronze %}
+    <div class="bracket-round-label" style="margin-top:1rem;">3rd Place</div>
+    {{ bracket_match(bracket.bronze) }}
+    {% endif %}
+  </div>
+  {% endif %}
+</div>
+{% if bracket.losers_rounds %}
+<div class="muted" style="font-size:.8rem; margin:.75rem 0 .25rem;">Losers bracket</div>
+{{ bracket_rounds_row(bracket.losers_rounds) }}
+{% endif %}
+{% endmacro %}
+
 {% macro standings_table(rows) %}
 <table>
   <thead><tr><th>Rank</th><th>Entrant</th><th style="text-align:center">W</th><th style="text-align:center">L</th><th style="text-align:center">Points</th></tr></thead>
@@ -60,6 +105,9 @@
 {% set current_stage = stages[view.stage_index] %}
 <div class="card">
   <h3 style="margin-top:0">{{ current_stage.name }} <span class="muted">· {{ current_stage.format.replace('_',' ') }}</span></h3>
+  {% if view.progress.bracket %}
+  {{ bracket_tree(view.progress.bracket) }}
+  {% endif %}
   {% if view.progress.groups %}
   <div style="display:flex; flex-wrap:wrap; gap:1.5rem;">
     {% for group in view.progress.groups %}
@@ -113,6 +161,9 @@
 <div class="card">
   <h3 style="margin-top:0">Simulation complete</h3>
   <p class="muted">All {{ stages|length }} stage(s) finished. Final standings from {{ stages[-1].name }}:</p>
+  {% if view.final_standings and view.final_standings.bracket %}
+  {{ bracket_tree(view.final_standings.bracket) }}
+  {% endif %}
   {% if view.final_standings and view.final_standings.groups %}
   <div style="display:flex; flex-wrap:wrap; gap:1.5rem;">
     {% for group in view.final_standings.groups %}
@@ -135,4 +186,14 @@
 </form>
 
 {% endif %}
+
+<style>
+.bracket-tree { display:flex; gap:1.5rem; overflow-x:auto; padding:.5rem 0; }
+.bracket-column { display:flex; flex-direction:column; justify-content:space-around; gap:1rem; min-width:11rem; flex-shrink:0; }
+.bracket-round-label { color:var(--muted); font-size:.75rem; text-align:center; margin-bottom:.25rem; }
+.bracket-match { border:1px solid var(--border); border-radius:6px; overflow:hidden; background:var(--panel2); }
+.bracket-slot { padding:.4rem .6rem; font-size:.85rem; border-bottom:1px solid var(--border); white-space:nowrap; }
+.bracket-slot:last-child { border-bottom:none; }
+.bracket-winner { font-weight:700; color:var(--accent2); }
+</style>
 {% endblock %}

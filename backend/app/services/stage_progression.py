@@ -37,11 +37,39 @@ from app.services.standings import (
 
 
 @dataclass
+class BracketMatch:
+    entrant_a: str | None
+    entrant_b: str | None
+    winner: str | None  # None while undecided; a bye's real entrant counts as the winner
+
+
+@dataclass
+class BracketRound:
+    round_label: str
+    matches: list[BracketMatch]
+
+
+@dataclass
+class BracketView:
+    """The full round-by-round shape of an elimination stage, for rendering an actual bracket
+    tree rather than just a flat standings table - StageProgress's next_matches/standings alone
+    don't carry the round structure needed for that. `rounds` is the whole bracket for
+    single_elimination, or just the winners bracket for double_elimination (`losers_rounds` and
+    `grand_final` cover the rest of that format's shape)."""
+
+    rounds: list[BracketRound]
+    losers_rounds: list[BracketRound] | None = None  # double_elimination only
+    grand_final: BracketMatch | None = None  # double_elimination only
+    bronze: BracketMatch | None = None  # single_elimination with format_config["bronze_match"] only
+
+
+@dataclass
 class StageProgress:
     next_matches: list[tuple[str, str, str]]  # (entrant_a, entrant_b, round_label), still undecided, in play order
     standings: list[StandingsRow]  # empty for grouped_round_robin - see `groups` instead
     is_complete: bool
     groups: list[GroupStandings] | None = None  # only set for grouped_round_robin
+    bracket: BracketView | None = None  # only set for single_elimination/double_elimination
 
 
 def _results_by_key(results_so_far: list[MatchResult]) -> dict[tuple[frozenset, str], MatchResult]:
@@ -205,30 +233,53 @@ def _swiss_standings(entrant_ids: list[str], wins: dict[str, int], losses: dict[
     return _rank_by_points(rows)  # same points/wins/entrant_id ranking + tied_with fill as round robin
 
 
+def _winner_of(a: str | None, b: str | None, round_label: str, results_by_key: dict) -> str | None:
+    """None while undecided; a bye's real entrant always counts as decided (see _decide_round)."""
+    if a is None or b is None:
+        return a if a is not None else b
+    result = results_by_key.get((frozenset({a, b}), round_label))
+    return result.winner if result else None
+
+
 def _progress_single_elimination(format_config: dict, entrant_ids: list[str], results_so_far: list[MatchResult]) -> StageProgress:
     results_by_key = _results_by_key(results_so_far)
     standings = compute_elimination_standings(entrant_ids, results_so_far)
     bronze_enabled = bool(format_config.get("bronze_match"))
     bronze_round = None
     current = matchmaking.generate_single_elimination_round1(entrant_ids)
+    bracket_rounds: list[BracketRound] = []
+
+    def bronze_match() -> BracketMatch | None:
+        if bronze_round is None:
+            return None
+        a, b = bronze_round.pairs[0]
+        return BracketMatch(a, b, _winner_of(a, b, bronze_round.round_label, results_by_key))
 
     while True:
         decided, winners, losers, undecided = _decide_round(current.pairs, current.round_label, results_by_key)
+        bracket_rounds.append(BracketRound(
+            round_label=current.round_label,
+            matches=[BracketMatch(a, b, _winner_of(a, b, current.round_label, results_by_key)) for a, b in current.pairs],
+        ))
+
         if not decided:
             pending = list(undecided)
             if bronze_round is not None and (frozenset(bronze_round.pairs[0]), bronze_round.round_label) not in results_by_key:
                 a, b = bronze_round.pairs[0]
                 pending.append((a, b, bronze_round.round_label))
             ordered = matchmaking.optimize_match_order(pending, _already_played(results_so_far))
-            return StageProgress(next_matches=ordered, standings=standings, is_complete=False)
+            bracket = BracketView(rounds=bracket_rounds, bronze=bronze_match())
+            return StageProgress(next_matches=ordered, standings=standings, is_complete=False, bracket=bracket)
 
         if len(winners) == 1:
             # this round WAS the Final - champion determined. Still waiting on the bronze match?
             if bronze_enabled and bronze_round is not None:
                 a, b = bronze_round.pairs[0]
                 if (frozenset({a, b}), bronze_round.round_label) not in results_by_key:
-                    return StageProgress(next_matches=[(a, b, bronze_round.round_label)], standings=standings, is_complete=False)
-            return StageProgress(next_matches=[], standings=standings, is_complete=True)
+                    bracket = BracketView(rounds=bracket_rounds, bronze=bronze_match())
+                    return StageProgress(next_matches=[(a, b, bronze_round.round_label)], standings=standings, is_complete=False, bracket=bracket)
+            bracket = BracketView(rounds=bracket_rounds, bronze=bronze_match())
+            return StageProgress(next_matches=[], standings=standings, is_complete=True, bracket=bracket)
 
         if len(winners) == 2 and bronze_enabled and bronze_round is None:
             # this round WAS the semifinal (2 winners -> next round is the Final) - the bronze
@@ -239,25 +290,40 @@ def _progress_single_elimination(format_config: dict, entrant_ids: list[str], re
 
         current = matchmaking.advance_single_elimination(winners, round_number=0)
         if current is None:
-            return StageProgress(next_matches=[], standings=standings, is_complete=True)
+            bracket = BracketView(rounds=bracket_rounds, bronze=bronze_match())
+            return StageProgress(next_matches=[], standings=standings, is_complete=True, bracket=bracket)
 
 
 def _progress_double_elimination(format_config: dict, entrant_ids: list[str], results_so_far: list[MatchResult]) -> StageProgress:
     results_by_key = _results_by_key(results_so_far)
     standings = compute_elimination_standings(entrant_ids, results_so_far)
     current, state = matchmaking.start_double_elimination(entrant_ids)
+    winners_rounds: list[BracketRound] = []
+    losers_rounds: list[BracketRound] = []
+    grand_final: BracketMatch | None = None
 
     while True:
         decided, winners, losers, undecided = _decide_round(current.pairs, current.round_label, results_by_key)
+        round_matches = [BracketMatch(a, b, _winner_of(a, b, current.round_label, results_by_key)) for a, b in current.pairs]
+        if current.round_label == "Grand Final":
+            grand_final = round_matches[0] if round_matches else None
+        elif "Losers Bracket" in current.round_label:
+            losers_rounds.append(BracketRound(round_label=current.round_label, matches=round_matches))
+        else:
+            winners_rounds.append(BracketRound(round_label=current.round_label, matches=round_matches))
+
         if not decided:
             ordered = matchmaking.optimize_match_order(undecided, _already_played(results_so_far))
-            return StageProgress(next_matches=ordered, standings=standings, is_complete=False)
+            bracket = BracketView(rounds=winners_rounds, losers_rounds=losers_rounds, grand_final=grand_final)
+            return StageProgress(next_matches=ordered, standings=standings, is_complete=False, bracket=bracket)
         if current.round_label == "Grand Final":
-            return StageProgress(next_matches=[], standings=standings, is_complete=True)
+            bracket = BracketView(rounds=winners_rounds, losers_rounds=losers_rounds, grand_final=grand_final)
+            return StageProgress(next_matches=[], standings=standings, is_complete=True, bracket=bracket)
         from_losers_bracket = "Losers Bracket" in current.round_label
         current, state = matchmaking.advance_double_elimination(state, winners, losers, from_losers_bracket)
         if current is None:
-            return StageProgress(next_matches=[], standings=standings, is_complete=True)
+            bracket = BracketView(rounds=winners_rounds, losers_rounds=losers_rounds, grand_final=grand_final)
+            return StageProgress(next_matches=[], standings=standings, is_complete=True, bracket=bracket)
 
 
 def compute_stage_progress(
