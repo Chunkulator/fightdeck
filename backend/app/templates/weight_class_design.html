@@ -73,6 +73,7 @@
     </div>
   </div>
   <div class="stage-match-count muted" style="font-size:.8rem; margin-top:.6rem;"></div>
+  <div class="stage-warning" style="font-size:.8rem; margin-top:.3rem; color:var(--warn); display:none;"></div>
 </div>
 {% endmacro %}
 
@@ -224,6 +225,29 @@ function recalcMatchCounts() {
         ? `${entrantCount} entrant(s) in this stage → ~${matches} match(es)`
         : "No entrants to estimate from yet";
     }
+
+    // Warn when a group round robin's group count won't split evenly into whatever the next
+    // stage needs (its own "Advances in", or the group stage's own entrant count if blank/"all")
+    // - the split still works (matchmaking.stage_progression._distribute_evenly handles it), but
+    // some groups sending 1 more finalist than others is worth flagging rather than discovering
+    // by surprise, same target N a following group_playoff stage would also use.
+    const warningEl = row.querySelector(".stage-warning");
+    warningEl.style.display = "none";
+    warningEl.textContent = "";
+    if (format === "grouped_round_robin" && i + 1 < rows.length && entrantCount > 0) {
+      const matchesPerEntrant = parseInt(row.querySelector(".matches-per-entrant-input").value) || 3;
+      const groupSize = Math.max(2, matchesPerEntrant + 1);
+      const numGroups = Math.max(1, Math.ceil(entrantCount / groupSize));
+      const nextAdvancesRaw = parseInt(rows[i + 1].querySelector("[name=stage_advancement_count]").value);
+      const targetN = (!isNaN(nextAdvancesRaw) && nextAdvancesRaw > 0) ? nextAdvancesRaw : entrantCount;
+      if (targetN % numGroups !== 0) {
+        const low = Math.floor(targetN / numGroups);
+        const high = low + 1;
+        warningEl.textContent = `⚠ ${numGroups} groups won't split ${targetN} evenly - some groups will send ${high}, others ${low}. Try a "Matches per entrant" that produces a group count dividing evenly into ${targetN}.`;
+        warningEl.style.display = "block";
+      }
+    }
+
     // this stage's own "Advances in" reduces what the NEXT stage sees, applied here so it's
     // ready by the time the loop reaches that row
     if (format === "group_playoff") {
