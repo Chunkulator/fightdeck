@@ -139,57 +139,34 @@ def _progress_grouped_round_robin(
     scoring_method = format_config.get("scoring_method", "simple_points")
 
     results_by_key = _results_by_key(results_so_far)
-    per_group_schedules: list[list[tuple[str, str, str, int | None, int | None]]] = []
+    all_next_matches: list[tuple[str, str, str]] = []
     group_standings: list[GroupStandings] = []
     for i, group in enumerate(groups):
         label = f"Group {chr(65 + i)}"
         group_results = [r for r in results_so_far if r.entrant_a in group and r.entrant_b in group]
-        group_next_matches: list[tuple[str, str, str]] = []
         for rnd in matchmaking.generate_round_robin(group):
             for a, b in rnd.pairs:
                 if a is None or b is None:
                     continue
                 round_label = f"{label} · {rnd.round_label}"
                 if (frozenset({a, b}), round_label) not in results_by_key:
-                    group_next_matches.append((a, b, round_label))
-        # each group's own rest is optimized (and rest annotated) independently, using only its
-        # own history - a robot only ever meets opponents from its own group, which in real life
-        # runs on its own arena in parallel with the others, so another group's matches never
-        # give it any actual rest; annotating on the INTERLEAVED combined order instead would
-        # count other groups' simultaneous matches as if they were extra rest time for a robot
-        # that's actually just waiting for its own group's next slot - wildly overstating it (and
-        # unevenly, since groups interleave at different relative positions)
-        group_history = _already_played(group_results)
-        ordered = matchmaking.optimize_match_order(group_next_matches, group_history)
-        per_group_schedules.append(matchmaking.annotate_rest(ordered, group_history))
+                    all_next_matches.append((a, b, round_label))
         group_standings.append(GroupStandings(
             group_label=label, entrant_ids=group,
             standings=compute_round_robin_standings(group, group_results, scoring_method),
         ))
 
-    # the interleave only reorders these already-annotated per-group schedules for display (so
-    # groups progress together the way a real multi-arena event runs) - it never touches the rest
-    # numbers themselves, which stay true to each entrant's own group
-    next_matches = _interleave_schedules(per_group_schedules)
-    return StageProgress(next_matches=next_matches, standings=[], is_complete=not next_matches, groups=group_standings)
-
-
-def _interleave_schedules(
-    schedules: list[list[tuple[str, str, str, int | None, int | None]]],
-) -> list[tuple[str, str, str, int | None, int | None]]:
-    """Round-robin merges several independent, already rest-annotated match lists (one per group)
-    into a single combined schedule for display - Group A's next match, then Group B's, then
-    Group C's, ... and back around - so groups progress together the way a real event runs
-    multiple pens/arenas in parallel, rather than running one group's entire schedule before
-    starting the next. Purely a display-order merge: the rest_a/rest_b figures already baked into
-    each match came from that group's own schedule alone and are left untouched here - a group's
-    real-world rest is only ever about its own matches, never another group's."""
-    combined: list[tuple[str, str, str, int | None, int | None]] = []
-    for i in range(max((len(s) for s in schedules), default=0)):
-        for schedule in schedules:
-            if i < len(schedule):
-                combined.append(schedule[i])
-    return combined
+    # scheduled as ONE combined event queue across every group (not each group optimized on its
+    # own then merged) - since no entrant appears in more than one group, mixing them into a
+    # single pool only ever gives the scheduler more options to pick a well-rested match from,
+    # and spreads each entrant's 3 matches out over the whole queue rather than just its own
+    # group's 6-match slice of it (20 entrants x 3 matches each across 30 total matches lands
+    # everyone's rest close to the 30/3=10 "matches since last fight" mean, not clustered near
+    # whatever a single group's own 6-match schedule alone would allow)
+    history = _already_played(results_so_far)
+    ordered = matchmaking.optimize_match_order(all_next_matches, history)
+    annotated = matchmaking.annotate_rest(ordered, history)
+    return StageProgress(next_matches=annotated, standings=[], is_complete=not annotated, groups=group_standings)
 
 
 def _progress_swiss(
