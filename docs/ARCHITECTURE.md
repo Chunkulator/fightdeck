@@ -167,25 +167,56 @@ points post to the standings table; nothing else waits on it.
 
 ## 7. Matchmaking & simulation engine
 
-Pluggable **Stage formats**, v1 scope: `round_robin`, `single_elimination`,
-`double_elimination`. **Swiss** (seeding + pool logic) designed for, deferred.
+Pluggable **Stage formats**: `round_robin`, `grouped_round_robin`, `single_elimination`,
+`double_elimination`, `swiss`.
 
 - **Round robin** carries a scoring method: `trueskill` | `elo` | `bradley_terry` |
   `simple_points` — the same pluggable-strategy concept reused at League level for
   cross-event leaderboards (§8).
+- **Grouped round robin** — FIFA-World-Cup-style group stage. `format_config.matches_per_entrant`
+  sets each group's size (`matches_per_entrant + 1`, since every entrant plays everyone else in
+  their own group once); the next stage's own `advancement_count` is split as evenly as possible
+  across however many groups that implies (typically 1 or 2 per group). Ranking is only ever
+  meaningful *within* a group, never combined into one flat table across the whole stage.
+  Groups are assigned by `matchmaking.assign_groups`, which keeps same-team entrants apart
+  whenever any arrangement allows it (only violated if a team has more entrants than there are
+  groups — mathematically unavoidable) and *discourages* (a low-weight soft preference, not a
+  rule) same-city entrants sharing a group, so local derbies in the group stage are less likely
+  but not impossible.
+- **Swiss** — a fixed number of rounds (`format_config.rounds`), each pairing entrants of similar
+  running score rather than a full round robin's every-pair schedule (`matchmaking.
+  generate_next_swiss_round`) — standard for large fields where a full round robin would need too
+  many matches. Pairing is deterministic (rank by points, tie-break by entrant id, never random)
+  so replaying the same results always reconstructs the same pairing. Rematches are avoided
+  unless literally every remaining opponent has already been played; an odd field's bye rotates to
+  whoever hasn't had one yet and scores as a win.
 - **Single/double elimination** — standard bracket seeding, feeder-match dependencies as above.
 
 **Engine is a pure, stateless function**:
-`(format, config, entrants, results_so_far) → (next_matches, standings, advancement)`.
-This is reused identically for:
-- **Live operation** — output persists as real `Match` rows.
+`(format, config, entrants, results_so_far) → (next_matches, standings, advancement)`
+(`app.services.stage_progression.compute_stage_progress`, backed by the pairing generators in
+`app.services.matchmaking` and the ranking logic in `app.services.standings`). This is reused
+identically for:
+- **Live operation** — output persists as real `Match` rows (not built yet — stage design/
+  simulation below don't touch real Entry/Robot/Team data or create real matches).
 - **Simulation** — output renders to a scratch/preview view, nothing persisted. Supports both
-  **auto-play** (random or rating-weighted fast-forward through an entire stage, for EOs to
-  eyeball match counts/bracket shape across many hypothetical runs) and **manual step-through**
-  (EO picks each winner to explore a specific path — "what if X beats Y").
+  **auto-play** (random fast-forward through an entire stage) and **manual step-through** (EO
+  picks each winner to explore a specific path — "what if X beats Y").
 
 Building both modes on one engine avoids maintaining two divergent implementations of each
 bracket algorithm.
+
+**Stage design + simulation UI** (`/events/{id}/eo/weight-class/{id}/design` and `/simulate`,
+`app.routers.stage_design`): an EO defines an ordered sequence of Stages for one WeightClass
+(chained via `Stage.source_stage_id`/`advancement_count` — no separate order column, the sequence
+is always derived by walking the chain), then dry-runs it with 20 synthetic placeholder entrants
+(`app.services.simulation`) before any real entries exist. Simulation state never touches the
+DB — the whole fact list (entrants, results so far, tie-break choices) round-trips as one hidden
+JSON form field per request, and standings/next-matches are always recomputed from that raw list
+from scratch. `grouped_round_robin`'s team/city avoidance is exercised in simulation against a
+fixed synthetic team/city map (`simulation.SYNTHETIC_TEAM_OF`/`SYNTHETIC_CITY_OF`) — real
+team/city sourcing (from actual `Entry`/`Robot`/`Team` rows) is a live-stage-advancement concern,
+not built yet.
 
 ## 8. Leaderboard system
 

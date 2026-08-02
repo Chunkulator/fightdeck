@@ -18,6 +18,7 @@ order is always derived by walking the chain (get_stage_sequence), and every wri
 explicit ordered list rather than doing incremental pointer surgery for a single move - simpler,
 no partial-update edge cases.
 """
+import random
 from dataclasses import dataclass
 
 from sqlalchemy import select
@@ -25,14 +26,22 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import Stage
 from app.services import matchmaking
-from app.services.standings import MatchResult, StandingsRow, compute_elimination_standings, compute_round_robin_standings
+from app.services.standings import (
+    GroupStandings,
+    MatchResult,
+    StandingsRow,
+    _rank_by_points,
+    compute_elimination_standings,
+    compute_round_robin_standings,
+)
 
 
 @dataclass
 class StageProgress:
     next_matches: list[tuple[str, str, str]]  # (entrant_a, entrant_b, round_label), still undecided, in play order
-    standings: list[StandingsRow]
+    standings: list[StandingsRow]  # empty for grouped_round_robin - see `groups` instead
     is_complete: bool
+    groups: list[GroupStandings] | None = None  # only set for grouped_round_robin
 
 
 def _results_by_key(results_so_far: list[MatchResult]) -> dict[tuple[frozenset, str], MatchResult]:
@@ -71,6 +80,91 @@ def _progress_round_robin(format_config: dict, entrant_ids: list[str], results_s
                 next_matches.append((a, b, rnd.round_label))
     standings = compute_round_robin_standings(entrant_ids, results_so_far, scoring_method)
     return StageProgress(next_matches=next_matches, standings=standings, is_complete=not next_matches)
+
+
+def _progress_grouped_round_robin(
+    format_config: dict, entrant_ids: list[str], results_so_far: list[MatchResult],
+    team_of: dict[str, str], city_of: dict[str, str],
+) -> StageProgress:
+    """FIFA-World-Cup-style group stage: split entrants into groups (matchmaking.assign_groups),
+    run an independent round robin within each, and report every group's own standings - there's
+    no single combined ranking, since rank is only meaningful within a group (see GroupStandings).
+    Group assignment is derived deterministically from the entrant set itself (a hash of the
+    sorted entrant_ids seeds the RNG) rather than stored anywhere, so - like every other format
+    here - replaying the same entrants + results always reconstructs the identical groups; the
+    actual groups differ run to run only because the *entrant set* reaching this stage differs
+    (e.g. a randomized earlier stage), not because of hidden extra state."""
+    matches_per_entrant = format_config.get("matches_per_entrant", 3)
+    group_size = max(2, matches_per_entrant + 1)
+    seed = hash(tuple(sorted(entrant_ids)))
+    groups = matchmaking.assign_groups(entrant_ids, group_size, team_of, city_of, rng=random.Random(seed))
+    scoring_method = format_config.get("scoring_method", "simple_points")
+
+    results_by_key = _results_by_key(results_so_far)
+    next_matches: list[tuple[str, str, str]] = []
+    group_standings: list[GroupStandings] = []
+    for i, group in enumerate(groups):
+        label = f"Group {chr(65 + i)}"
+        group_results = [r for r in results_so_far if r.entrant_a in group and r.entrant_b in group]
+        for rnd in matchmaking.generate_round_robin(group):
+            for a, b in rnd.pairs:
+                if a is None or b is None:
+                    continue
+                round_label = f"{label} · {rnd.round_label}"
+                if (frozenset({a, b}), round_label) not in results_by_key:
+                    next_matches.append((a, b, round_label))
+        group_standings.append(GroupStandings(
+            group_label=label, entrant_ids=group,
+            standings=compute_round_robin_standings(group, group_results, scoring_method),
+        ))
+
+    return StageProgress(next_matches=next_matches, standings=[], is_complete=not next_matches, groups=group_standings)
+
+
+def _progress_swiss(format_config: dict, entrant_ids: list[str], results_so_far: list[MatchResult]) -> StageProgress:
+    """Swiss system: a fixed number of rounds (format_config["rounds"]), each pairing entrants of
+    similar running score (matchmaking.generate_next_swiss_round) rather than a full round robin's
+    every-pair schedule - standard for large fields where a full round robin would need too many
+    matches. Byes (odd entrant count) score as a win, same as any other decided match, since a bye
+    is still a real result for standings purposes here (unlike an elimination bye, which just
+    skips a round with nothing to tally)."""
+    total_rounds = format_config.get("rounds", 5)
+    results_by_key = _results_by_key(results_so_far)
+    played_pairs: set[frozenset] = set()
+    bye_history: set[str] = set()
+    wins: dict[str, int] = {e: 0 for e in entrant_ids}
+    losses: dict[str, int] = {e: 0 for e in entrant_ids}
+    points: dict[str, int] = {e: 0 for e in entrant_ids}
+
+    for round_number in range(1, total_rounds + 1):
+        round_label = f"Swiss Round {round_number}"
+        pairing = matchmaking.generate_next_swiss_round(entrant_ids, points, played_pairs, bye_history)
+        undecided: list[tuple[str, str, str]] = []
+        for a, b in pairing.pairs:
+            if a is None or b is None:
+                real = a if a is not None else b
+                wins[real] += 1
+                points[real] += 2
+                bye_history.add(real)
+                continue
+            played_pairs.add(frozenset({a, b}))
+            result = results_by_key.get((frozenset({a, b}), round_label))
+            if result is None:
+                undecided.append((a, b, round_label))
+                continue
+            loser = b if result.winner == a else a
+            wins[result.winner] += 1
+            points[result.winner] += 2
+            losses[loser] += 1
+        if undecided:
+            return StageProgress(next_matches=undecided, standings=_swiss_standings(entrant_ids, wins, losses, points), is_complete=False)
+
+    return StageProgress(next_matches=[], standings=_swiss_standings(entrant_ids, wins, losses, points), is_complete=True)
+
+
+def _swiss_standings(entrant_ids: list[str], wins: dict[str, int], losses: dict[str, int], points: dict[str, int]) -> list[StandingsRow]:
+    rows = [StandingsRow(entrant_id=e, wins=wins[e], losses=losses[e], points=points[e]) for e in entrant_ids]
+    return _rank_by_points(rows)  # same points/wins/entrant_id ranking + tied_with fill as round robin
 
 
 def _progress_single_elimination(format_config: dict, entrant_ids: list[str], results_so_far: list[MatchResult]) -> StageProgress:
@@ -127,15 +221,26 @@ def _progress_double_elimination(format_config: dict, entrant_ids: list[str], re
 
 
 def compute_stage_progress(
-    stage_format: str, format_config: dict, entrant_ids: list[str], results_so_far: list[MatchResult]
+    stage_format: str, format_config: dict, entrant_ids: list[str], results_so_far: list[MatchResult],
+    team_of: dict[str, str] | None = None, city_of: dict[str, str] | None = None,
 ) -> StageProgress:
     """The dispatcher. Always recomputes everything from the raw fact list (results_so_far) from
     scratch on every call, replaying the relevant matchmaking.py generator round-by-round rather
     than round-tripping any derived/computed state (DoubleEliminationState included) - see
     app.services.simulation, whose hidden sim_state field only ever carries these raw facts plus
-    the entrant list. At <=20 entrants this replay is computationally free."""
+    the entrant list. At <=20 entrants this replay is computationally free.
+
+    team_of/city_of are only used by grouped_round_robin (matchmaking.assign_groups's avoidance
+    rules) - deliberately kept as plain lookup dicts rather than DB relationships, so this stays
+    decoupled from the ORM the same way every other format here is; callers source them however
+    fits (app.services.simulation's synthetic maps today, a real Entry/Robot/Team join once
+    live-event stage advancement is built)."""
     if stage_format == "round_robin":
         return _progress_round_robin(format_config, entrant_ids, results_so_far)
+    if stage_format == "grouped_round_robin":
+        return _progress_grouped_round_robin(format_config, entrant_ids, results_so_far, team_of or {}, city_of or {})
+    if stage_format == "swiss":
+        return _progress_swiss(format_config, entrant_ids, results_so_far)
     if stage_format == "single_elimination":
         return _progress_single_elimination(format_config, entrant_ids, results_so_far)
     if stage_format == "double_elimination":

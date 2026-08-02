@@ -170,7 +170,7 @@ async def advance_simulation(
     elif sim_action == "resolve_tie" and tie_break_choice:
         view = build_simulation_view(state, stages)
         if view.tie_break is not None:
-            state.tie_break_choices[str(view.stage_index)] = tie_break_choice
+            state.tie_break_choices[view.tie_break_key] = tie_break_choice
 
     return _render_simulation(request, user, event, weight_class, stages, state, ctx)
 

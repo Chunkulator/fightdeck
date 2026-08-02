@@ -8,7 +8,8 @@
 <p class="muted" style="font-size:.85rem;">
   Each stage's entrants come from the stage above it (the top stage always starts from the full
   entrant field - its own "Advances in" value is ignored). At least one phase isn't required here -
-  a stage can be single- or double-elimination with an optional 3rd/4th playoff, or round robin.
+  a stage can be single- or double-elimination with an optional 3rd/4th playoff, round robin,
+  a FIFA-style group round robin, or Swiss.
 </p>
 
 {% macro stage_row(stage) %}
@@ -21,8 +22,10 @@
     </label>
     <label>
       <span class="muted" style="display:block; font-size:.85rem; margin-bottom:.25rem;">Format</span>
-      <select name="stage_format" class="stage-format-select" onchange="updateBronzeVisibility(this)">
+      <select name="stage_format" class="stage-format-select" onchange="updateFormatExtras(this)">
         <option value="round_robin" {{ 'selected' if stage and stage.format == 'round_robin' }}>Round robin</option>
+        <option value="grouped_round_robin" {{ 'selected' if stage and stage.format == 'grouped_round_robin' }}>Group round robin</option>
+        <option value="swiss" {{ 'selected' if stage and stage.format == 'swiss' }}>Swiss</option>
         <option value="single_elimination" {{ 'selected' if stage and stage.format == 'single_elimination' }}>Single elimination</option>
         <option value="double_elimination" {{ 'selected' if stage and stage.format == 'double_elimination' }}>Double elimination</option>
       </select>
@@ -38,10 +41,22 @@
       <input type="number" name="stage_advancement_count" min="1" value="{{ stage.advancement_count if stage and stage.advancement_count else '' }}" placeholder="all" style="width:5rem;">
     </label>
     <label class="bronze-match-wrap" style="display:{{ 'flex' if stage and stage.format == 'single_elimination' else 'none' }}; align-items:center; gap:.5rem; cursor:pointer;">
-      <input type="checkbox" class="bronze-match-checkbox" onchange="syncBronzeConfig(this)" {{ 'checked' if stage and stage.format_config.get('bronze_match') }}>
+      <input type="checkbox" class="bronze-match-checkbox" onchange="syncFormatConfig(this.closest('.stage-row'))" {{ 'checked' if stage and stage.format_config.get('bronze_match') }}>
       3rd/4th playoff
     </label>
-    <input type="hidden" name="stage_format_config" class="stage-format-config" value='{{ ({"bronze_match": true} if stage and stage.format_config.get("bronze_match") else {}) | tojson }}'>
+    <label class="matches-per-entrant-wrap" style="display:{{ 'flex' if stage and stage.format == 'grouped_round_robin' else 'none' }}; flex-direction:column; gap:.25rem;">
+      <span class="muted" style="font-size:.85rem;">Matches per entrant</span>
+      <input type="number" class="matches-per-entrant-input" min="1" style="width:5rem;"
+             value="{{ stage.format_config.get('matches_per_entrant', 3) if stage and stage.format == 'grouped_round_robin' else 3 }}"
+             onchange="syncFormatConfig(this.closest('.stage-row'))">
+    </label>
+    <label class="swiss-rounds-wrap" style="display:{{ 'flex' if stage and stage.format == 'swiss' else 'none' }}; flex-direction:column; gap:.25rem;">
+      <span class="muted" style="font-size:.85rem;">Rounds</span>
+      <input type="number" class="swiss-rounds-input" min="1" style="width:5rem;"
+             value="{{ stage.format_config.get('rounds', 5) if stage and stage.format == 'swiss' else 5 }}"
+             onchange="syncFormatConfig(this.closest('.stage-row'))">
+    </label>
+    <input type="hidden" name="stage_format_config" class="stage-format-config" value='{{ stage.format_config | tojson if stage else "{}" }}'>
     <div style="display:flex; gap:.35rem; margin-left:auto;">
       <button type="button" class="btn-outline" style="padding:.4rem .6rem;" onclick="moveStageRow(this, -1)" aria-label="Move stage up">&uarr;</button>
       <button type="button" class="btn-outline" style="padding:.4rem .6rem;" onclick="moveStageRow(this, 1)" aria-label="Move stage down">&darr;</button>
@@ -85,22 +100,38 @@ function moveStageRow(btn, direction) {
   if (direction < 0) row.parentElement.insertBefore(row, sibling);
   else row.parentElement.insertBefore(sibling, row);
 }
-function updateBronzeVisibility(select) {
+// Each format's extra config widget (bronze checkbox / matches-per-entrant / rounds) is shown
+// only for the format it applies to - switching away from a format resets its widget so a
+// leftover value from a previous format choice never sneaks into the saved config.
+function updateFormatExtras(select) {
   const row = select.closest(".stage-row");
-  const wrap = row.querySelector(".bronze-match-wrap");
-  const checkbox = row.querySelector(".bronze-match-checkbox");
-  if (select.value === "single_elimination") {
-    wrap.style.display = "flex";
-  } else {
-    wrap.style.display = "none";
-    checkbox.checked = false;
-    syncBronzeConfig(checkbox);
-  }
+  const bronzeWrap = row.querySelector(".bronze-match-wrap");
+  const bronzeCheckbox = row.querySelector(".bronze-match-checkbox");
+  const matchesWrap = row.querySelector(".matches-per-entrant-wrap");
+  const roundsWrap = row.querySelector(".swiss-rounds-wrap");
+
+  bronzeWrap.style.display = select.value === "single_elimination" ? "flex" : "none";
+  if (select.value !== "single_elimination") bronzeCheckbox.checked = false;
+  matchesWrap.style.display = select.value === "grouped_round_robin" ? "flex" : "none";
+  roundsWrap.style.display = select.value === "swiss" ? "flex" : "none";
+
+  syncFormatConfig(row);
 }
-function syncBronzeConfig(checkbox) {
-  const row = checkbox.closest(".stage-row");
+function syncFormatConfig(row) {
+  const format = row.querySelector(".stage-format-select").value;
   const hidden = row.querySelector(".stage-format-config");
-  hidden.value = checkbox.checked ? JSON.stringify({bronze_match: true}) : JSON.stringify({});
+  if (format === "single_elimination") {
+    const checked = row.querySelector(".bronze-match-checkbox").checked;
+    hidden.value = checked ? JSON.stringify({bronze_match: true}) : JSON.stringify({});
+  } else if (format === "grouped_round_robin") {
+    const matches = parseInt(row.querySelector(".matches-per-entrant-input").value) || 3;
+    hidden.value = JSON.stringify({matches_per_entrant: matches});
+  } else if (format === "swiss") {
+    const rounds = parseInt(row.querySelector(".swiss-rounds-input").value) || 5;
+    hidden.value = JSON.stringify({rounds: rounds});
+  } else {
+    hidden.value = JSON.stringify({});
+  }
 }
 </script>
 {% endblock %}

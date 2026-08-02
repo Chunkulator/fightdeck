@@ -32,6 +32,35 @@ def generate_synthetic_entrants(count: int = 20) -> list[str]:
     return names
 
 
+# Groups the 20 fixed synthetic robots into teams (a mix of solo and multi-robot entries, like a
+# real league's roster) and gives each team a home city, several sharing one - purely so a
+# grouped_round_robin simulation has real team/city data to exercise matchmaking.assign_groups's
+# avoidance rules against. Never touches the real Team model. (team_name, city, member names).
+SYNTHETIC_TEAMS: list[tuple[str, str, list[str]]] = [
+    ("Fracture Point Robotics", "Sydney", ["Ironclad", "Voltspike"]),
+    ("Ironfield Dynamics", "Sydney", ["Grimwheel"]),
+    ("Nightshade Creations", "Melbourne", ["Ashfang"]),
+    ("Glitch Robotics", "Melbourne", ["Bolt Runner", "Shattergear"]),
+    ("Ursidae Labs", "Brisbane", ["Wrecking Ball"]),
+    ("Amped Robotics", "Brisbane", ["Static Fury", "Copper Crush"]),
+    ("Obsidian Forge", "Perth", ["Night Terror"]),
+    ("Dustbowl Dynamics", "Perth", ["Steel Wasp"]),
+    ("Magnetar Robotics", "Adelaide", ["Rubble Rouser", "Tazerbite"]),
+    ("Hivemind Creations", "Adelaide", ["Doom Wheel"]),
+    ("Roman Ruin Robotics", "Canberra", ["Ember Claw"]),
+    ("Foundry Forty Robotics", "Canberra", ["Kilowatt", "Torque Fiend"]),
+    ("Stormfront Engineering", "Hobart", ["Scrap Titan"]),
+    ("Thornwood Robotics", "Hobart", ["Widow's Bite", "Last Stand"]),
+]
+
+SYNTHETIC_TEAM_OF: dict[str, str] = {}
+SYNTHETIC_CITY_OF: dict[str, str] = {}
+for _team_name, _city, _members in SYNTHETIC_TEAMS:
+    for _name in _members:
+        SYNTHETIC_TEAM_OF[_name] = _team_name
+        SYNTHETIC_CITY_OF[_name] = _city
+
+
 @dataclass
 class SimState:
     entrant_ids: list[str]
@@ -78,8 +107,18 @@ class SimulationView:
     stage_index: int  # the stage currently needing attention, or len(stages) if the whole sequence is done
     entrant_ids: list[str] | None  # that stage's entrant field - None once the whole sequence is done
     progress: StageProgress | None  # that stage's progress - None once the whole sequence is done
-    tie_break: TieBreakInfo | None  # set instead of progress when blocked on a round-robin advancement tie feeding this stage
+    tie_break: TieBreakInfo | None  # set instead of progress when blocked on an advancement tie feeding this stage
+    tie_break_key: str | None = None  # sim_state.tie_break_choices key that resolves `tie_break` - callers never need to know the per-format key scheme
     final_standings: StageProgress | None = None  # the last stage's completed StageProgress, so the "sequence finished" view can still show where everyone placed
+
+
+def _distribute_evenly(total: int, buckets: int) -> list[int]:
+    """Splits `total` as evenly as possible across `buckets` counts - e.g. total=8, buckets=5
+    gives [2,2,2,1,1]. Used to turn a grouped_round_robin stage's overall "how many advance"
+    figure (the next stage's advancement_count) into each individual group's own cutoff, which is
+    almost always 1 or 2 per group (FIFA's "top 2 from each group of 4" being the classic case)."""
+    base, extra = divmod(max(0, total), max(1, buckets))
+    return [base + (1 if i < extra else 0) for i in range(buckets)]
 
 
 def build_simulation_view(sim_state: SimState, stages: list[Stage]) -> SimulationView:
@@ -90,7 +129,10 @@ def build_simulation_view(sim_state: SimState, stages: list[Stage]) -> Simulatio
     entrants = list(sim_state.entrant_ids)
     for i, stage in enumerate(stages):
         results = sim_state.results_for_stage(i)
-        progress = compute_stage_progress(stage.format, stage.format_config, entrants, results)
+        progress = compute_stage_progress(
+            stage.format, stage.format_config, entrants, results,
+            team_of=SYNTHETIC_TEAM_OF, city_of=SYNTHETIC_CITY_OF,
+        )
         if not progress.is_complete:
             return SimulationView(stage_index=i, entrant_ids=entrants, progress=progress, tie_break=None)
 
@@ -99,11 +141,24 @@ def build_simulation_view(sim_state: SimState, stages: list[Stage]) -> Simulatio
 
         next_stage = stages[i + 1]
         count = next_stage.advancement_count or len(entrants)
-        if stage.format == "round_robin":
-            chosen = sim_state.tie_break_choices.get(str(i))
+        if stage.format == "grouped_round_robin":
+            per_group_counts = _distribute_evenly(count, len(progress.groups))
+            advanced: list[str] = []
+            for group, group_count in zip(progress.groups, per_group_counts):
+                key = f"{i}:{group.group_label}"
+                chosen = sim_state.tie_break_choices.get(key)
+                advancement = derive_advancement(group.standings, group_count)
+                if advancement.tie_break and not chosen:
+                    advancement.tie_break.group_label = group.group_label
+                    return SimulationView(stage_index=i, entrant_ids=entrants, progress=None, tie_break=advancement.tie_break, tie_break_key=key)
+                advanced += advancement.ranked_entrant_ids + (chosen or [])
+            entrants = advanced
+        elif stage.format in ("round_robin", "swiss"):
+            key = str(i)
+            chosen = sim_state.tie_break_choices.get(key)
             advancement = derive_advancement(progress.standings, count)
             if advancement.tie_break and not chosen:
-                return SimulationView(stage_index=i, entrant_ids=entrants, progress=None, tie_break=advancement.tie_break)
+                return SimulationView(stage_index=i, entrant_ids=entrants, progress=None, tie_break=advancement.tie_break, tie_break_key=key)
             entrants = advancement.ranked_entrant_ids + (chosen or [])
         else:
             # elimination-stage advancement is always just "the stage's outright winner(s)" -

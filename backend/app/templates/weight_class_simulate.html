@@ -11,6 +11,23 @@
 
 {% set action_url = "/events/" + event.id + "/eo/weight-class/" + weight_class.id + "/simulate" %}
 
+{% macro standings_table(rows) %}
+<table>
+  <thead><tr><th>Rank</th><th>Entrant</th><th style="text-align:center">W</th><th style="text-align:center">L</th><th style="text-align:center">Points</th></tr></thead>
+  <tbody>
+    {% for row in rows %}
+    <tr>
+      <td>{{ row.rank }}{% if row.tied_with %} <span class="muted">(tied)</span>{% endif %}</td>
+      <td>{{ row.entrant_id }}</td>
+      <td style="text-align:center">{{ row.wins }}</td>
+      <td style="text-align:center">{{ row.losses }}</td>
+      <td style="text-align:center">{{ row.points }}</td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% endmacro %}
+
 {% if not stages %}
 <div class="card"><p class="muted">This weight class has no stages designed yet - <a href="/events/{{ event.id }}/eo/weight-class/{{ weight_class.id }}/design">add some first</a>.</p></div>
 {% else %}
@@ -26,7 +43,7 @@
 
 {% if view.tie_break %}
 <div class="card">
-  <h3 style="margin-top:0">Tie for advancement</h3>
+  <h3 style="margin-top:0">Tie for advancement{% if view.tie_break.group_label %} · {{ view.tie_break.group_label }}{% endif %}</h3>
   <p class="muted">{{ view.tie_break.tied_entrant_ids|length }} entrants are tied at rank {{ view.tie_break.cutoff_rank }} for the last {{ view.tie_break.slots_remaining }} spot(s) advancing into the next stage. Pick which {{ view.tie_break.slots_remaining }} advance.</p>
   <form method="post" action="{{ action_url }}">
     <input type="hidden" name="sim_state" value='{{ sim_state_json }}'>
@@ -43,6 +60,16 @@
 {% set current_stage = stages[view.stage_index] %}
 <div class="card">
   <h3 style="margin-top:0">{{ current_stage.name }} <span class="muted">· {{ current_stage.format.replace('_',' ') }}</span></h3>
+  {% if view.progress.groups %}
+  <div style="display:flex; flex-wrap:wrap; gap:1.5rem;">
+    {% for group in view.progress.groups %}
+    <div style="min-width:16rem; flex:1;">
+      <h4 style="margin-bottom:.4rem;">{{ group.group_label }}</h4>
+      {{ standings_table(group.standings) }}
+    </div>
+    {% endfor %}
+  </div>
+  {% else %}
   <table>
     <thead><tr><th>Entrant</th><th style="text-align:center">W</th><th style="text-align:center">L</th><th style="text-align:center">Points</th><th style="text-align:center">Rank</th></tr></thead>
     <tbody>
@@ -57,6 +84,7 @@
       {% endfor %}
     </tbody>
   </table>
+  {% endif %}
 </div>
 
 <div class="card">
@@ -85,21 +113,17 @@
 <div class="card">
   <h3 style="margin-top:0">Simulation complete</h3>
   <p class="muted">All {{ stages|length }} stage(s) finished. Final standings from {{ stages[-1].name }}:</p>
-  {% if view.final_standings %}
-  <table>
-    <thead><tr><th>Rank</th><th>Entrant</th><th style="text-align:center">W</th><th style="text-align:center">L</th><th style="text-align:center">Points</th></tr></thead>
-    <tbody>
-      {% for row in view.final_standings.standings %}
-      <tr>
-        <td>{{ row.rank }}{% if row.tied_with %} <span class="muted">(tied)</span>{% endif %}</td>
-        <td>{{ row.entrant_id }}</td>
-        <td style="text-align:center">{{ row.wins }}</td>
-        <td style="text-align:center">{{ row.losses }}</td>
-        <td style="text-align:center">{{ row.points }}</td>
-      </tr>
-      {% endfor %}
-    </tbody>
-  </table>
+  {% if view.final_standings and view.final_standings.groups %}
+  <div style="display:flex; flex-wrap:wrap; gap:1.5rem;">
+    {% for group in view.final_standings.groups %}
+    <div style="min-width:16rem; flex:1;">
+      <h4 style="margin-bottom:.4rem;">{{ group.group_label }}</h4>
+      {{ standings_table(group.standings) }}
+    </div>
+    {% endfor %}
+  </div>
+  {% elif view.final_standings %}
+  {{ standings_table(view.final_standings.standings) }}
   {% endif %}
 </div>
 {% endif %}

@@ -261,7 +261,7 @@ class Stage(Base):
     weight_class_id: Mapped[str] = mapped_column(ForeignKey("weight_classes.id"))
     ruleset_id: Mapped[str] = mapped_column(ForeignKey("rulesets.id"))
     name: Mapped[str] = mapped_column(String)
-    format: Mapped[str] = mapped_column(String)  # round_robin|single_elimination|double_elimination|swiss
+    format: Mapped[str] = mapped_column(String)  # round_robin|grouped_round_robin|single_elimination|double_elimination|swiss
     format_config: Mapped[dict] = mapped_column(JSON, default=dict)
     participants_per_match: Mapped[int] = mapped_column(default=2)  # supports 3/4-way + rumble later
     source_stage_id: Mapped[str | None] = mapped_column(ForeignKey("stages.id"), nullable=True)

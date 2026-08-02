@@ -1,14 +1,15 @@
 """
 Matchmaking engine. Pure, stateless functions: given entrants (+ prior results for
 elimination formats), compute the next set of pairings. The same functions back both live
-Stage progression and the (not-yet-built) EO simulation/dry-run tool, so there is only one
-implementation of each bracket algorithm.
+Stage progression and the EO simulation/dry-run tool, so there is only one implementation of
+each bracket algorithm.
 
-v1 formats: round_robin, single_elimination, double_elimination. Swiss is deferred.
+v1 formats: round_robin, grouped_round_robin, single_elimination, double_elimination, swiss.
 2-way matches only for now (participants_per_match=2) - the schema (MatchParticipant) already
 supports N-way for future rumble/3-4-way support; the generators below just don't produce
 N>2 groupings yet.
 """
+import random
 from dataclasses import dataclass, field
 
 
@@ -37,6 +38,63 @@ def generate_round_robin(entrant_ids: list[str]) -> list[PairingRound]:
         rounds.append(PairingRound(round_label=f"Round Robin - Round {r + 1}", pairs=pairs))
         rotating = [rotating[-1]] + rotating[:-1]
     return rounds
+
+
+def assign_groups(
+    entrant_ids: list[str],
+    group_size: int,
+    team_of: dict[str, str] | None = None,
+    city_of: dict[str, str] | None = None,
+    rng: random.Random | None = None,
+) -> list[list[str]]:
+    """FIFA-World-Cup-style group split for grouped_round_robin: divides entrant_ids into as few
+    groups as fit within group_size each (so nobody plays more round-robin matches than the
+    configured group size implies), with sizes as even as possible - e.g. 20 entrants at
+    group_size 4 gives 5 groups of 4; 18 entrants at group_size 4 gives 5 groups of [4,4,4,3,3].
+
+    Two constraints, applied in this priority order:
+      1. Same-team entrants (team_of: entrant_id -> team key) are kept apart whenever any valid
+         arrangement allows it - only violated if some team has more entrants than there are
+         groups, where a collision is mathematically unavoidable (pigeonhole). Teams are placed
+         largest-first so the hardest-to-spread teams get first pick of the still-mostly-empty
+         groups, rather than being forced together after smaller teams have already filled seats.
+      2. Same-city entrants (city_of: entrant_id -> city key) are *discouraged*, not blocked,
+         from sharing a group - a low but non-zero weight in the random group choice, so it's
+         still possible (e.g. two local teams draw the same group) but unlikely.
+    Entrants missing from team_of/city_of are only ever constrained against others who share
+    their exact value, never against each other - a plain `None` isn't a "team" of its own.
+    """
+    rng = rng or random.Random()
+    team_of = team_of or {}
+    city_of = city_of or {}
+
+    entrant_count = len(entrant_ids)
+    num_groups = max(1, -(-entrant_count // group_size))  # ceil division - no group exceeds group_size
+    base, extra = divmod(entrant_count, num_groups)
+    capacities = [base + (1 if i < extra else 0) for i in range(num_groups)]
+    rng.shuffle(capacities)  # so the "+1" seats aren't always in the same physical group slot
+
+    groups: list[list[str]] = [[] for _ in range(num_groups)]
+
+    by_team: dict[str, list[str]] = {}
+    for entrant_id in entrant_ids:
+        by_team.setdefault(team_of.get(entrant_id, entrant_id), []).append(entrant_id)
+    ordered_teams = sorted(by_team.values(), key=len, reverse=True)
+    for members in ordered_teams:
+        rng.shuffle(members)
+
+    for members in ordered_teams:
+        for entrant_id in members:
+            team = team_of.get(entrant_id)
+            city = city_of.get(entrant_id)
+            candidates = [g for g in range(num_groups) if len(groups[g]) < capacities[g]]
+            team_clear = [g for g in candidates if team is None or not any(team_of.get(e) == team for e in groups[g])]
+            pool = team_clear or candidates  # fall back to a team collision only if truly unavoidable
+            weights = [0.12 if city is not None and any(city_of.get(e) == city for e in groups[g]) else 1.0 for g in pool]
+            chosen = rng.choices(pool, weights=weights, k=1)[0]
+            groups[chosen].append(entrant_id)
+
+    return groups
 
 
 def _next_power_of_two(n: int) -> int:
@@ -87,6 +145,42 @@ def generate_bronze_match(semifinal_losers: list[str]) -> PairingRound | None:
     if len(losers) != 2:
         return None
     return PairingRound(round_label="3rd Place Match", pairs=[(losers[0], losers[1])])
+
+
+def generate_next_swiss_round(
+    entrant_ids: list[str],
+    points: dict[str, int],
+    played_pairs: set[frozenset],
+    bye_history: set[str],
+) -> PairingRound:
+    """One round of Swiss pairing. Ranks entrants by current points (ties broken by entrant_id,
+    not randomly - so replaying the same history from scratch always reconstructs the identical
+    pairing, matching this module's pure-function contract), then pairs adjacent ranks top-down.
+    An odd field gives a bye to the lowest-ranked entrant who hasn't had one yet this stage (byes
+    score as a win - see _progress_swiss); if every remaining entrant has already had one (only
+    possible in a stage with more rounds than entrants), the lowest-ranked entrant overall gets a
+    second. Rematches are avoided by scanning down the ranked list for the nearest not-yet-played
+    opponent instead of always taking the strict next rank - a repeat pairing only happens if
+    literally everyone left in the field has already been played (same "violate only when there's
+    no other solution" fallback as assign_groups's team-avoidance rule)."""
+    ranked = sorted(entrant_ids, key=lambda e: (-points.get(e, 0), e))
+
+    bye_entrant = None
+    if len(ranked) % 2 == 1:
+        without_bye = [e for e in reversed(ranked) if e not in bye_history]
+        bye_entrant = without_bye[0] if without_bye else ranked[-1]
+        ranked = [e for e in ranked if e != bye_entrant]
+
+    pairs: list[tuple[str | None, str | None]] = []
+    unpaired = list(ranked)
+    while unpaired:
+        a = unpaired.pop(0)
+        opponent_index = next((i for i, b in enumerate(unpaired) if frozenset({a, b}) not in played_pairs), 0)
+        b = unpaired.pop(opponent_index)
+        pairs.append((a, b))
+    if bye_entrant is not None:
+        pairs.append((bye_entrant, None))
+    return PairingRound(round_label="Swiss", pairs=pairs)
 
 
 @dataclass

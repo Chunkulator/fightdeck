@@ -139,10 +139,23 @@ def compute_elimination_standings(entrant_ids: list[str], results: list[MatchRes
 
 
 @dataclass
+class GroupStandings:
+    """One group's own standings within a grouped_round_robin stage (see
+    app.services.stage_progression) - ranking is only meaningful within a group, never across
+    the whole stage's entrant field, so this is kept separate from a flat StandingsRow list
+    rather than trying to merge every group into one combined table."""
+
+    group_label: str
+    entrant_ids: list[str]
+    standings: list[StandingsRow]
+
+
+@dataclass
 class TieBreakInfo:
     cutoff_rank: int
     tied_entrant_ids: list[str]
     slots_remaining: int
+    group_label: str | None = None  # set when this tie belongs to one group of a grouped_round_robin stage
 
 
 @dataclass
