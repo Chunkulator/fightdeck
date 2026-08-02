@@ -397,8 +397,10 @@ and write permissions:
 `/demo/referee` lets anyone try the referee console without an account. Rather than a parallel mock
 UI, a demo session is a real League/Team/Robot/Event/Arena/Match tree (tagged
 `League.demo_session_id`) that the visitor is auto-logged into with `LeagueStaff(capabilities=
-["referee"])` scoped to just that one league - every existing referee route/template/permission
-check then runs completely unmodified.
+["referee", "scrutineer", "eo"])` scoped to just that one league - every existing referee/
+scrutineer/EO route/template/permission check then runs completely unmodified. One session grants
+all three capabilities together rather than splitting into separate per-role demo kinds - a visitor
+can freely click between the Referee, Scrutineering, and EO tabs on the same sandbox event.
 
 - **Identity**: a logged-in visitor acts as themselves (`DemoSession.owner_user_id`) - no cookie
   change, so leaving the demo doesn't strand them logged in as someone else, and returning to
@@ -420,18 +422,19 @@ check then runs completely unmodified.
 - **Robot roster**: `app.services.demo.DEMO_ROBOTS` is a fixed pool of 20 AI-generated robots/
   team logos (art in `app/static/demo_assets/{robots,logos}/`, generated via `tools/
   generate_roster_robots.py` / `generate_logos.py` against `tools/robot_roster.json`), shared
-  across every demo kind - not just referee. All 20 are seeded as full Team/Robot/Entry/WeighIn/
-  InspectionStatus rows every session (so a scrutineer/EO demo, once built, has a realistic
-  roster to work through). Weigh-in status is computed with the exact same formula as a real
-  scrutineer's (`events.py`'s `_weight_threshold_g`: `base_max_weight_g × {wheeled: 1,
-  shuffler: 1.5, walker: 2}`), so the demo's compliant/overweight split is exactly what the
-  ruleset says it should be.
+  across every capability the session grants. All 20 are seeded as full Team/Robot/Entry/WeighIn/
+  InspectionStatus rows every session, giving the scrutineering and EO tabs a realistic roster to
+  work through too, not just the referee console. Weigh-in status is computed with the exact same
+  formula as a real scrutineer's (`events.py`'s `_weight_threshold_g`: `base_max_weight_g × {wheeled:
+  1, shuffler: 1.5, walker: 2}`), so the demo's compliant/overweight split is exactly what the
+  ruleset says it should be. The EO tab's weight-class competition design/simulation page (§7) works
+  on this same demo weight class - the simulation itself always uses its own 20 synthetic
+  placeholder entrants though, never this DEMO_ROBOTS roster, since it's a dry-run tool meant to work
+  before real entries exist.
 - **Scheduling**: real events never run a robot twice within a few fights of its last one - it
   needs real repair time. So each session shuffles all 20 and pairs them up consecutively
   (10 matches, nobody repeats) rather than round-robining a small subset - the shuffle is
   reseeded every Reset, so which robots face which changes each time.
-- Planned: the same pattern for scrutineer/admin/EO demos, each its own `DemoSession.kind`,
-  reusing this same `DEMO_ROBOTS` pool rather than a separate one per demo kind.
 
 ## 17. Match phases & arena obstacles
 

@@ -63,8 +63,9 @@ DEMO_RULESET_CONFIG = {
     ],
 }
 
-# The full 20-robot roster shared across every demo kind (referee today; scrutineer/EO demos are
-# planned to reuse this same pool - see docs/ARCHITECTURE.md #16). Every entrant is seeded as a
+# The full 20-robot roster shared across every demo kind - one session's LeagueStaff row grants
+# referee, scrutineer, and eo capabilities together (see docs/ARCHITECTURE.md #16) rather than
+# splitting into separate per-role demo kinds. Every entrant is seeded as a
 # real Team/Robot/Entry/WeighIn/InspectionStatus row, and every one of them gets exactly one
 # scheduled match - see _seed_referee_fixture's scheduling comment for why real events (and this
 # demo, to feel like one) never run a robot back within a few fights of its last one.
@@ -224,7 +225,13 @@ async def _seed_referee_fixture(db: AsyncSession, session: DemoSession, acting_u
     db.add(league)
     await db.flush()
 
-    db.add(LeagueStaff(league_id=league.id, user_id=acting_user_id, capabilities=["referee", "scrutineer"]))
+    # eo_accepted_at must be set immediately - unlike a real league's pending EO invite (see
+    # get_league_capabilities), a demo visitor should have full access right away, not a
+    # not-yet-accepted offer that silently drops "eo" from their effective capabilities.
+    db.add(LeagueStaff(
+        league_id=league.id, user_id=acting_user_id, capabilities=["referee", "scrutineer", "eo"],
+        eo_accepted_at=datetime.utcnow(),
+    ))
 
     event = Event(
         id=await generate_unique_short_id(db, Event),
