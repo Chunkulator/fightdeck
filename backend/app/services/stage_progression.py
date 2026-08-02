@@ -121,13 +121,17 @@ def _progress_grouped_round_robin(
     return StageProgress(next_matches=next_matches, standings=[], is_complete=not next_matches, groups=group_standings)
 
 
-def _progress_swiss(format_config: dict, entrant_ids: list[str], results_so_far: list[MatchResult]) -> StageProgress:
+def _progress_swiss(
+    format_config: dict, entrant_ids: list[str], results_so_far: list[MatchResult],
+    team_of: dict[str, str], city_of: dict[str, str],
+) -> StageProgress:
     """Swiss system: a fixed number of rounds (format_config["rounds"]), each pairing entrants of
     similar running score (matchmaking.generate_next_swiss_round) rather than a full round robin's
     every-pair schedule - standard for large fields where a full round robin would need too many
     matches. Byes (odd entrant count) score as a win, same as any other decided match, since a bye
     is still a real result for standings purposes here (unlike an elimination bye, which just
-    skips a round with nothing to tally)."""
+    skips a round with nothing to tally). team_of/city_of apply the same avoidance rules
+    grouped_round_robin uses (see assign_groups) to each round's pairing."""
     total_rounds = format_config.get("rounds", 5)
     results_by_key = _results_by_key(results_so_far)
     played_pairs: set[frozenset] = set()
@@ -138,7 +142,7 @@ def _progress_swiss(format_config: dict, entrant_ids: list[str], results_so_far:
 
     for round_number in range(1, total_rounds + 1):
         round_label = f"Swiss Round {round_number}"
-        pairing = matchmaking.generate_next_swiss_round(entrant_ids, points, played_pairs, bye_history)
+        pairing = matchmaking.generate_next_swiss_round(entrant_ids, points, played_pairs, bye_history, team_of, city_of)
         undecided: list[tuple[str, str, str]] = []
         for a, b in pairing.pairs:
             if a is None or b is None:
@@ -230,17 +234,17 @@ def compute_stage_progress(
     app.services.simulation, whose hidden sim_state field only ever carries these raw facts plus
     the entrant list. At <=20 entrants this replay is computationally free.
 
-    team_of/city_of are only used by grouped_round_robin (matchmaking.assign_groups's avoidance
-    rules) - deliberately kept as plain lookup dicts rather than DB relationships, so this stays
-    decoupled from the ORM the same way every other format here is; callers source them however
-    fits (app.services.simulation's synthetic maps today, a real Entry/Robot/Team join once
-    live-event stage advancement is built)."""
+    team_of/city_of are only used by grouped_round_robin and swiss (matchmaking.assign_groups /
+    generate_next_swiss_round's avoidance rules) - deliberately kept as plain lookup dicts rather
+    than DB relationships, so this stays decoupled from the ORM the same way every other format
+    here is; callers source them however fits (app.services.simulation's synthetic maps today, a
+    real Entry/Robot/Team join once live-event stage advancement is built)."""
     if stage_format == "round_robin":
         return _progress_round_robin(format_config, entrant_ids, results_so_far)
     if stage_format == "grouped_round_robin":
         return _progress_grouped_round_robin(format_config, entrant_ids, results_so_far, team_of or {}, city_of or {})
     if stage_format == "swiss":
-        return _progress_swiss(format_config, entrant_ids, results_so_far)
+        return _progress_swiss(format_config, entrant_ids, results_so_far, team_of or {}, city_of or {})
     if stage_format == "single_elimination":
         return _progress_single_elimination(format_config, entrant_ids, results_so_far)
     if stage_format == "double_elimination":

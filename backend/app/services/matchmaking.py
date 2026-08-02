@@ -152,6 +152,8 @@ def generate_next_swiss_round(
     points: dict[str, int],
     played_pairs: set[frozenset],
     bye_history: set[str],
+    team_of: dict[str, str] | None = None,
+    city_of: dict[str, str] | None = None,
 ) -> PairingRound:
     """One round of Swiss pairing. Ranks entrants by current points (ties broken by entrant_id,
     not randomly - so replaying the same history from scratch always reconstructs the identical
@@ -159,10 +161,18 @@ def generate_next_swiss_round(
     An odd field gives a bye to the lowest-ranked entrant who hasn't had one yet this stage (byes
     score as a win - see _progress_swiss); if every remaining entrant has already had one (only
     possible in a stage with more rounds than entrants), the lowest-ranked entrant overall gets a
-    second. Rematches are avoided by scanning down the ranked list for the nearest not-yet-played
-    opponent instead of always taking the strict next rank - a repeat pairing only happens if
-    literally everyone left in the field has already been played (same "violate only when there's
-    no other solution" fallback as assign_groups's team-avoidance rule)."""
+    second.
+
+    Each entrant's opponent is picked from the remaining field by scanning outward from the
+    nearest rank and comparing a (rematch, same_team, same_city) cost tuple - lexicographically
+    smallest wins, ties broken toward the nearer rank. Rematches and same-team pairings (team_of)
+    are both avoided whenever any alternative exists, only accepted if literally everyone left in
+    the field would violate one of those two ("violate only when there's no other solution", same
+    fallback as assign_groups's team-avoidance rule); same-city pairings (city_of) are only ever a
+    tie-breaker between two otherwise-equal candidates, never a reason on their own to skip the
+    nearer-ranked opponent - a soft, not hard, preference."""
+    team_of = team_of or {}
+    city_of = city_of or {}
     ranked = sorted(entrant_ids, key=lambda e: (-points.get(e, 0), e))
 
     bye_entrant = None
@@ -171,12 +181,19 @@ def generate_next_swiss_round(
         bye_entrant = without_bye[0] if without_bye else ranked[-1]
         ranked = [e for e in ranked if e != bye_entrant]
 
+    def cost(a: str, b: str) -> tuple[bool, bool, bool]:
+        return (
+            frozenset({a, b}) in played_pairs,
+            team_of.get(a) is not None and team_of.get(a) == team_of.get(b),
+            city_of.get(a) is not None and city_of.get(a) == city_of.get(b),
+        )
+
     pairs: list[tuple[str | None, str | None]] = []
     unpaired = list(ranked)
     while unpaired:
         a = unpaired.pop(0)
-        opponent_index = next((i for i, b in enumerate(unpaired) if frozenset({a, b}) not in played_pairs), 0)
-        b = unpaired.pop(opponent_index)
+        best_index = min(range(len(unpaired)), key=lambda i: cost(a, unpaired[i]))
+        b = unpaired.pop(best_index)
         pairs.append((a, b))
     if bye_entrant is not None:
         pairs.append((bye_entrant, None))

@@ -187,9 +187,12 @@ Pluggable **Stage formats**: `round_robin`, `grouped_round_robin`, `single_elimi
   running score rather than a full round robin's every-pair schedule (`matchmaking.
   generate_next_swiss_round`) — standard for large fields where a full round robin would need too
   many matches. Pairing is deterministic (rank by points, tie-break by entrant id, never random)
-  so replaying the same results always reconstructs the same pairing. Rematches are avoided
-  unless literally every remaining opponent has already been played; an odd field's bye rotates to
-  whoever hasn't had one yet and scores as a win.
+  so replaying the same results always reconstructs the same pairing. Each entrant's opponent is
+  chosen by a `(rematch, same_team, same_city)` cost tuple, scanning outward from the nearest
+  rank: rematches and same-team pairings (`team_of`) are both avoided whenever any alternative
+  exists, only accepted if truly forced; same-city (`city_of`) is a soft tie-breaker between
+  otherwise-equal candidates, not a reason to skip the nearer-ranked opponent on its own. An odd
+  field's bye rotates to whoever hasn't had one yet and scores as a win.
 - **Single/double elimination** — standard bracket seeding, feeder-match dependencies as above.
 
 **Engine is a pure, stateless function**:
