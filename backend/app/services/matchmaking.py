@@ -40,6 +40,96 @@ def generate_round_robin(entrant_ids: list[str]) -> list[PairingRound]:
     return rounds
 
 
+def _seed_last_played(already_played: list[tuple[str, str]]) -> dict[str, int]:
+    last_played: dict[str, int] = {}
+    for offset, (a, b) in enumerate(already_played):
+        position = offset - len(already_played)  # negative; more recent = closer to 0
+        last_played[a] = position
+        last_played[b] = position
+    return last_played
+
+
+def _schedule_min_gap(schedule: list[tuple[str, str, str]], already_played: list[tuple[str, str]]) -> int:
+    """The metric optimize_match_order actually optimizes for: the smallest gap, anywhere in the
+    schedule (including against already_played's tail), between two matches sharing an entrant.
+    Bigger is better; this is what decides whether a reordering is worth using at all."""
+    last_played = _seed_last_played(already_played)
+    smallest = None
+    for position, (a, b, _label) in enumerate(schedule):
+        for entrant in (a, b):
+            if entrant in last_played:
+                gap = position - last_played[entrant]
+                smallest = gap if smallest is None else min(smallest, gap)
+            last_played[entrant] = position
+    return smallest if smallest is not None else len(schedule)  # no repeats at all - nothing to compare
+
+
+def _greedy_rest_schedule(matches: list[tuple[str, str, str]], already_played: list[tuple[str, str]]) -> list[tuple[str, str, str]]:
+    """Fills successive batches, each one a maximal set of remaining matches with no repeated
+    entrant (mirroring what a clean round-robin round already looks like) - within each batch,
+    slots are filled by whichever eligible match's worse-off entrant has rested longest, so
+    entrants needing rest most are prioritized batch by batch. A batch only runs out early (fewer
+    slots than half the entrant count) when the remaining matches genuinely have no better option
+    left - not from a bad tie-break."""
+    last_played = _seed_last_played(already_played)
+    remaining = list(matches)
+    schedule: list[tuple[str, str, str]] = []
+    position = 0
+    very_unrested = -(len(matches) + len(already_played) + 1)
+
+    while remaining:
+        batch_entrants: set[str] = set()
+        while True:
+            candidates = [m for m in remaining if m[0] not in batch_entrants and m[1] not in batch_entrants]
+            if not candidates:
+                break
+            best = max(candidates, key=lambda m: min(
+                position - last_played.get(m[0], very_unrested), position - last_played.get(m[1], very_unrested),
+            ))
+            schedule.append(best)
+            batch_entrants.add(best[0])
+            batch_entrants.add(best[1])
+            last_played[best[0]] = position
+            last_played[best[1]] = position
+            remaining.remove(best)
+            position += 1
+
+    return schedule
+
+
+def optimize_match_order(
+    matches: list[tuple[str, str, str]],
+    already_played: list[tuple[str, str]] | None = None,
+) -> list[tuple[str, str, str]]:
+    """Reorders an already-decided list of (entrant_a, entrant_b, round_label) matches to
+    maximize how much "rest" (other matches run in between) each entrant gets between its own
+    fights - real robots need time to repair/rearm between bouts, so back-to-back matches for the
+    same robot are worth avoiding wherever the match list allows it. Pure scheduling/ordering
+    pass: WHO plays whom is decided entirely by the caller (matchmaking's pairing generators);
+    this only ever changes the sequence matches are run in.
+
+    `already_played` (chronological, oldest first) seeds each entrant's "last played" position
+    from matches that already happened before this list starts - without it, the very first
+    newly-scheduled match could put an entrant who just fought back in immediately, since nothing
+    would otherwise remember they'd just played. Every format's stage_progression caller passes
+    its real match history here so rest is respected across that boundary too, not just within
+    the newly-ordered list.
+
+    The greedy batch-filler (_greedy_rest_schedule) reliably turns an arbitrary/unordered match
+    list into a well-spaced one, but a generator like round_robin's circle method already produces
+    a near-perfectly-spaced order on its own for a clean, from-scratch stage - blindly re-greeding
+    that would only make it worse. So this always computes both the input order and the greedy
+    reordering and keeps whichever actually has the larger minimum gap (ties keep the input order,
+    since there's nothing to gain from reshuffling it)."""
+    already_played = already_played or []
+    if len(matches) < 2:
+        return list(matches)
+    greedy = _greedy_rest_schedule(matches, already_played)
+    if _schedule_min_gap(greedy, already_played) > _schedule_min_gap(matches, already_played):
+        return greedy
+    return list(matches)
+
+
 def assign_groups(
     entrant_ids: list[str],
     group_size: int,
