@@ -10,7 +10,7 @@ from fastapi.staticfiles import StaticFiles
 
 from app.core.auth import NotLoggedInError
 from app.core.database import async_session
-from app.routers import auth, demo, events, league, team, websocket
+from app.routers import auth, demo, events, league, stage_design, team, websocket
 from app.services.demo import sweep_expired_sessions
 
 BASE_DIR = Path(__file__).parent
@@ -50,6 +50,7 @@ app.mount("/static", StaticFiles(directory=BASE_DIR / "static"), name="static")
 app.include_router(auth.router)
 app.include_router(demo.router)
 app.include_router(events.router)
+app.include_router(stage_design.router)
 app.include_router(league.router)
 app.include_router(team.router)
 app.include_router(websocket.router)

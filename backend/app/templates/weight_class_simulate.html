@@ -1,0 +1,114 @@
+{% extends "base.html" %}
+{% block title %}Simulate · {{ weight_class.name }}{% endblock %}
+{% block content %}
+{% set active_tab = 'eo' %}
+{% include "partials/event_tabs.html" %}
+<p><a href="/events/{{ event.id }}/eo/weight-class/{{ weight_class.id }}/design" class="muted">&larr; Competition design</a></p>
+<h1>{{ weight_class.name }} — Simulate</h1>
+<p class="muted" style="font-size:.85rem;">
+  Dry-run with 20 synthetic placeholder entrants - nothing here is saved, and no real robot/entry data is touched.
+</p>
+
+{% set action_url = "/events/" + event.id + "/eo/weight-class/" + weight_class.id + "/simulate" %}
+
+{% if not stages %}
+<div class="card"><p class="muted">This weight class has no stages designed yet - <a href="/events/{{ event.id }}/eo/weight-class/{{ weight_class.id }}/design">add some first</a>.</p></div>
+{% else %}
+
+<div class="card">
+  <h3 style="margin-top:0">Sequence</h3>
+  <div style="display:flex; gap:.5rem; flex-wrap:wrap;">
+    {% for stage in stages %}
+    <span class="badge {{ 'badge-active' if loop.index0 == view.stage_index else ('badge-complete' if loop.index0 < view.stage_index else 'badge-scheduled') }}">{{ stage.name }}</span>
+    {% endfor %}
+  </div>
+</div>
+
+{% if view.tie_break %}
+<div class="card">
+  <h3 style="margin-top:0">Tie for advancement</h3>
+  <p class="muted">{{ view.tie_break.tied_entrant_ids|length }} entrants are tied at rank {{ view.tie_break.cutoff_rank }} for the last {{ view.tie_break.slots_remaining }} spot(s) advancing into the next stage. Pick which {{ view.tie_break.slots_remaining }} advance.</p>
+  <form method="post" action="{{ action_url }}">
+    <input type="hidden" name="sim_state" value='{{ sim_state_json }}'>
+    <input type="hidden" name="sim_action" value="resolve_tie">
+    <div style="display:flex; flex-direction:column; gap:.4rem; margin-bottom:1rem;">
+      {% for entrant in view.tie_break.tied_entrant_ids %}
+      <label style="display:flex; align-items:center; gap:.5rem;"><input type="checkbox" name="tie_break_choice" value="{{ entrant }}"> {{ entrant }}</label>
+      {% endfor %}
+    </div>
+    <button type="submit" class="btn-success">Resolve tie</button>
+  </form>
+</div>
+{% elif view.progress %}
+{% set current_stage = stages[view.stage_index] %}
+<div class="card">
+  <h3 style="margin-top:0">{{ current_stage.name }} <span class="muted">· {{ current_stage.format.replace('_',' ') }}</span></h3>
+  <table>
+    <thead><tr><th>Entrant</th><th style="text-align:center">W</th><th style="text-align:center">L</th><th style="text-align:center">Points</th><th style="text-align:center">Rank</th></tr></thead>
+    <tbody>
+      {% for row in view.progress.standings %}
+      <tr>
+        <td>{{ row.entrant_id }}</td>
+        <td style="text-align:center">{{ row.wins }}</td>
+        <td style="text-align:center">{{ row.losses }}</td>
+        <td style="text-align:center">{{ row.points }}</td>
+        <td style="text-align:center">{{ row.rank }}{% if row.tied_with %} <span class="muted">(tied)</span>{% endif %}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+
+<div class="card">
+  <h3 style="margin-top:0">Matches to decide</h3>
+  {% for a, b, round_label in view.progress.next_matches %}
+  <form method="post" action="{{ action_url }}" style="display:flex; align-items:center; gap:.75rem; padding:.5rem 0; border-bottom:1px solid var(--border);">
+    <input type="hidden" name="sim_state" value='{{ sim_state_json }}'>
+    <input type="hidden" name="sim_action" value="pick_winner">
+    <input type="hidden" name="entrant_a" value="{{ a }}">
+    <input type="hidden" name="entrant_b" value="{{ b }}">
+    <input type="hidden" name="round_label" value="{{ round_label }}">
+    <span class="muted" style="width:9rem; font-size:.8rem;">{{ round_label }}</span>
+    <button type="submit" name="winner" value="{{ a }}" class="btn-success" style="flex:1;">{{ a }}</button>
+    <span class="muted">vs</span>
+    <button type="submit" name="winner" value="{{ b }}" class="btn-success" style="flex:1;">{{ b }}</button>
+  </form>
+  {% endfor %}
+  {% if not view.progress.next_matches %}<p class="muted">No matches pending.</p>{% endif %}
+  <form method="post" action="{{ action_url }}" style="margin-top:1rem;">
+    <input type="hidden" name="sim_state" value='{{ sim_state_json }}'>
+    <input type="hidden" name="sim_action" value="auto_play">
+    <button type="submit" class="btn-outline">Auto-play remainder of this stage</button>
+  </form>
+</div>
+{% else %}
+<div class="card">
+  <h3 style="margin-top:0">Simulation complete</h3>
+  <p class="muted">All {{ stages|length }} stage(s) finished. Final standings from {{ stages[-1].name }}:</p>
+  {% if view.final_standings %}
+  <table>
+    <thead><tr><th>Rank</th><th>Entrant</th><th style="text-align:center">W</th><th style="text-align:center">L</th><th style="text-align:center">Points</th></tr></thead>
+    <tbody>
+      {% for row in view.final_standings.standings %}
+      <tr>
+        <td>{{ row.rank }}{% if row.tied_with %} <span class="muted">(tied)</span>{% endif %}</td>
+        <td>{{ row.entrant_id }}</td>
+        <td style="text-align:center">{{ row.wins }}</td>
+        <td style="text-align:center">{{ row.losses }}</td>
+        <td style="text-align:center">{{ row.points }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% endif %}
+</div>
+{% endif %}
+
+<form method="post" action="{{ action_url }}">
+  <input type="hidden" name="sim_state" value='{{ sim_state_json }}'>
+  <input type="hidden" name="sim_action" value="restart">
+  <button type="submit" class="btn-outline">Restart simulation</button>
+</form>
+
+{% endif %}
+{% endblock %}

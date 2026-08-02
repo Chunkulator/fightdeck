@@ -1,0 +1,106 @@
+{% extends "base.html" %}
+{% block title %}Competition Design · {{ weight_class.name }}{% endblock %}
+{% block content %}
+{% set active_tab = 'eo' %}
+{% include "partials/event_tabs.html" %}
+<p><a href="/events/{{ event.id }}/eo" class="muted">&larr; EO dashboard</a></p>
+<h1>{{ weight_class.name }} — Competition Design</h1>
+<p class="muted" style="font-size:.85rem;">
+  Each stage's entrants come from the stage above it (the top stage always starts from the full
+  entrant field - its own "Advances in" value is ignored). At least one phase isn't required here -
+  a stage can be single- or double-elimination with an optional 3rd/4th playoff, or round robin.
+</p>
+
+{% macro stage_row(stage) %}
+<div class="stage-row" style="border:1px solid var(--border); border-radius:10px; padding:1rem; margin-bottom:.75rem;">
+  <input type="hidden" name="stage_id" value="{{ stage.id if stage else '' }}">
+  <div style="display:flex; gap:.75rem; flex-wrap:wrap; align-items:flex-end;">
+    <label style="flex:1; min-width:10rem;">
+      <span class="muted" style="display:block; font-size:.85rem; margin-bottom:.25rem;">Stage name</span>
+      <input type="text" name="stage_name" value="{{ stage.name if stage else '' }}" placeholder="e.g. Round Robin" style="width:100%;">
+    </label>
+    <label>
+      <span class="muted" style="display:block; font-size:.85rem; margin-bottom:.25rem;">Format</span>
+      <select name="stage_format" class="stage-format-select" onchange="updateBronzeVisibility(this)">
+        <option value="round_robin" {{ 'selected' if stage and stage.format == 'round_robin' }}>Round robin</option>
+        <option value="single_elimination" {{ 'selected' if stage and stage.format == 'single_elimination' }}>Single elimination</option>
+        <option value="double_elimination" {{ 'selected' if stage and stage.format == 'double_elimination' }}>Double elimination</option>
+      </select>
+    </label>
+    <label>
+      <span class="muted" style="display:block; font-size:.85rem; margin-bottom:.25rem;">Ruleset</span>
+      <select name="stage_ruleset_id">
+        {% for rs in rulesets %}<option value="{{ rs.id }}" {{ 'selected' if stage and stage.ruleset_id == rs.id }}>{{ rs.name }}</option>{% endfor %}
+      </select>
+    </label>
+    <label>
+      <span class="muted" style="display:block; font-size:.85rem; margin-bottom:.25rem;">Advances in</span>
+      <input type="number" name="stage_advancement_count" min="1" value="{{ stage.advancement_count if stage and stage.advancement_count else '' }}" placeholder="all" style="width:5rem;">
+    </label>
+    <label class="bronze-match-wrap" style="display:{{ 'flex' if stage and stage.format == 'single_elimination' else 'none' }}; align-items:center; gap:.5rem; cursor:pointer;">
+      <input type="checkbox" class="bronze-match-checkbox" onchange="syncBronzeConfig(this)" {{ 'checked' if stage and stage.format_config.get('bronze_match') }}>
+      3rd/4th playoff
+    </label>
+    <input type="hidden" name="stage_format_config" class="stage-format-config" value='{{ ({"bronze_match": true} if stage and stage.format_config.get("bronze_match") else {}) | tojson }}'>
+    <div style="display:flex; gap:.35rem; margin-left:auto;">
+      <button type="button" class="btn-outline" style="padding:.4rem .6rem;" onclick="moveStageRow(this, -1)" aria-label="Move stage up">&uarr;</button>
+      <button type="button" class="btn-outline" style="padding:.4rem .6rem;" onclick="moveStageRow(this, 1)" aria-label="Move stage down">&darr;</button>
+      <button type="button" class="btn-danger" style="padding:.4rem .6rem;" onclick="removeStageRow(this)" aria-label="Remove stage">&#10005;</button>
+    </div>
+  </div>
+</div>
+{% endmacro %}
+
+<form method="post" action="/events/{{ event.id }}/eo/weight-class/{{ weight_class.id }}/design">
+  <div id="stage-rows">
+    {% for stage in stages %}{{ stage_row(stage) }}{% endfor %}
+  </div>
+  <div style="display:flex; gap:.5rem; margin-bottom:1.5rem;">
+    <button type="button" class="btn-outline" onclick="addStageRow()">Add stage</button>
+  </div>
+  <div style="display:flex; gap:.5rem;">
+    <button type="submit" class="btn-success">Save</button>
+    <a href="/events/{{ event.id }}/eo/weight-class/{{ weight_class.id }}/simulate" class="btn-outline" style="display:inline-flex; align-items:center; padding:.6rem 1rem; border-radius:8px; text-decoration:none;">Simulate this sequence</a>
+  </div>
+</form>
+
+<template id="stage-row-template">{{ stage_row(None) }}</template>
+
+<script>
+function updateStageRowControls() {
+  // Unlike the ruleset phase-row editor, a stage list is allowed to be empty - a weight class
+  // with no competition design yet is a legitimate state, so there's no minimum-row rule here.
+}
+function addStageRow() {
+  const template = document.getElementById("stage-row-template");
+  document.getElementById("stage-rows").appendChild(template.content.cloneNode(true));
+}
+function removeStageRow(btn) {
+  btn.closest(".stage-row").remove();
+}
+function moveStageRow(btn, direction) {
+  const row = btn.closest(".stage-row");
+  const sibling = direction < 0 ? row.previousElementSibling : row.nextElementSibling;
+  if (!sibling) return;
+  if (direction < 0) row.parentElement.insertBefore(row, sibling);
+  else row.parentElement.insertBefore(sibling, row);
+}
+function updateBronzeVisibility(select) {
+  const row = select.closest(".stage-row");
+  const wrap = row.querySelector(".bronze-match-wrap");
+  const checkbox = row.querySelector(".bronze-match-checkbox");
+  if (select.value === "single_elimination") {
+    wrap.style.display = "flex";
+  } else {
+    wrap.style.display = "none";
+    checkbox.checked = false;
+    syncBronzeConfig(checkbox);
+  }
+}
+function syncBronzeConfig(checkbox) {
+  const row = checkbox.closest(".stage-row");
+  const hidden = row.querySelector(".stage-format-config");
+  hidden.value = checkbox.checked ? JSON.stringify({bronze_match: true}) : JSON.stringify({});
+}
+</script>
+{% endblock %}

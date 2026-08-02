@@ -46,7 +46,10 @@
 <h2 style="margin-top:2rem">Entries by weight class</h2>
 {% for wc in weight_classes %}
 <div class="card">
-  <h3>{{ wc.name }} <span class="muted">· max {{ wc.max_entrants or "∞" }} entrants · {{ wc.admission_mode.replace('_',' ') }}</span></h3>
+  <h3 style="display:flex; justify-content:space-between; align-items:center;">
+    <span>{{ wc.name }} <span class="muted">· max {{ wc.max_entrants or "∞" }} entrants · {{ wc.admission_mode.replace('_',' ') }}</span></span>
+    <a class="btn-outline" style="font-size:.85rem; padding:.3rem .6rem; text-decoration:none;" href="/events/{{ event.id }}/eo/weight-class/{{ wc.id }}/design">Design competition</a>
+  </h3>
   <table>
     <thead><tr><th>Robot</th><th>Status</th><th></th></tr></thead>
     <tbody>
