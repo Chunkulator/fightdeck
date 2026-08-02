@@ -224,8 +224,12 @@ def _progress_group_playoff(
 
     Each cluster gets either:
     - a single 3-way match (format_config["allow_three_way_matches"], only when exactly 3 are
-      tied) - its winner is unambiguously ranked above the other two, who then always play one
-      more 2-way decider to fully order all three (not just when advancement itself was ambiguous).
+      tied) - its winner is unambiguously ranked above the other two. A follow-up 2-way decider
+      between those two only runs if more than one of the cluster's slots actually fall within N
+      (either because 2+ of them still need to be told apart to know who advances, or - when
+      every member of the cluster is within N - for full seeding order); if only the winner's own
+      slot was ever being contested, the other two are left tied with each other, since neither
+      their order nor a second match changes anything.
     - otherwise a full mini round robin among every tied entrant (matchmaking.generate_round_robin),
       same as a normal round_robin stage.
     Once every scheduled match for a cluster is decided, its own mini-standings get spliced back
@@ -260,6 +264,12 @@ def _progress_group_playoff(
 
         updated_group = group
         for cluster_rank, tied in clusters:
+            # how many of this cluster's members actually fall within the top N - a cluster
+            # starting at rank 2 with N=2 only has 1 slot open (rank 1 already took the other),
+            # even though all 3 members share that rank; a cluster starting at rank 1 with N>=
+            # its whole size has every member contesting a slot (full seeding order wanted, see
+            # the module docstring)
+            slots_needed = min(len(tied), group_n - (cluster_rank - 1))
             playoff_results: list[MatchResult] = []
             pending = False
 
@@ -277,15 +287,21 @@ def _progress_group_playoff(
                     # below - round_label collisions are harmless there, it never keys off it
                     playoff_results.append(MatchResult(winner, loser_a, winner, round_label))
                     playoff_results.append(MatchResult(winner, loser_b, winner, round_label))
-                    # always played, even if both losers would advance anyway - a 3-way match only
-                    # ever names ONE winner, so the other two still need their own order settled
-                    decider_label = f"{label} · Playoff decider (rank {cluster_rank})"
-                    decider_result = results_by_key.get((frozenset({loser_a, loser_b}), decider_label))
-                    if decider_result is None:
-                        next_matches.append((loser_a, loser_b, decider_label))
-                        pending = True
-                    else:
-                        playoff_results.append(decider_result)
+                    if slots_needed > 1:
+                        # more than the outright winner is needed (either to fill a second
+                        # contested slot, or - when slots_needed equals the whole cluster size -
+                        # for full seeding order) - a 3-way match only ever names ONE winner, so
+                        # the other two need their own decider to settle which fills the rest
+                        decider_label = f"{label} · Playoff decider (rank {cluster_rank})"
+                        decider_result = results_by_key.get((frozenset({loser_a, loser_b}), decider_label))
+                        if decider_result is None:
+                            next_matches.append((loser_a, loser_b, decider_label))
+                            pending = True
+                        else:
+                            playoff_results.append(decider_result)
+                    # else: only the winner's slot was actually being contested - the other two
+                    # are both excluded (or both already secure) either way, so their relative
+                    # order doesn't matter and is left tied
             else:
                 for rnd in matchmaking.generate_round_robin(tied):
                     for a, b in rnd.pairs:
