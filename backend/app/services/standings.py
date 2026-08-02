@@ -24,6 +24,19 @@ class MatchResult:
 
 
 @dataclass
+class ThreeWayMatchResult:
+    """A single 3-robot rumble - group_playoff's "allow 3-way matches" option only, used to break
+    a 3-way tie in one match instead of a mini round robin. Kept entirely separate from
+    MatchResult (which every other format's 2-entrant-only pairing/scoring logic assumes) rather
+    than adding a nullable third participant there - this only ever exists for group_playoff's own
+    tie-break bookkeeping, never mixed into the shared results_so_far list."""
+
+    participants: tuple[str, str, str]
+    winner: str
+    round_label: str
+
+
+@dataclass
 class StandingsRow:
     entrant_id: str
     wins: int = 0

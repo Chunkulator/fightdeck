@@ -12,8 +12,8 @@ import random
 from dataclasses import dataclass, field
 
 from app.models import Stage
-from app.services.stage_progression import StageProgress, compute_stage_progress
-from app.services.standings import MatchResult, TieBreakInfo, derive_advancement
+from app.services.stage_progression import StageProgress, _distribute_evenly, compute_stage_progress
+from app.services.standings import GroupStandings, MatchResult, ThreeWayMatchResult, TieBreakInfo, derive_advancement
 
 # Fixed flavor list so a simulation run has readable names instead of "Entrant 1".."Entrant 20" -
 # never persisted, never touches Team/Robot/Entry.
@@ -75,6 +75,9 @@ class SimState:
     # pick or an auto-play call) would immediately compute and show the NEXT stage's advancement
     # in the same render, so its own final standings would never actually get shown on their own
     confirmed_through: int = -1
+    # group_playoff's 3-way tiebreak matches - kept in their own parallel list rather than mixed
+    # into results_by_stage since they're a different shape (3 participants, not 2)
+    three_way_results_by_stage: list[list[dict]] = field(default_factory=list)
 
     def to_json(self) -> str:
         return json.dumps({
@@ -83,6 +86,7 @@ class SimState:
             "results_by_stage": self.results_by_stage,
             "tie_break_choices": self.tie_break_choices,
             "confirmed_through": self.confirmed_through,
+            "three_way_results_by_stage": self.three_way_results_by_stage,
         })
 
     @staticmethod
@@ -94,6 +98,7 @@ class SimState:
             results_by_stage=data.get("results_by_stage", []),
             tie_break_choices=data.get("tie_break_choices", {}),
             confirmed_through=data.get("confirmed_through", -1),
+            three_way_results_by_stage=data.get("three_way_results_by_stage", []),
         )
 
     def results_for_stage(self, stage_index: int) -> list[MatchResult]:
@@ -108,6 +113,21 @@ class SimState:
             {"entrant_a": entrant_a, "entrant_b": entrant_b, "winner": winner, "round_label": round_label}
         )
 
+    def three_way_results_for_stage(self, stage_index: int) -> list[ThreeWayMatchResult]:
+        if stage_index >= len(self.three_way_results_by_stage):
+            return []
+        return [
+            ThreeWayMatchResult(participants=tuple(r["participants"]), winner=r["winner"], round_label=r["round_label"])
+            for r in self.three_way_results_by_stage[stage_index]
+        ]
+
+    def record_three_way_result(self, stage_index: int, participants: tuple[str, str, str], winner: str, round_label: str) -> None:
+        while len(self.three_way_results_by_stage) <= stage_index:
+            self.three_way_results_by_stage.append([])
+        self.three_way_results_by_stage[stage_index].append(
+            {"participants": list(participants), "winner": winner, "round_label": round_label}
+        )
+
 
 @dataclass
 class SimulationView:
@@ -120,15 +140,6 @@ class SimulationView:
     stage_complete: StageProgress | None = None  # this (non-final) stage's own completed StageProgress, shown on its own until the admin clicks "Continue" - see SimState.confirmed_through
 
 
-def _distribute_evenly(total: int, buckets: int) -> list[int]:
-    """Splits `total` as evenly as possible across `buckets` counts - e.g. total=8, buckets=5
-    gives [2,2,2,1,1]. Used to turn a grouped_round_robin stage's overall "how many advance"
-    figure (the next stage's advancement_count) into each individual group's own cutoff, which is
-    almost always 1 or 2 per group (FIFA's "top 2 from each group of 4" being the classic case)."""
-    base, extra = divmod(max(0, total), max(1, buckets))
-    return [base + (1 if i < extra else 0) for i in range(buckets)]
-
-
 def build_simulation_view(sim_state: SimState, stages: list[Stage]) -> SimulationView:
     """Walks the stage sequence from the start, threading each stage's advancement into the
     next, and stops at the first stage that still needs something from the admin: match results
@@ -136,11 +147,15 @@ def build_simulation_view(sim_state: SimState, stages: list[Stage]) -> Simulatio
     final standings haven't been shown yet. Recomputes everything from sim_state's raw results
     every call - see module docstring."""
     entrants = list(sim_state.entrant_ids)
+    source_groups: list[GroupStandings] | None = None  # set when the previous stage was grouped_round_robin/group_playoff, consumed by a following group_playoff stage
     for i, stage in enumerate(stages):
         results = sim_state.results_for_stage(i)
         progress = compute_stage_progress(
             stage.format, stage.format_config, entrants, results,
             team_of=SYNTHETIC_TEAM_OF, city_of=SYNTHETIC_CITY_OF,
+            three_way_results=sim_state.three_way_results_for_stage(i),
+            source_groups=source_groups if stage.format == "group_playoff" else None,
+            own_advancement_count=stage.advancement_count,
         )
         if not progress.is_complete:
             return SimulationView(stage_index=i, entrant_ids=entrants, progress=progress, tie_break=None)
@@ -157,7 +172,13 @@ def build_simulation_view(sim_state: SimState, stages: list[Stage]) -> Simulatio
 
         next_stage = stages[i + 1]
         count = next_stage.advancement_count or len(entrants)
-        if stage.format == "grouped_round_robin":
+        if next_stage.format == "group_playoff":
+            # group_playoff needs the WHOLE field plus this stage's own finished groups to know
+            # who's tied - it does its own advancement-cutoff/tie-break work internally, so this
+            # stage's own advancement_count-driven reduction is skipped entirely for this handoff
+            source_groups = progress.groups
+        elif stage.format in ("grouped_round_robin", "group_playoff"):
+            source_groups = None
             per_group_counts = _distribute_evenly(count, len(progress.groups))
             advanced: list[str] = []
             for group, group_count in zip(progress.groups, per_group_counts):
@@ -170,6 +191,7 @@ def build_simulation_view(sim_state: SimState, stages: list[Stage]) -> Simulatio
                 advanced += advancement.ranked_entrant_ids + (chosen or [])
             entrants = advanced
         elif stage.format in ("round_robin", "swiss"):
+            source_groups = None
             key = str(i)
             chosen = sim_state.tie_break_choices.get(key)
             advancement = derive_advancement(progress.standings, count)
@@ -179,6 +201,7 @@ def build_simulation_view(sim_state: SimState, stages: list[Stage]) -> Simulatio
         else:
             # elimination-stage advancement is always just "the stage's outright winner(s)" -
             # unambiguous by construction, no tie-break possible (see the plan's rationale)
+            source_groups = None
             entrants = [row.entrant_id for row in progress.standings[:count]]
 
     return SimulationView(stage_index=len(stages), entrant_ids=None, progress=None, tie_break=None)
@@ -194,11 +217,20 @@ def auto_play_current_stage(sim_state: SimState, stages: list[Stage]) -> None:
     build_simulation_view immediately reports the *next* stage's progress (assuming there's no
     tie blocking advancement into it) - without checking that the stage index hasn't moved on,
     this would just keep going and auto-play every remaining stage in one call instead of only
-    the one the admin actually clicked "auto-play" for."""
+    the one the admin actually clicked "auto-play" for. Also plays any pending 3-way matches
+    (group_playoff only) - a stage isn't done just because next_matches is empty if it's still
+    waiting on those."""
     view = build_simulation_view(sim_state, stages)
     target_stage_index = view.stage_index
-    while view.stage_index == target_stage_index and view.progress is not None and view.progress.next_matches:
+
+    def _has_pending(v):
+        return v.progress is not None and (v.progress.next_matches or v.progress.three_way_matches)
+
+    while view.stage_index == target_stage_index and _has_pending(view):
         for entrant_a, entrant_b, round_label, _rest_a, _rest_b in view.progress.next_matches:
             winner = random.choice([entrant_a, entrant_b])
             sim_state.record_result(view.stage_index, entrant_a, entrant_b, winner, round_label)
+        for entrant_a, entrant_b, entrant_c, round_label in view.progress.three_way_matches or []:
+            winner = random.choice([entrant_a, entrant_b, entrant_c])
+            sim_state.record_three_way_result(view.stage_index, (entrant_a, entrant_b, entrant_c), winner, round_label)
         view = build_simulation_view(sim_state, stages)

@@ -30,9 +30,11 @@ from app.services.standings import (
     GroupStandings,
     MatchResult,
     StandingsRow,
+    ThreeWayMatchResult,
     _rank_by_points,
     compute_elimination_standings,
     compute_round_robin_standings,
+    derive_advancement,
 )
 
 
@@ -68,8 +70,9 @@ class StageProgress:
     next_matches: list[tuple[str, str, str, int | None, int | None]]  # (entrant_a, entrant_b, round_label, rest_a, rest_b) - rest_* = matches since that entrant's last fight, None if their first
     standings: list[StandingsRow]  # empty for grouped_round_robin - see `groups` instead
     is_complete: bool
-    groups: list[GroupStandings] | None = None  # only set for grouped_round_robin
+    groups: list[GroupStandings] | None = None  # only set for grouped_round_robin/group_playoff
     bracket: BracketView | None = None  # only set for single_elimination/double_elimination
+    three_way_matches: list[tuple[str, str, str, str]] | None = None  # (entrant_a, entrant_b, entrant_c, round_label) - group_playoff with allow_three_way_matches only
 
 
 def _results_by_key(results_so_far: list[MatchResult]) -> dict[tuple[frozenset, str], MatchResult]:
@@ -101,6 +104,16 @@ def _already_played(results_so_far: list[MatchResult]) -> list[tuple[str, str]]:
     state across the decided/undecided boundary - results_so_far is always recorded in the order
     matches were actually decided (see SimState.record_result), so no re-sorting is needed here."""
     return [(r.entrant_a, r.entrant_b) for r in results_so_far]
+
+
+def _distribute_evenly(total: int, buckets: int) -> list[int]:
+    """Splits `total` as evenly as possible across `buckets` counts - e.g. total=8, buckets=5
+    gives [2,2,2,1,1]. Used to turn a grouped_round_robin/group_playoff stage's overall "how many
+    advance" figure (the next stage's advancement_count) into each individual group's own cutoff,
+    which is almost always 1 or 2 per group (FIFA's "top 2 from each group of 4" being the
+    classic case)."""
+    base, extra = divmod(max(0, total), max(1, buckets))
+    return [base + (1 if i < extra else 0) for i in range(buckets)]
 
 
 def _progress_round_robin(format_config: dict, entrant_ids: list[str], results_so_far: list[MatchResult]) -> StageProgress:
@@ -167,6 +180,125 @@ def _progress_grouped_round_robin(
     ordered = matchmaking.optimize_match_order(all_next_matches, history)
     annotated = matchmaking.annotate_rest(ordered, history)
     return StageProgress(next_matches=annotated, standings=[], is_complete=not annotated, groups=group_standings)
+
+
+def _merge_playoff_standings(group: GroupStandings, tied_sub_standings: list[StandingsRow]) -> GroupStandings:
+    """Once a group's tie-break matches are all decided, folds the resulting order back into that
+    group's own standings: entrants that were already clear of the tie keep their exact original
+    row untouched; the ones that were tied get distinct ranks (in tie-break order) spliced in
+    starting at the rank they all shared before - their win/loss/points stay exactly as the group
+    stage itself produced, since those numbers describe the group stage, not the tie-break
+    matches used only to order them. If the tie-break matches themselves still leave some of them
+    tied (e.g. a 4-way mini round robin that doesn't fully separate everyone), that residual
+    tied_with is preserved as-is - downstream advancement will surface it as an ordinary tie to
+    resolve manually, exactly like any other tie in this engine."""
+    by_id = {row.entrant_id: row for row in group.standings}
+    tied_ids = {row.entrant_id for row in tied_sub_standings}
+    cutoff_rank = by_id[tied_sub_standings[0].entrant_id].rank
+    new_rows = [row for row in group.standings if row.entrant_id not in tied_ids]
+    for sub_row in tied_sub_standings:
+        original = by_id[sub_row.entrant_id]
+        new_rows.append(StandingsRow(
+            entrant_id=sub_row.entrant_id, wins=original.wins, losses=original.losses, points=original.points,
+            rank=cutoff_rank + sub_row.rank - 1, tied_with=sub_row.tied_with,
+        ))
+    new_rows.sort(key=lambda r: (r.rank, r.entrant_id))
+    return GroupStandings(group_label=group.group_label, entrant_ids=group.entrant_ids, standings=new_rows)
+
+
+def _progress_group_playoff(
+    format_config: dict, entrant_ids: list[str], results_so_far: list[MatchResult],
+    three_way_results: list[ThreeWayMatchResult], source_groups: list[GroupStandings], own_advancement_count: int | None,
+) -> StageProgress:
+    """Schedules extra matches so the top N finishers in each of a preceding grouped_round_robin
+    stage's groups aren't tied, instead of asking the admin to break every tie by hand. For each
+    group, checks derive_advancement at this stage's own advancement_count (split across groups
+    the same way grouped_round_robin's own advancement into a next stage is - see
+    _distribute_evenly). A group that's already tie-free at that cutoff passes through unchanged.
+
+    A group that IS tied schedules either:
+    - a single 3-way match (format_config["allow_three_way_matches"], only when exactly 3
+      entrants are tied) - its winner is unambiguously ranked above the other two; if more than
+      one slot was actually being contested, the other two then play one more 2-way decider for
+      the remaining slot, otherwise they're left tied for a slot nobody needed anyway.
+    - otherwise a full mini round robin among every tied entrant (matchmaking.generate_round_robin),
+      same as a normal round_robin stage.
+    Either way, once every scheduled match is decided the tied subset's own mini-standings get
+    spliced back into that group's real standings (_merge_playoff_standings) - if that still
+    leaves some of them tied (a mini round robin doesn't always fully separate 4+ tied entrants),
+    that's left as an ordinary tie for the *next* stage's own advancement logic to surface for
+    manual resolution, exactly like grouped_round_robin's tie-break already works."""
+    allow_three_way = bool(format_config.get("allow_three_way_matches"))
+    count = own_advancement_count or len(entrant_ids)
+    per_group_counts = _distribute_evenly(count, len(source_groups))
+    results_by_key = _results_by_key(results_so_far)
+    three_way_by_key = {(frozenset(r.participants), r.round_label): r for r in three_way_results}
+
+    next_matches: list[tuple[str, str, str]] = []
+    three_way_matches: list[tuple[str, str, str, str]] = []
+    updated_groups: list[GroupStandings] = []
+
+    for group, group_n in zip(source_groups, per_group_counts):
+        label = group.group_label
+        advancement = derive_advancement(group.standings, group_n)
+        if not advancement.tie_break:
+            updated_groups.append(group)
+            continue
+
+        tied = advancement.tie_break.tied_entrant_ids
+        playoff_results: list[MatchResult] = []
+        pending = False
+
+        if allow_three_way and len(tied) == 3:
+            a, b, c = tied
+            round_label = f"{label} · 3-way tiebreak"
+            three_way_result = three_way_by_key.get((frozenset({a, b, c}), round_label))
+            if three_way_result is None:
+                three_way_matches.append((a, b, c, round_label))
+                pending = True
+            else:
+                winner = three_way_result.winner
+                loser_a, loser_b = [e for e in tied if e != winner]
+                # synthetic results just to reuse compute_round_robin_standings's scoring below -
+                # round_label collisions are harmless there, it never keys off round_label
+                playoff_results.append(MatchResult(winner, loser_a, winner, round_label))
+                playoff_results.append(MatchResult(winner, loser_b, winner, round_label))
+                if advancement.tie_break.slots_remaining > 1:
+                    decider_label = f"{label} · Playoff decider"
+                    decider_result = results_by_key.get((frozenset({loser_a, loser_b}), decider_label))
+                    if decider_result is None:
+                        next_matches.append((loser_a, loser_b, decider_label))
+                        pending = True
+                    else:
+                        playoff_results.append(decider_result)
+        else:
+            for rnd in matchmaking.generate_round_robin(tied):
+                for a, b in rnd.pairs:
+                    if a is None or b is None:
+                        continue
+                    round_label = f"{label} · {rnd.round_label} (playoff)"
+                    result = results_by_key.get((frozenset({a, b}), round_label))
+                    if result is None:
+                        next_matches.append((a, b, round_label))
+                        pending = True
+                    else:
+                        playoff_results.append(result)
+
+        if pending:
+            updated_groups.append(group)
+            continue
+
+        tied_sub_standings = compute_round_robin_standings(tied, playoff_results, "simple_points")
+        updated_groups.append(_merge_playoff_standings(group, tied_sub_standings))
+
+    history = _already_played(results_so_far)
+    ordered = matchmaking.optimize_match_order(next_matches, history)
+    annotated = matchmaking.annotate_rest(ordered, history)
+    is_complete = not annotated and not three_way_matches
+    return StageProgress(
+        next_matches=annotated, standings=[], is_complete=is_complete,
+        groups=updated_groups, three_way_matches=three_way_matches or None,
+    )
 
 
 def _progress_swiss(
@@ -324,6 +456,8 @@ def _progress_double_elimination(format_config: dict, entrant_ids: list[str], re
 def compute_stage_progress(
     stage_format: str, format_config: dict, entrant_ids: list[str], results_so_far: list[MatchResult],
     team_of: dict[str, str] | None = None, city_of: dict[str, str] | None = None,
+    three_way_results: list[ThreeWayMatchResult] | None = None,
+    source_groups: list[GroupStandings] | None = None, own_advancement_count: int | None = None,
 ) -> StageProgress:
     """The dispatcher. Always recomputes everything from the raw fact list (results_so_far) from
     scratch on every call, replaying the relevant matchmaking.py generator round-by-round rather
@@ -335,11 +469,21 @@ def compute_stage_progress(
     generate_next_swiss_round's avoidance rules) - deliberately kept as plain lookup dicts rather
     than DB relationships, so this stays decoupled from the ORM the same way every other format
     here is; callers source them however fits (app.services.simulation's synthetic maps today, a
-    real Entry/Robot/Team join once live-event stage advancement is built)."""
+    real Entry/Robot/Team join once live-event stage advancement is built).
+
+    three_way_results/source_groups/own_advancement_count are group_playoff-only: that format
+    needs its own decided 3-way matches, the *previous* (grouped_round_robin) stage's finished
+    groups to know who's tied, and its own advancement_count (an ordinary Stage column every
+    format has, but only group_playoff needs it *before* the stage completes) to know how many
+    per group must end up tie-free."""
     if stage_format == "round_robin":
         return _progress_round_robin(format_config, entrant_ids, results_so_far)
     if stage_format == "grouped_round_robin":
         return _progress_grouped_round_robin(format_config, entrant_ids, results_so_far, team_of or {}, city_of or {})
+    if stage_format == "group_playoff":
+        return _progress_group_playoff(
+            format_config, entrant_ids, results_so_far, three_way_results or [], source_groups or [], own_advancement_count,
+        )
     if stage_format == "swiss":
         return _progress_swiss(format_config, entrant_ids, results_so_far, team_of or {}, city_of or {})
     if stage_format == "single_elimination":

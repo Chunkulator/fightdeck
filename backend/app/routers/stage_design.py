@@ -160,9 +160,10 @@ async def advance_simulation(
     # input element instead of the URL) - real browser submission of the rendered HTML wasn't
     # affected (that always uses the action *attribute*, not the JS property), but it's a latent
     # footgun for any future client-side JS, so named around it instead.
-    sim_action: str = Form(...),  # "pick_winner" | "auto_play" | "resolve_tie" | "continue" | "restart"
+    sim_action: str = Form(...),  # "pick_winner" | "pick_three_way_winner" | "auto_play" | "resolve_tie" | "continue" | "restart"
     entrant_a: str | None = Form(None),
     entrant_b: str | None = Form(None),
+    entrant_c: str | None = Form(None),  # group_playoff 3-way tiebreak matches only
     round_label: str | None = Form(None),
     winner: str | None = Form(None),
     tie_break_choice: list[str] = Form(default=[]),
@@ -187,6 +188,10 @@ async def advance_simulation(
         view = build_simulation_view(state, stages)
         if view.progress is not None:
             state.record_result(view.stage_index, entrant_a, entrant_b, winner, round_label)
+    elif sim_action == "pick_three_way_winner" and entrant_a and entrant_b and entrant_c and winner and round_label:
+        view = build_simulation_view(state, stages)
+        if view.progress is not None:
+            state.record_three_way_result(view.stage_index, (entrant_a, entrant_b, entrant_c), winner, round_label)
     elif sim_action == "auto_play":
         auto_play_current_stage(state, stages)
     elif sim_action == "resolve_tie" and tie_break_choice:

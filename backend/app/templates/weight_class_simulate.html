@@ -142,6 +142,26 @@
   {{ stage_results(view.progress) }}
 </div>
 
+{% if view.progress.three_way_matches %}
+<div class="card">
+  <h3 style="margin-top:0">3-way tiebreak matches</h3>
+  {% for a, b, c, round_label in view.progress.three_way_matches %}
+  <form method="post" action="{{ action_url }}" style="display:flex; align-items:center; gap:.75rem; padding:.5rem 0; border-bottom:1px solid var(--border);">
+    <input type="hidden" name="sim_state" value='{{ sim_state_json }}'>
+    <input type="hidden" name="sim_action" value="pick_three_way_winner">
+    <input type="hidden" name="entrant_a" value="{{ a }}">
+    <input type="hidden" name="entrant_b" value="{{ b }}">
+    <input type="hidden" name="entrant_c" value="{{ c }}">
+    <input type="hidden" name="round_label" value="{{ round_label }}">
+    <span class="muted" style="width:9rem; font-size:.8rem;">{{ round_label }}</span>
+    <button type="submit" name="winner" value="{{ a }}" class="btn-success" style="flex:1;">{{ a }}</button>
+    <button type="submit" name="winner" value="{{ b }}" class="btn-success" style="flex:1;">{{ b }}</button>
+    <button type="submit" name="winner" value="{{ c }}" class="btn-success" style="flex:1;">{{ c }}</button>
+  </form>
+  {% endfor %}
+</div>
+{% endif %}
+
 <div class="card">
   <h3 style="margin-top:0">Matches to decide</h3>
   {% for a, b, round_label, rest_a, rest_b in view.progress.next_matches %}

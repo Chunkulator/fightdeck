@@ -9,7 +9,11 @@
   Each stage's entrants come from the stage above it (the top stage always starts from the full
   entrant field - its own "Advances in" value is ignored). At least one phase isn't required here -
   a stage can be single- or double-elimination with an optional 3rd/4th playoff, round robin,
-  a FIFA-style group round robin, or Swiss.
+  a FIFA-style group round robin, Swiss, or a group playoff. A group playoff goes directly after a
+  group round robin and schedules extra matches so the top "Advances in" finishers in every group
+  are never left tied, instead of asking you to break the tie by hand - set the SAME number here
+  as the next real stage after it needs. "Allow 3-way matches" breaks an exact 3-way tie with one
+  3-robot match instead of a mini round robin.
 </p>
 
 {% macro stage_row(stage) %}
@@ -25,6 +29,7 @@
       <select name="stage_format" class="stage-format-select" onchange="updateFormatExtras(this)">
         <option value="round_robin" {{ 'selected' if stage and stage.format == 'round_robin' }}>Round robin</option>
         <option value="grouped_round_robin" {{ 'selected' if stage and stage.format == 'grouped_round_robin' }}>Group round robin</option>
+        <option value="group_playoff" {{ 'selected' if stage and stage.format == 'group_playoff' }}>Group playoff</option>
         <option value="swiss" {{ 'selected' if stage and stage.format == 'swiss' }}>Swiss</option>
         <option value="single_elimination" {{ 'selected' if stage and stage.format == 'single_elimination' }}>Single elimination</option>
         <option value="double_elimination" {{ 'selected' if stage and stage.format == 'double_elimination' }}>Double elimination</option>
@@ -55,6 +60,10 @@
       <input type="number" class="swiss-rounds-input" min="1" style="width:5rem;"
              value="{{ stage.format_config.get('rounds', 5) if stage and stage.format == 'swiss' else 5 }}"
              oninput="syncFormatConfig(this.closest('.stage-row')); recalcMatchCounts()">
+    </label>
+    <label class="three-way-wrap" style="display:{{ 'flex' if stage and stage.format == 'group_playoff' else 'none' }}; align-items:center; gap:.5rem; cursor:pointer;">
+      <input type="checkbox" class="three-way-checkbox" onchange="syncFormatConfig(this.closest('.stage-row'))" {{ 'checked' if stage and stage.format_config.get('allow_three_way_matches') }}>
+      Allow 3-way matches
     </label>
     <input type="hidden" name="stage_format_config" class="stage-format-config" value='{{ stage.format_config | tojson if stage else "{}" }}'>
     <div style="display:flex; gap:.35rem; margin-left:auto;">
@@ -114,11 +123,15 @@ function updateFormatExtras(select) {
   const bronzeCheckbox = row.querySelector(".bronze-match-checkbox");
   const matchesWrap = row.querySelector(".matches-per-entrant-wrap");
   const roundsWrap = row.querySelector(".swiss-rounds-wrap");
+  const threeWayWrap = row.querySelector(".three-way-wrap");
+  const threeWayCheckbox = row.querySelector(".three-way-checkbox");
 
   bronzeWrap.style.display = select.value === "single_elimination" ? "flex" : "none";
   if (select.value !== "single_elimination") bronzeCheckbox.checked = false;
   matchesWrap.style.display = select.value === "grouped_round_robin" ? "flex" : "none";
   roundsWrap.style.display = select.value === "swiss" ? "flex" : "none";
+  threeWayWrap.style.display = select.value === "group_playoff" ? "flex" : "none";
+  if (select.value !== "group_playoff") threeWayCheckbox.checked = false;
 
   syncFormatConfig(row);
   recalcMatchCounts();
@@ -135,6 +148,9 @@ function syncFormatConfig(row) {
   } else if (format === "swiss") {
     const rounds = parseInt(row.querySelector(".swiss-rounds-input").value) || 5;
     hidden.value = JSON.stringify({rounds: rounds});
+  } else if (format === "group_playoff") {
+    const checked = row.querySelector(".three-way-checkbox").checked;
+    hidden.value = checked ? JSON.stringify({allow_three_way_matches: true}) : JSON.stringify({});
   } else {
     hidden.value = JSON.stringify({});
   }
@@ -188,21 +204,37 @@ function recalcMatchCounts() {
   let totalMatches = 0;
 
   rows.forEach((row, i) => {
-    if (i > 0) {
+    const format = row.querySelector(".stage-format-select").value;
+    // group_playoff passes every entrant through unchanged - its own "Advances in" means the N
+    // it resolves ties for, not "how many entrants enter this stage" like every other format, so
+    // it never reduces entrantCount for ITSELF the way a normal stage's own field would
+    if (i > 0 && format !== "group_playoff") {
       const advancesRaw = parseInt(row.querySelector("[name=stage_advancement_count]").value);
       if (!isNaN(advancesRaw) && advancesRaw > 0) entrantCount = Math.min(advancesRaw, entrantCount);
     }
     const matches = matchCountForStage(row, entrantCount);
     totalMatches += matches;
     const label = row.querySelector(".stage-match-count");
-    label.textContent = entrantCount > 0
-      ? `${entrantCount} entrant(s) in this stage → ~${matches} match(es)`
-      : "No entrants to estimate from yet";
+    if (format === "group_playoff") {
+      label.textContent = entrantCount > 0
+        ? `${entrantCount} entrant(s) pass through - extra tie-break matches depend on actual results, not shown here`
+        : "No entrants to estimate from yet";
+    } else {
+      label.textContent = entrantCount > 0
+        ? `${entrantCount} entrant(s) in this stage → ~${matches} match(es)`
+        : "No entrants to estimate from yet";
+    }
+    // this stage's own "Advances in" reduces what the NEXT stage sees, applied here so it's
+    // ready by the time the loop reaches that row
+    if (format === "group_playoff") {
+      const ownAdvances = parseInt(row.querySelector("[name=stage_advancement_count]").value);
+      if (!isNaN(ownAdvances) && ownAdvances > 0) entrantCount = Math.min(ownAdvances, entrantCount);
+    }
   });
 
   const totalEl = document.getElementById("total-match-count");
   totalEl.textContent = totalEntrants > 0
-    ? `Total across all stages: ~${totalMatches} match(es) (estimated from ${totalEntrants} entrant(s))`
+    ? `Total across all stages: ~${totalMatches} match(es) (estimated from ${totalEntrants} entrant(s); group playoff extras not included)`
     : "Total across all stages: ~0 match(es) (no confirmed entrants yet to estimate from)";
 }
 
