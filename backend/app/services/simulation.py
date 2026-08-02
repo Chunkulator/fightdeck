@@ -172,11 +172,17 @@ def auto_play_current_stage(sim_state: SimState, stages: list[Stage]) -> None:
     """Randomly picks a winner for every remaining match in whichever stage
     build_simulation_view says still needs attention, looping until that stage completes or a
     tie-break needs the admin's input - never crosses into a later stage or resolves a tie-break
-    automatically, since that's always the admin's call by design."""
-    while True:
-        view = build_simulation_view(sim_state, stages)
-        if view.progress is None or not view.progress.next_matches:
-            return
+    automatically, since that's always the admin's call by design.
+
+    Pins the stage index it started on: once a stage's own matches are all decided,
+    build_simulation_view immediately reports the *next* stage's progress (assuming there's no
+    tie blocking advancement into it) - without checking that the stage index hasn't moved on,
+    this would just keep going and auto-play every remaining stage in one call instead of only
+    the one the admin actually clicked "auto-play" for."""
+    view = build_simulation_view(sim_state, stages)
+    target_stage_index = view.stage_index
+    while view.stage_index == target_stage_index and view.progress is not None and view.progress.next_matches:
         for entrant_a, entrant_b, round_label in view.progress.next_matches:
             winner = random.choice([entrant_a, entrant_b])
             sim_state.record_result(view.stage_index, entrant_a, entrant_b, winner, round_label)
+        view = build_simulation_view(sim_state, stages)
