@@ -38,23 +38,23 @@
     </label>
     <label>
       <span class="muted" style="display:block; font-size:.85rem; margin-bottom:.25rem;">Advances in</span>
-      <input type="number" name="stage_advancement_count" min="1" value="{{ stage.advancement_count if stage and stage.advancement_count else '' }}" placeholder="all" style="width:5rem;">
+      <input type="number" name="stage_advancement_count" min="1" value="{{ stage.advancement_count if stage and stage.advancement_count else '' }}" placeholder="all" style="width:5rem;" oninput="recalcMatchCounts()">
     </label>
     <label class="bronze-match-wrap" style="display:{{ 'flex' if stage and stage.format == 'single_elimination' else 'none' }}; align-items:center; gap:.5rem; cursor:pointer;">
-      <input type="checkbox" class="bronze-match-checkbox" onchange="syncFormatConfig(this.closest('.stage-row'))" {{ 'checked' if stage and stage.format_config.get('bronze_match') }}>
+      <input type="checkbox" class="bronze-match-checkbox" onchange="syncFormatConfig(this.closest('.stage-row')); recalcMatchCounts()" {{ 'checked' if stage and stage.format_config.get('bronze_match') }}>
       3rd/4th playoff
     </label>
     <label class="matches-per-entrant-wrap" style="display:{{ 'flex' if stage and stage.format == 'grouped_round_robin' else 'none' }}; flex-direction:column; gap:.25rem;">
       <span class="muted" style="font-size:.85rem;">Matches per entrant</span>
       <input type="number" class="matches-per-entrant-input" min="1" style="width:5rem;"
              value="{{ stage.format_config.get('matches_per_entrant', 3) if stage and stage.format == 'grouped_round_robin' else 3 }}"
-             onchange="syncFormatConfig(this.closest('.stage-row'))">
+             oninput="syncFormatConfig(this.closest('.stage-row')); recalcMatchCounts()">
     </label>
     <label class="swiss-rounds-wrap" style="display:{{ 'flex' if stage and stage.format == 'swiss' else 'none' }}; flex-direction:column; gap:.25rem;">
       <span class="muted" style="font-size:.85rem;">Rounds</span>
       <input type="number" class="swiss-rounds-input" min="1" style="width:5rem;"
              value="{{ stage.format_config.get('rounds', 5) if stage and stage.format == 'swiss' else 5 }}"
-             onchange="syncFormatConfig(this.closest('.stage-row'))">
+             oninput="syncFormatConfig(this.closest('.stage-row')); recalcMatchCounts()">
     </label>
     <input type="hidden" name="stage_format_config" class="stage-format-config" value='{{ stage.format_config | tojson if stage else "{}" }}'>
     <div style="display:flex; gap:.35rem; margin-left:auto;">
@@ -63,13 +63,15 @@
       <button type="button" class="btn-danger" style="padding:.4rem .6rem;" onclick="removeStageRow(this)" aria-label="Remove stage">&#10005;</button>
     </div>
   </div>
+  <div class="stage-match-count muted" style="font-size:.8rem; margin-top:.6rem;"></div>
 </div>
 {% endmacro %}
 
-<form method="post" action="/events/{{ event.id }}/eo/weight-class/{{ weight_class.id }}/design">
+<form method="post" action="/events/{{ event.id }}/eo/weight-class/{{ weight_class.id }}/design" data-entrant-count="{{ entrant_count }}">
   <div id="stage-rows">
     {% for stage in stages %}{{ stage_row(stage) }}{% endfor %}
   </div>
+  <p id="total-match-count" class="muted" style="font-size:.9rem; margin-bottom:1.5rem;"></p>
   <div style="display:flex; gap:.5rem; margin-bottom:1.5rem;">
     <button type="button" class="btn-outline" onclick="addStageRow()">Add stage</button>
   </div>
@@ -89,9 +91,11 @@ function updateStageRowControls() {
 function addStageRow() {
   const template = document.getElementById("stage-row-template");
   document.getElementById("stage-rows").appendChild(template.content.cloneNode(true));
+  recalcMatchCounts();
 }
 function removeStageRow(btn) {
   btn.closest(".stage-row").remove();
+  recalcMatchCounts();
 }
 function moveStageRow(btn, direction) {
   const row = btn.closest(".stage-row");
@@ -99,6 +103,7 @@ function moveStageRow(btn, direction) {
   if (!sibling) return;
   if (direction < 0) row.parentElement.insertBefore(row, sibling);
   else row.parentElement.insertBefore(sibling, row);
+  recalcMatchCounts();
 }
 // Each format's extra config widget (bronze checkbox / matches-per-entrant / rounds) is shown
 // only for the format it applies to - switching away from a format resets its widget so a
@@ -116,6 +121,7 @@ function updateFormatExtras(select) {
   roundsWrap.style.display = select.value === "swiss" ? "flex" : "none";
 
   syncFormatConfig(row);
+  recalcMatchCounts();
 }
 function syncFormatConfig(row) {
   const format = row.querySelector(".stage-format-select").value;
@@ -133,5 +139,73 @@ function syncFormatConfig(row) {
     hidden.value = JSON.stringify({});
   }
 }
+
+// Estimated match count per stage/overall - mirrors the exact formulas app.services.matchmaking
+// uses (round_robin/grouped_round_robin/swiss are exact; single/double elimination are exact for
+// this app's own bracket shape, i.e. no bracket-reset grand final). Entrants feeding a stage
+// chain the same way app.services.stage_progression's real advancement does: the top stage always
+// gets the full field regardless of its own "Advances in" value; every stage after that gets
+// whatever its OWN "Advances in" says (blank = everyone from the stage above carries forward).
+function matchCountForStage(row, entrantCount) {
+  if (entrantCount <= 0) return 0;
+  const format = row.querySelector(".stage-format-select").value;
+  if (format === "round_robin") {
+    return entrantCount * (entrantCount - 1) / 2;
+  }
+  if (format === "grouped_round_robin") {
+    const matchesPerEntrant = parseInt(row.querySelector(".matches-per-entrant-input").value) || 3;
+    const groupSize = Math.max(2, matchesPerEntrant + 1);
+    const numGroups = Math.max(1, Math.ceil(entrantCount / groupSize));
+    const base = Math.floor(entrantCount / numGroups);
+    const extra = entrantCount % numGroups;
+    let total = 0;
+    for (let g = 0; g < numGroups; g++) {
+      const size = base + (g < extra ? 1 : 0);
+      total += size * (size - 1) / 2;
+    }
+    return total;
+  }
+  if (format === "swiss") {
+    const rounds = parseInt(row.querySelector(".swiss-rounds-input").value) || 5;
+    return rounds * Math.floor(entrantCount / 2);
+  }
+  if (format === "single_elimination") {
+    if (entrantCount < 2) return 0;
+    const bronze = row.querySelector(".bronze-match-checkbox").checked;
+    return (entrantCount - 1) + (bronze && entrantCount >= 4 ? 1 : 0);
+  }
+  if (format === "double_elimination") {
+    return entrantCount < 2 ? 0 : (2 * entrantCount - 2);
+  }
+  return 0;
+}
+
+function recalcMatchCounts() {
+  const form = document.querySelector("form[data-entrant-count]");
+  const totalEntrants = parseInt(form.dataset.entrantCount) || 0;
+  const rows = [...document.querySelectorAll("#stage-rows .stage-row")];
+  let entrantCount = totalEntrants;
+  let totalMatches = 0;
+
+  rows.forEach((row, i) => {
+    if (i > 0) {
+      const advancesRaw = parseInt(row.querySelector("[name=stage_advancement_count]").value);
+      if (!isNaN(advancesRaw) && advancesRaw > 0) entrantCount = Math.min(advancesRaw, entrantCount);
+    }
+    const matches = matchCountForStage(row, entrantCount);
+    totalMatches += matches;
+    const label = row.querySelector(".stage-match-count");
+    label.textContent = entrantCount > 0
+      ? `${entrantCount} entrant(s) in this stage → ~${matches} match(es)`
+      : "No entrants to estimate from yet";
+  });
+
+  const totalEl = document.getElementById("total-match-count");
+  totalEl.textContent = totalEntrants > 0
+    ? `Total across all stages: ~${totalMatches} match(es) (estimated from ${totalEntrants} entrant(s))`
+    : "Total across all stages: ~0 match(es) (no confirmed entrants yet to estimate from)";
+}
+
+recalcMatchCounts();
 </script>
 {% endblock %}

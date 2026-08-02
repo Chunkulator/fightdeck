@@ -12,13 +12,13 @@ import json
 
 from fastapi import APIRouter, Depends, Form, Request
 from fastapi.responses import RedirectResponse
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.auth import require_user
 from app.core.database import get_db
 from app.core.templating import templates
-from app.models import Event, Ruleset, Stage, User, WeightClass
+from app.models import Entry, Event, Ruleset, Stage, User, WeightClass
 from app.routers.events import _viewer_context
 from app.services import stage_progression
 from app.services.simulation import SimState, auto_play_current_stage, build_simulation_view, generate_synthetic_entrants
@@ -39,6 +39,24 @@ async def _load_weight_class(db: AsyncSession, event_id: str, weight_class_id: s
     return event, ctx, weight_class
 
 
+async def _entrant_count_estimate(db: AsyncSession, weight_class_id: str, max_entrants: int | None) -> int:
+    """Best real number to seed the design page's live match-count estimate with: confirmed
+    entries if there are any yet, else every non-withdrawn entry (waitlisted counts - a design
+    is usually sketched out before entries finish confirming), else max_entrants as a planning
+    fallback for a weight class with no entries at all yet."""
+    confirmed = await db.scalar(
+        select(func.count()).select_from(Entry).where(Entry.weight_class_id == weight_class_id, Entry.status == "confirmed")
+    )
+    if confirmed:
+        return confirmed
+    non_withdrawn = await db.scalar(
+        select(func.count()).select_from(Entry).where(Entry.weight_class_id == weight_class_id, Entry.status != "withdrawn")
+    )
+    if non_withdrawn:
+        return non_withdrawn
+    return max_entrants or 0
+
+
 @router.get("/{event_id}/eo/weight-class/{weight_class_id}/design")
 async def weight_class_design(
     request: Request, event_id: str, weight_class_id: str,
@@ -50,10 +68,14 @@ async def weight_class_design(
     stages = await stage_progression.get_stage_sequence(db, weight_class_id)
     rulesets_result = await db.execute(select(Ruleset).where(Ruleset.league_id == event.league_id).order_by(Ruleset.name))
     rulesets = rulesets_result.scalars().all()
+    entrant_count = await _entrant_count_estimate(db, weight_class_id, weight_class.max_entrants)
     return templates.TemplateResponse(
         request,
         "weight_class_design.html",
-        {"user": user, "event": event, "weight_class": weight_class, "stages": stages, "rulesets": rulesets, **ctx},
+        {
+            "user": user, "event": event, "weight_class": weight_class, "stages": stages, "rulesets": rulesets,
+            "entrant_count": entrant_count, **ctx,
+        },
     )
 
 
