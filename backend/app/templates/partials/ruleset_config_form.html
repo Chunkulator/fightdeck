@@ -71,7 +71,7 @@
 <script>
 // Exactly one invariant to maintain client-side: at least one phase row always exists (the
 // server also falls back to a single default phase if a POST somehow arrives with none, but
-// the Remove button hides itself here first so a judge never sees it as an option).
+// the Remove button hides itself here first so a referee never sees it as an option).
 function updatePhaseRowControls() {
   const rows = document.querySelectorAll("#phase-rows .phase-row");
   rows.forEach((row) => {

@@ -18,7 +18,7 @@ BASE_DIR = Path(__file__).parent
 logger = logging.getLogger("fightdeck.demo")
 
 # No Postgres equivalent of Redis's per-row TTL, so expired demo sessions are only ever
-# *filtered out* at lookup time (see app.services.demo.get_or_create_judge_session) until this
+# *filtered out* at lookup time (see app.services.demo.get_or_create_referee_session) until this
 # loop actually deletes them - runs in the background for the lifetime of the app rather than
 # depending on some external scheduler (cron, pg_cron) that a simple dev deploy may not have.
 SWEEP_INTERVAL_SECONDS = 15 * 60

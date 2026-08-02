@@ -33,7 +33,7 @@
         <span class="queue-actions">
           <form class="inline" method="post" action="/events/{{ event.id }}/eo/match/{{ m.id }}/move"><input type="hidden" name="direction" value="up"><button class="btn-outline">↑</button></form>
           <form class="inline" method="post" action="/events/{{ event.id }}/eo/match/{{ m.id }}/move"><input type="hidden" name="direction" value="down"><button class="btn-outline">↓</button></form>
-          {% if is_judge %}<a class="btn btn-outline" href="/events/{{ event.id }}/judge/{{ arena.id }}">Console</a>{% endif %}
+          {% if is_referee %}<a class="btn btn-outline" href="/events/{{ event.id }}/referee/{{ arena.id }}">Console</a>{% endif %}
         </span>
       </li>
       {% endfor %}

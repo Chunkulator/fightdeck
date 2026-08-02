@@ -3,9 +3,9 @@ Placeholder "act as any person" auth, standing in for Clerk until real integrati
 
 A dev session cookie just stores a user_id. /dev-login/{user_id} sets it, /api/auth/me
 reads it back. No passwords, no tokens - this only exists so every role's view (EO,
-judge, director, admin, scrutineer, competitor, public) can be exercised locally.
+referee, director, admin, scrutineer, competitor, public) can be exercised locally.
 
-Capabilities (eo/judge/director/admin/scrutineer) are granted league-wide via LeagueStaff -
+Capabilities (eo/referee/director/admin/scrutineer) are granted league-wide via LeagueStaff -
 see docs/ARCHITECTURE.md #4. 'eo' carries special rules, enforced here rather than in the DB
 layer since they depend on cross-row state:
 

@@ -1,6 +1,6 @@
 """
 "Try it out" sandboxes - see app.models.models.DemoSession for the overall design (one demo
-League per session, reusing the real judge console end-to-end via a throwaway auto-logged-in
+League per session, reusing the real referee console end-to-end via a throwaway auto-logged-in
 User rather than a parallel mock UI).
 
 Postgres has no Redis-style per-row TTL, so expiry is handled the ordinary way: expires_at is
@@ -41,7 +41,7 @@ from app.models import (
 
 DEMO_TTL = timedelta(hours=2)
 
-# Marks a throwaway User created for an anonymous visitor (see _create_judge_session) - never set
+# Marks a throwaway User created for an anonymous visitor (see _create_referee_session) - never set
 # on a real account, so sweep_expired_sessions can use it to find every demo user safe to delete,
 # regardless of which DemoSession (there can be several over one throwaway user's history - see
 # that function's docstring) originally created them.
@@ -49,13 +49,13 @@ DEMO_USER_PERSONA_NOTE = "Auto-created for a try-it-out session"
 
 # Matches the real default ruleset (see seed.py's RULESET_CONFIG) so the demo behaves like an
 # actual match rather than a sped-up preview - plus a two-phase example (screws stay on
-# throughout, the pit opens partway through) to exercise the judge console's phase bar (see
+# throughout, the pit opens partway through) to exercise the referee console's phase bar (see
 # match_state.get_phase_progress) without needing a real WeightClass/Ruleset edited by hand.
 DEMO_RULESET_CONFIG = {
     "ko_countdown_seconds": 10,
     "release_timer_seconds": 10,
-    "end_conditions": ["knockout", "double_knockout", "forfeit", "tap_out", "judges_decision"],
-    "judges_decision_mode": "informal",
+    "end_conditions": ["knockout", "double_knockout", "forfeit", "tap_out", "referees_decision"],
+    "referees_decision_mode": "informal",
     "crowd_vote_authoritative": False,
     "phases": [
         {"name": "Pit closed", "duration_seconds": 120, "obstacles": {"screws": True, "pit": False}},
@@ -63,10 +63,10 @@ DEMO_RULESET_CONFIG = {
     ],
 }
 
-# The full 20-robot roster shared across every demo kind (judge today; scrutineer/EO demos are
+# The full 20-robot roster shared across every demo kind (referee today; scrutineer/EO demos are
 # planned to reuse this same pool - see docs/ARCHITECTURE.md #16). Every entrant is seeded as a
 # real Team/Robot/Entry/WeighIn/InspectionStatus row, and every one of them gets exactly one
-# scheduled match - see _seed_judge_fixture's scheduling comment for why real events (and this
+# scheduled match - see _seed_referee_fixture's scheduling comment for why real events (and this
 # demo, to feel like one) never run a robot back within a few fights of its last one.
 # weight_g values were hand-picked to respect the league's real weigh-in formula
 # (base_max_weight_g * locomotion multiplier - see events.py's _weight_threshold_g): 150g flat
@@ -119,43 +119,43 @@ def _slugify(name: str) -> str:
     return re.sub(r"[^a-z0-9]+", "_", name.lower()).strip("_")
 
 
-async def get_or_create_judge_session(db: AsyncSession, owner_user_id: str | None, token: str | None) -> DemoSession:
-    """Resolves the caller's active judge demo session, creating one if none exists (or the
+async def get_or_create_referee_session(db: AsyncSession, owner_user_id: str | None, token: str | None) -> DemoSession:
+    """Resolves the caller's active referee demo session, creating one if none exists (or the
     one they had has expired). Logged-in visitors are looked up by owner_user_id so returning to
-    /demo/judge always resumes the same sandbox; anonymous visitors are looked up by the token
+    /demo/referee always resumes the same sandbox; anonymous visitors are looked up by the token
     their browser stored in localStorage on a previous visit."""
     now = datetime.utcnow()
     session = None
     if owner_user_id:
         result = await db.execute(
             select(DemoSession).where(
-                DemoSession.kind == "judge", DemoSession.owner_user_id == owner_user_id, DemoSession.expires_at > now
+                DemoSession.kind == "referee", DemoSession.owner_user_id == owner_user_id, DemoSession.expires_at > now
             )
         )
         session = result.scalar_one_or_none()
     elif token:
         result = await db.execute(
-            select(DemoSession).where(DemoSession.kind == "judge", DemoSession.id == token, DemoSession.expires_at > now)
+            select(DemoSession).where(DemoSession.kind == "referee", DemoSession.id == token, DemoSession.expires_at > now)
         )
         session = result.scalar_one_or_none()
     if session:
         return session
-    return await _create_judge_session(db, owner_user_id)
+    return await _create_referee_session(db, owner_user_id)
 
 
-async def _create_judge_session(db: AsyncSession, owner_user_id: str | None) -> DemoSession:
+async def _create_referee_session(db: AsyncSession, owner_user_id: str | None) -> DemoSession:
     """A logged-in visitor acts as themselves (no cookie change, nothing to undo when they leave
-    the demo); an anonymous one needs a throwaway account to grant judge capability to, since
+    the demo); an anonymous one needs a throwaway account to grant referee capability to, since
     there's no real one to use."""
     demo_user_id = None
     if owner_user_id is None:
-        demo_user = User(display_name="Demo Judge", persona_note=DEMO_USER_PERSONA_NOTE)
+        demo_user = User(display_name="Demo Referee", persona_note=DEMO_USER_PERSONA_NOTE)
         db.add(demo_user)
         await db.flush()
         demo_user_id = demo_user.id
 
     session = DemoSession(
-        kind="judge",
+        kind="referee",
         owner_user_id=owner_user_id,
         demo_user_id=demo_user_id,
         expires_at=datetime.utcnow() + DEMO_TTL,
@@ -163,12 +163,12 @@ async def _create_judge_session(db: AsyncSession, owner_user_id: str | None) -> 
     db.add(session)
     await db.flush()
 
-    await _seed_judge_fixture(db, session, acting_user_id=owner_user_id or demo_user_id)
+    await _seed_referee_fixture(db, session, acting_user_id=owner_user_id or demo_user_id)
     await db.commit()
     return session
 
 
-async def reset_judge_session(db: AsyncSession, session: DemoSession) -> None:
+async def reset_referee_session(db: AsyncSession, session: DemoSession) -> None:
     """Wipes this session's existing league tree and reseeds a fresh copy of the same fixture -
     also refreshes expires_at, so hitting Reset counts as still-active use, not something that
     should be swept away sooner just because the original 2-hour window happened to be closer to
@@ -179,7 +179,7 @@ async def reset_judge_session(db: AsyncSession, session: DemoSession) -> None:
         await _delete_league_tree(db, league.id)
 
     session.expires_at = datetime.utcnow() + DEMO_TTL
-    await _seed_judge_fixture(db, session, acting_user_id=session.owner_user_id or session.demo_user_id)
+    await _seed_referee_fixture(db, session, acting_user_id=session.owner_user_id or session.demo_user_id)
     await db.commit()
 
 
@@ -213,7 +213,7 @@ async def get_arena_for_session(db: AsyncSession, session: DemoSession) -> tuple
     return (row.event_id, row.id) if row else None
 
 
-async def _seed_judge_fixture(db: AsyncSession, session: DemoSession, acting_user_id: str) -> None:
+async def _seed_referee_fixture(db: AsyncSession, session: DemoSession, acting_user_id: str) -> None:
     league = League(
         id=await generate_unique_short_id(db, League),
         name="Try It Out League",
@@ -224,7 +224,7 @@ async def _seed_judge_fixture(db: AsyncSession, session: DemoSession, acting_use
     db.add(league)
     await db.flush()
 
-    db.add(LeagueStaff(league_id=league.id, user_id=acting_user_id, capabilities=["judge", "scrutineer"]))
+    db.add(LeagueStaff(league_id=league.id, user_id=acting_user_id, capabilities=["referee", "scrutineer"]))
 
     event = Event(
         id=await generate_unique_short_id(db, Event),
@@ -241,7 +241,7 @@ async def _seed_judge_fixture(db: AsyncSession, session: DemoSession, acting_use
     await db.flush()
 
     # Two pens sharing one arena and one match clock (see docs/ARCHITECTURE.md #18) - lets the
-    # judge demo exercise the partition-switch buttons without needing a second arena.
+    # referee demo exercise the partition-switch buttons without needing a second arena.
     partition_a = ArenaPartition(arena_id=arena.id, name="Partition 1", position=0)
     partition_b = ArenaPartition(arena_id=arena.id, name="Partition 2", position=1)
     db.add(partition_a)
@@ -323,7 +323,7 @@ async def _seed_judge_fixture(db: AsyncSession, session: DemoSession, acting_use
     # gets exactly one scheduled match per session, spread across the whole program rather than
     # clustered. With an even-sized roster that's just "shuffle, then pair up consecutively" -
     # nobody repeats at all. One match is a 3-way standard match instead of a straight pair -
-    # exercises the judge console's already-generic N-participant handling (robot-columns/KO/
+    # exercises the referee console's already-generic N-participant handling (robot-columns/KO/
     # release all loop over match.participants rather than assuming exactly two) - which leaves
     # one extra robot short of a pair; same as an odd-sized roster, that leftover robot simply
     # doesn't fight this session rather than forcing a second match for someone.
@@ -354,7 +354,7 @@ async def _seed_judge_fixture(db: AsyncSession, session: DemoSession, acting_use
 
     # A couple of eligible robots' captains just haven't gotten around to marking ready yet
     # either - distinct from the still-ineligible ones above, so the Load In tile shows both
-    # "not ready" reasons a judge would actually see at a real event.
+    # "not ready" reasons a referee would actually see at a real event.
     not_yet_ready_robot_ids = set(shuffled_robot_ids[-4:-2])
 
     for position, (robot_group, match_type) in enumerate(match_groups):
@@ -366,7 +366,7 @@ async def _seed_judge_fixture(db: AsyncSession, session: DemoSession, acting_use
         )
         db.add(match)
         await db.flush()
-        # Real team captains generally mark their own robot ready to load well before the judge
+        # Real team captains generally mark their own robot ready to load well before the referee
         # actually calls them up - most robots seed already at ready_to_load, except the
         # still-ineligible ones (whose captain wouldn't plausibly have done that yet either) and
         # a couple of eligible ones left at the unknown default on purpose (see above). robot_group

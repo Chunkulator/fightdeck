@@ -9,8 +9,8 @@ function toggleCancelConfirm() {
 
 // Recent Matches panel's pencil control - purely client-side swap of each participant's normal
 // result badge for a "Winner?" reassignment button in the exact same slot (see result_badge in
-// judge_queue.html), so an in-edit row looks exactly like a still-pending awaiting_decision one.
-// Nothing is submitted (and no match state changes) until a judge actually picks a winner, so
+// referee_queue.html), so an in-edit row looks exactly like a still-pending awaiting_decision one.
+// Nothing is submitted (and no match state changes) until a referee actually picks a winner, so
 // the "X" undoing back to the pencil is just hiding those buttons again, no server round-trip
 // needed to "undo" an edit that was never sent.
 function toggleResultEdit(btn) {
@@ -25,7 +25,7 @@ function toggleResultEdit(btn) {
   btn.setAttribute("aria-label", opening ? "Cancel edit" : "Edit result");
 }
 
-// Pages with a #ajax-zone element (judge console, scrutineering) patch just that zone in
+// Pages with a #ajax-zone element (referee console, scrutineering) patch just that zone in
 // place instead of a full page reload/navigation on every form submit - avoids the visible
 // reflow/glitch/scroll-jump a real navigation causes. Every other page (event hub tabs, etc.)
 // still just does a full reload on a live update - they don't have this zone, so
@@ -48,7 +48,7 @@ let _panelTickIntervals = [];
 // few seconds after any submit so it can't race a native form's in-flight redirect: e.g.
 // clicking "Start Match Timer" POSTs and the browser is mid-navigation to the live view when
 // the resulting broadcast arrives on this (about to be replaced) page's WebSocket - without
-// this guard, that ping's location.reload() could win the race and strand the judge back on
+// this guard, that ping's location.reload() could win the race and strand the referee back on
 // the queue view instead of following the server's redirect to the live view.
 let _suppressLiveUpdatesUntil = 0;
 document.addEventListener("submit", () => {
@@ -172,7 +172,7 @@ function highlightPartitionTab(partitionId) {
   });
 }
 
-// Partition-switch tabs (judge_queue.html / judge_live.html) are plain links (?partition=...) so
+// Partition-switch tabs (referee_queue.html / referee_live.html) are plain links (?partition=...) so
 // they still work with JS disabled, but intercepted here to avoid a full navigation.
 // history.pushState (rather than location.href) updates the URL bar/back-button without
 // triggering that reload itself.
@@ -291,7 +291,7 @@ function makeRemainingClock(el, remainingAtStart) {
 // by more than one between consecutive renders, in either direction. A mid-match server-time
 // resync (see resyncServerClockOffset) nudges the shared clock offset by however much request
 // latency varied between resyncs - a tick that lands right after one can see `remaining` jump by
-// more than a second, which otherwise either skips a digit the judge should have seen, or (worse)
+// more than a second, which otherwise either skips a digit the referee should have seen, or (worse)
 // briefly ticks the clock backward. getRemaining() is still computed fresh from absolute time on
 // every call, so clamping the *display* here never accumulates drift - it just holds the shown
 // value back (or steady) for at most a tick or two while the next natural tick catches up.
@@ -331,7 +331,7 @@ function scheduleSecondTicks(onTick) {
   return canceler;
 }
 
-// Drives the phase bar (see judge_live.html / match_state.get_phase_progress) off the exact
+// Drives the phase bar (see referee_live.html / match_state.get_phase_progress) off the exact
 // same synced `remaining` value tickClock already computed each tick - phase position is just
 // "match duration minus remaining", so there's no need for a second independent clock/offset
 // here, just a fresh read of whatever tickClock already worked out this tick.
@@ -366,7 +366,7 @@ function updatePhaseBar(remaining) {
   }
 }
 
-// Main match clock. Auto-advances to the judges' decision when it hits zero, unless a KO
+// Main match clock. Auto-advances to the referees' decision when it hits zero, unless a KO
 // countdown was blocking at page-load time - if one resolves while this page is open, the
 // resulting DOM patch (see applyFreshHtml) re-renders this element fresh with an up-to-date
 // "blocking" flag, so a static read here is enough.
@@ -402,7 +402,7 @@ function tickClock() {
 
 // The queue view's "On now" tile shows the match clock too, in smaller print - just a
 // read-only preview (no time-expire auto-submit like tickClock's - that's the live view's
-// job), so it doesn't look frozen while a judge is sitting on the queue view.
+// job), so it doesn't look frozen while a referee is sitting on the queue view.
 function tickQueueClock() {
   const el = document.getElementById("queue-clock");
   if (!el) return;
@@ -455,7 +455,7 @@ function tickCountdown() {
 
 // Release timers run independently per robot (each .release-suffix carries its own starting
 // value), also driven off match-elapsed-time server-side. They count down and hold at 0 - no
-// resolve step, no disappearing, just sits at zero until the judge clicks the button again to
+// resolve step, no disappearing, just sits at zero until the referee clicks the button again to
 // reset it. Reuses the main clock's "running" flag: same reasoning as tickCountdown above -
 // while paused the server-rendered value is already frozen, and any pause/resume patches the
 // page fresh anyway.

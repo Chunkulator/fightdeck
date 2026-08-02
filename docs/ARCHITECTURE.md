@@ -10,7 +10,7 @@ This document is the canonical architecture reference. Update it as decisions ch
 
 Combat robotics events are stressful to run. Where the system can either **hard-block** an
 action or **warn prominently and let staff override**, default to the warning — help EOs,
-judges, admins, and scrutineers, don't get in their way. (Established for robot-eligibility
+referees, admins, and scrutineers, don't get in their way. (Established for robot-eligibility
 checks - see §9; apply the same judgment elsewhere unless a specific case clearly needs a hard
 stop.)
 
@@ -76,10 +76,10 @@ graph TD
 ## 4. Permission model
 
 **Capability-based, not a role hierarchy** — one person commonly holds several capabilities at
-once (at most events, judges/admins/scrutineers are the same handful of people; at larger
+once (at most events, referees/admins/scrutineers are the same handful of people; at larger
 events they can be dedicated staff). Capabilities are granted **league-wide**, not per-event,
 since in practice the same pool of people fulfils these roles across all of a league's events:
-`eo`, `judge`, `director`, `admin`, `scrutineer` — combinable, stored as
+`eo`, `referee`, `director`, `admin`, `scrutineer` — combinable, stored as
 `league_staff (user_id, league_id, capabilities[])`. Clerk (once wired up) handles identity;
 this table handles authorization, since a single Clerk org-role field doesn't cleanly represent
 one person holding several combinable capabilities.
@@ -101,14 +101,14 @@ one person holding several combinable capabilities.
     since they chose it themselves), but only while they aren't already EO elsewhere.
 - **`admin`** — reorder running order, bump matches between sessions/arenas, manage
   registration/entry confirmation. Shares the event hub's **EO tab** with `eo` itself.
-- **`judge`** — match control: start timer, pause, countdowns, declare result. Any judge on
+- **`referee`** — match control: start timer, pause, countdowns, declare result. Any referee on
   duty can control any currently-live match (multiple arenas can be live concurrently).
 - **`director`** — assign streams to arenas, cut broadcast feeds, control overlay content mode.
 - **`scrutineer`** — perform weigh-in and safety inspection, reset inspection items to force
   re-check.
 
 Each Event has a unique, publicly-viewable URL. Which additional tabs a visitor sees there
-(EO, Direct, Scrutineering, Judge, Compete) depends on their league capabilities plus, for
+(EO, Direct, Scrutineering, Referee, Compete) depends on their league capabilities plus, for
 Compete, whether any of their teams has a robot entered at that event — see §14.
 
 ## 5. Ruleset system
@@ -120,25 +120,25 @@ the active ruleset config — later edits to the Ruleset template never retroact
 match that already happened.
 
 **End conditions** (each individually toggleable): `knockout`, `double_knockout` (scored as a
-tie), `forfeit`, `tap_out`, `judges_decision`.
+tie), `forfeit`, `tap_out`, `referees_decision`.
 
-**Judges' decision** — v1 ships **informal mode only** (single judge, or judges confer and one
+**Referees' decision** — v1 ships **informal mode only** (single referee, or referees confer and one
 enters the result). **Panel mode** (N judges, each independently scoring per-criteria —
 damage/aggression/control, BattleBots-style — aggregated to a result) is designed for but
 deferred.
 
-**Crowd vote** (see §12) can optionally feed the judges' decision — configurable per
+**Crowd vote** (see §12) can optionally feed the referees' decision — configurable per
 event/ruleset as `crowd_vote_authoritative`: true feeds/decides the result, false is a
 display-only engagement stat.
 
-**Timers**, all judge-triggered from a mobile browser UI:
+**Timers**, all referee-triggered from a mobile browser UI:
 - **Match clock** — main fight duration, default 3:00, configurable.
 - **Pause** — a single generic pause (covers unstick, safety inspection, or anything else -
-  there's no value in the UI distinguishing reasons a judge might stop the clock) — **always**
+  there's no value in the UI distinguishing reasons a referee might stop the clock) — **always**
   stops the main clock (not a per-ruleset flag). Since the KO countdown and release timers are
   driven off the match clock's own elapsed time (not wall-clock, see below), pausing freezes
   them in place automatically, and resuming continues them from exactly where they were - a
-  judge can also start or toggle either one while paused.
+  referee can also start or toggle either one while paused.
 - **KO / double-KO countdown** — 10s default, configurable. Measured against match-elapsed-time
   rather than a wall-clock timestamp, so it rides along with the main clock's pause state for
   free (see `app/services/match_state.py`). Every start/toggle/cancel is logged as a
@@ -154,10 +154,10 @@ scheduled → loading → [countdown] → active ⇄ paused → awaiting_decisio
 ```
 
 The critical design point: **the physical fight ending and the result being finalized are
-separate states.** A judges' decision can be delayed while judges review damage/footage,
+separate states.** A referees' decision can be delayed while referees review damage/footage,
 potentially across one or two subsequent matches. The **arena is freed to load the next match
 as soon as `awaiting_decision` is reached** — regardless of whether the decision has resolved.
-An admin can be loading Arena A's next match while the previous match's judges are still
+An admin can be loading Arena A's next match while the previous match's referees are still
 conferring.
 
 **Bracket dependency** falls out of how elimination formats already work: a next-round match
@@ -235,8 +235,8 @@ overall eligibility.
 
 **Eligibility** = weigh-in compliant AND all applicable safety items passed. Live-computed,
 surfaced as a **prominent warning** (not a hard block — see §1) on the Scrutineering table and
-on the judge console's queue view, where an ineligible robot's name is shown in red wherever it
-appears (Load In tile, Up Next list) - a judge can still choose to Start the fight anyway, it's
+on the referee console's queue view, where an ineligible robot's name is shown in red wherever it
+appears (Load In tile, Up Next list) - a referee can still choose to Start the fight anyway, it's
 an override, not a dead end.
 
 **Match readiness** (`MatchParticipant.readiness`) is per-*match*, not per-robot-per-event - it
@@ -246,9 +246,9 @@ one match says nothing about the next. Six states: `dns`, `unknown`, `ready_to_l
 
 - The **team captain**, on their own Compete tab, can only toggle `unknown` ⇄ `ready_to_load`
   for their robot's next scheduled match - "repaired, in working order, safe to load in
-  whenever called." That's the whole of their control; once a judge advances it further they
+  whenever called." That's the whole of their control; once a referee advances it further they
   can't toggle it back.
-- A **judge**, on the Load In tile, can do that same toggle, or cycle a robot forward through
+- A **referee**, on the Load In tile, can do that same toggle, or cycle a robot forward through
   the full progression (`unknown → ready_to_load → loading_in → loaded_in → ready_to_fight`,
   wrapping back to `unknown`), or mark/unmark `dns` independently - `dns` is an exception, not
   a step in the cycle.
@@ -256,7 +256,7 @@ one match says nothing about the next. Six states: `dns`, `unknown`, `ready_to_l
 - **Forfeit** appears once all participants, or all but one, are `dns` - declares the non-`dns`
   robot(s) the winner, or a tie if literally everyone is `dns` (see `declare_end_condition` in
   §6 - the same "everyone loses = tie" rule a full-house knockout already used).
-- Robots in `unknown` state are shown in yellow on the judge queue view (on top of the existing
+- Robots in `unknown` state are shown in yellow on the referee queue view (on top of the existing
   red for ineligible - see above; ineligible takes priority if both apply).
 
 ## 10. Real-time architecture
@@ -269,8 +269,8 @@ channel.
 **Running order** is a live, reorderable queue **per Arena** (not per Session) — matches from
 multiple weight classes interleaved, editable in real time (drag to reorder, bump to later in
 the arena's queue, or move to a different arena/session entirely). The matchmaking engine
-auto-suggests an initial order; any `admin` can modify it before or during a session. The judge
-console's own queue view has its own lightweight version of this scoped to what a judge needs
+auto-suggests an initial order; any `admin` can modify it before or during a session. The referee
+console's own queue view has its own lightweight version of this scoped to what a referee needs
 mid-event: click any match in Up Next to load it straight in (promotes it to the front of the
 arena's queue), drag to reorder the rest, or - the other direction - Delay the current Load In
 match to send it to the back of the queue and promote whichever was next instead, for a team
@@ -322,7 +322,7 @@ Browser-based capture clients (`getUserMedia`/`MediaRecorder`), **one-to-one** c
 mapping — works for a phone/tablet's onboard camera or a GoPro/webcam plugged into a laptop (a
 station with 3 GoPros runs 3 separate browser clients).
 
-- **`CameraNode.target`** — a specific `arena_id`, or `ambient` (crowd/judges/pits, for
+- **`CameraNode.target`** — a specific `arena_id`, or `ambient` (crowd/referees/pits, for
   between-match filler content).
 - **Auth, dual-mode**:
   - **Operator-driven** — Clerk session + `camera_operator` capability, for a cameraman
@@ -349,7 +349,7 @@ station with 3 GoPros runs 3 separate browser clients).
 Two distinct voting mechanics, both **configurable per event/weight class**:
 
 - **Per-match crowd vote** ("who won this fight") — `crowd_vote_authoritative` toggle: feeds/
-  decides the informal judges' decision when true, or is purely a displayed engagement stat
+  decides the informal referees' decision when true, or is purely a displayed engagement stat
   when false.
 - **Crowd Favorite** — a popularity vote for a favorite robot **within a weight class**,
   aggregated across the whole event (not tied to any single match), resulting in an award. One
@@ -369,7 +369,7 @@ spamming; a remote viewer who obtains the in-venue link regardless is an accepte
 Four surfaces, sharing the real-time infrastructure but differing in realtime/non-realtime mix
 and write permissions:
 
-1. **Judge** — mobile, heavily realtime: live match control.
+1. **Referee** — mobile, heavily realtime: live match control.
 2. **Event Admin / Director** — realtime for anything live-operational (running-order queue,
    arena status, stream↔arena bindings — Director Console lives here), non-realtime for
    registration approval, ruleset/stage configuration, staff capability grants.
@@ -394,24 +394,24 @@ and write permissions:
 
 ## 16. Demo / try-it-out sandboxes
 
-`/demo/judge` lets anyone try the judge console without an account. Rather than a parallel mock
+`/demo/referee` lets anyone try the referee console without an account. Rather than a parallel mock
 UI, a demo session is a real League/Team/Robot/Event/Arena/Match tree (tagged
 `League.demo_session_id`) that the visitor is auto-logged into with `LeagueStaff(capabilities=
-["judge"])` scoped to just that one league - every existing judge route/template/permission
+["referee"])` scoped to just that one league - every existing referee route/template/permission
 check then runs completely unmodified.
 
 - **Identity**: a logged-in visitor acts as themselves (`DemoSession.owner_user_id`) - no cookie
   change, so leaving the demo doesn't strand them logged in as someone else, and returning to
-  `/demo/judge` resumes the same sandbox by `owner_user_id`. An anonymous visitor has no real
+  `/demo/referee` resumes the same sandbox by `owner_user_id`. An anonymous visitor has no real
   account to grant capability to, so a throwaway `User` is auto-created (`demo_user_id`) and
   `fd_dev_session` is set to it directly; since there's no login to key off of on their next
   visit, the browser stores the session's own id in `localStorage` and round-trips it back as a
-  token (`/demo/judge/enter?token=...`).
+  token (`/demo/referee/enter?token=...`).
 - **Reset**: wipes the session's existing league tree (explicit ordered delete, not DB cascade -
   real leagues never want an accidental cascading delete) and reseeds a fresh copy of the same
   fixture, minting a new League/Event/Arena each time (so the URL changes on reset).
 - **Expiry**: Postgres has no Redis-style per-row TTL. `DemoSession.expires_at` is just a column,
-  checked at lookup time (`get_or_create_judge_session` treats an expired session as if it
+  checked at lookup time (`get_or_create_referee_session` treats an expired session as if it
   doesn't exist and creates a fresh one) - a background `asyncio` loop in `app.main`'s lifespan
   actually deletes expired sessions (+ their league tree + throwaway user) every 15 minutes, so
   they don't just accumulate. TTL is 2 hours from creation, refreshed on Reset.
@@ -420,7 +420,7 @@ check then runs completely unmodified.
 - **Robot roster**: `app.services.demo.DEMO_ROBOTS` is a fixed pool of 20 AI-generated robots/
   team logos (art in `app/static/demo_assets/{robots,logos}/`, generated via `tools/
   generate_roster_robots.py` / `generate_logos.py` against `tools/robot_roster.json`), shared
-  across every demo kind - not just judge. All 20 are seeded as full Team/Robot/Entry/WeighIn/
+  across every demo kind - not just referee. All 20 are seeded as full Team/Robot/Entry/WeighIn/
   InspectionStatus rows every session (so a scrutineer/EO demo, once built, has a realistic
   roster to work through). Weigh-in status is computed with the exact same formula as a real
   scrutineer's (`events.py`'s `_weight_threshold_g`: `base_max_weight_g × {wheeled: 1,
@@ -437,7 +437,7 @@ check then runs completely unmodified.
 
 Some weight classes run their match in named phases that drive physical arena obstacles - e.g.
 "screws enabled, pit closed" for 2 minutes, then "screws enabled, pit open" for 2 minutes. In a
-`manual`-mode arena, a judge flips the obstacle by hand when they see the phase change coming; in
+`manual`-mode arena, a referee flips the obstacle by hand when they see the phase change coming; in
 an `automatic`-mode arena, it's driven by hardware (USB RC servo controllers over WebUSB/
 WebSerial) reacting to the phase boundary itself. Only the `manual`/`automatic` distinction
 (`Arena.obstacle_control_mode`) is modeled today - the actual WebUSB/WebSerial control is
@@ -455,14 +455,14 @@ deferred until there's real hardware to build against.
   phase a match is in, and how far into it, purely from `match_elapsed_seconds` - the same
   pause-aware elapsed-time value the KO/release timers already use. No mutable per-match phase
   state to keep in sync.
-- **UI**: the judge live view's phase bar (`judge_live.html`/`#phase-bar`) is a segmented
+- **UI**: the referee live view's phase bar (`referee_live.html`/`#phase-bar`) is a segmented
   progress bar - one colored block per phase, sized proportionally to its share of the match,
   with a dark fill overlay showing overall elapsed progress. It ticks off the exact same
   server-synced `remaining` value `live.js`'s main clock already computes each tick (phase
   position is just `duration - remaining`), so there's no separate clock/offset for it. A
   countdown badge overlays the bar for the last `PHASE_COUNTDOWN_THRESHOLD_S` (10) seconds before
   a phase boundary - right-aligned against the boundary line itself, spanning from the bar's
-  start to the current phase's end - the judge's cue to flip the obstacle by hand in a `manual`
+  start to the current phase's end - the referee's cue to flip the obstacle by hand in a `manual`
   arena - and stays hidden the rest of the time, including through the match's final phase
   (there's no "next phase" to count down to there; the main clock already covers "time left in
   the match").
@@ -483,12 +483,12 @@ Most arenas have zero partitions and behave exactly as before this existed.
   before; the shared clock is an invariant the *action routes* maintain (see below), not a
   separate piece of state to keep in sync.
 - **Queue model**: matches aren't auto-promoted into a partition the way an unpartitioned arena's
-  queue front auto-becomes the Load In tile. A judge explicitly loads a match from the shared
+  queue front auto-becomes the Load In tile. A referee explicitly loads a match from the shared
   "Up Next" pool (`partition_id IS NULL`) into a specific partition; whatever was loaded there
   before is released back into the pool. Cancelling a match also releases its partition slot back
   to the pool (`match_state.cancel_match` resets `partition_id`).
 - **Shared clock via group actions, not shared state**: `app.routers.events` distinguishes
-  fight-specific actions (readiness, KO, release, tap-out, forfeit, judge's decision - resolved
+  fight-specific actions (readiness, KO, release, tap-out, forfeit, referee's decision - resolved
   per-partition via `_live_match_for_slot`/`_currently_live_match_for_slot`) from clock-governing
   actions (start, the pre-match countdown's confirm, pause, resume, time-expire - resolved
   arena-wide via `_matches_in_states_for_arena`, applied to every partition's relevant match at
@@ -497,7 +497,7 @@ Most arenas have zero partitions and behave exactly as before this existed.
   the shared pre-match countdown aborts the whole synchronized start; cancelling an already-active
   or paused fight only aborts that one partition's bout, leaving the shared clock (and any other
   partition's fight) running.
-- **UI**: `judge_queue.html` and `judge_live.html` both show a row of partition-switch buttons
+- **UI**: `referee_queue.html` and `referee_live.html` both show a row of partition-switch buttons
   inside the Load In/On now/Live panel, but only once an arena has more than one
   (`partitions|length > 1`). The Load In pane is entirely scoped to whichever partition is
   selected (its own queue slot, its own readiness grid). The live view reads two matches:
@@ -508,9 +508,9 @@ Most arenas have zero partitions and behave exactly as before this existed.
   panel, instead of robot columns).
 - **Switching partitions never touches the shared clock's own DOM/JS**: the live view splits its
   match-card markup into two pieces - everything clock-related (badge, pre-match beat, `#clock`,
-  pause/resume, `#phase-bar`) stays directly in `judge_live.html`, while the partition-specific
+  pause/resume, `#phase-bar`) stays directly in `referee_live.html`, while the partition-specific
   piece (KO/release controls, robot columns, the decided-match panel) lives in its own partial,
-  `partials/judge_live_partition_panel.html`, rendered inside `#partition-panel` and also
+  `partials/referee_live_partition_panel.html`, rendered inside `#partition-panel` and also
   reachable standalone via `GET .../live-panel` (see `_partition_panel_context`, shared by both
   routes so they can never drift out of sync). Clicking a partition tab
   (`live.js`'s `refreshLivePartitionPanel`) fetches only that fragment and swaps
@@ -525,7 +525,7 @@ Most arenas have zero partitions and behave exactly as before this existed.
 roster: a rumble has **no `MatchParticipant` rows at all**. Whichever robots are still working
 just get brought up and loaded in ad-hoc by their captains as the rumble forms - which specific
 robots those are isn't something this app tracks, so there's nothing to attach a per-robot
-readiness, KO/release countdown, tap-out, or judges'-decision winner to. Since there's no
+readiness, KO/release countdown, tap-out, or referees'-decision winner to. Since there's no
 per-robot state to hold the Load In cohort's progress, `Match.rumble_readiness` (same four
 values as participant readiness, minus dns/unknown) holds it at the match level instead - one
 shared state for however many robots are physically in the pen. Time behavior itself isn't
@@ -544,10 +544,10 @@ resolve between, so `match_state.complete_rumble` (a single "Mark Complete" acti
   would otherwise let an unready rumble start immediately.
 - **Live view**: once running, a rumble's partition-panel fragment renders nothing at all - the
   shared clock, pause/resume, cancel, and phase bar (all outside the panel, see #18) are the
-  whole UI. `Judge's Decision` is hidden while paused (nothing to decide early); Cancel Match
+  whole UI. `Referee's Decision` is hidden while paused (nothing to decide early); Cancel Match
   still works, and additionally resets `rumble_readiness` back to `ready_to_load`.
-- **Up Next / Recent Matches**: `matchup_row` (`judge_queue.html`) shows a plain "Rumble" label
+- **Up Next / Recent Matches**: `matchup_row` (`referee_queue.html`) shows a plain "Rumble" label
   instead of a matchup line whenever `match_type == "rumble"`, in every context - there's never a
   real roster to display, before or after the fact.
-- **Demo**: the judge demo seeds one empty rumble at the very end of the queue (see
+- **Demo**: the referee demo seeds one empty rumble at the very end of the queue (see
   `app.services.demo`), landing in the shared Up Next pool like any other unassigned match.

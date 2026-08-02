@@ -3,7 +3,7 @@
   {% if is_eo or is_admin %}<a class="arena-tab {{ 'active' if active_tab == 'eo' }}" href="/events/{{ event.id }}/eo">EO</a>{% endif %}
   {% if is_director %}<a class="arena-tab {{ 'active' if active_tab == 'direct' }}" href="/events/{{ event.id }}/direct">Direct</a>{% endif %}
   {% if is_scrutineer %}<a class="arena-tab {{ 'active' if active_tab == 'scrutineering' }}" href="/events/{{ event.id }}/scrutineering">Scrutineering</a>{% endif %}
-  {% if is_judge %}<a class="arena-tab {{ 'active' if active_tab == 'judge' }}" href="/events/{{ event.id }}/judge">Judge</a>{% endif %}
+  {% if is_referee %}<a class="arena-tab {{ 'active' if active_tab == 'referee' }}" href="/events/{{ event.id }}/referee">Referee</a>{% endif %}
   {% if can_compete %}<a class="arena-tab {{ 'active' if active_tab == 'compete' }}" href="/events/{{ event.id }}/compete">Compete</a>{% endif %}
   <a class="arena-tab {{ 'active' if active_tab == 'view' }}" href="/events/{{ event.id }}/view">View</a>
 </div>

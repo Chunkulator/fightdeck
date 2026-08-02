@@ -20,7 +20,7 @@ async def get_weight_class_id_for_stage(db: AsyncSession, stage_id: str) -> str:
 async def get_ineligible_robot_ids_for_weight_class(db: AsyncSession, weight_class_id: str) -> set[str]:
     """Batch version of is_robot_eligible - every entrant's eligibility in one weight class,
     computed in a handful of queries instead of one robot at a time. For pages that need to
-    show eligibility across many matches at once (the judge queue view)."""
+    show eligibility across many matches at once (the referee queue view)."""
     entries_result = await db.execute(select(Entry.robot_id).where(Entry.weight_class_id == weight_class_id))
     robot_ids = {row[0] for row in entries_result.all()}
     if not robot_ids:

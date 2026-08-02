@@ -52,9 +52,9 @@ class DemoSession(Base):
     """One "try it out" sandbox - owns exactly one auto-generated League (Team/Robot/Event/
     Arena/Match tree included) that a visitor can freely mangle without touching real data.
 
-    Reuses the real judge console end-to-end rather than a parallel mock: whichever user is
+    Reuses the real referee console end-to-end rather than a parallel mock: whichever user is
     "acting" for this session (see app.services.demo) is granted LeagueStaff(capabilities=
-    ["judge"]) on that one league - every existing route/template/permission check then works
+    ["referee"]) on that one league - every existing route/template/permission check then works
     completely unchanged (see app.routers.demo).
 
     A *logged-in* visitor acts as themselves (owner_user_id set, demo_user_id left None) - their
@@ -68,7 +68,7 @@ class DemoSession(Base):
     __tablename__ = "demo_sessions"
 
     id: Mapped[str] = mapped_column(UUID(as_uuid=False), primary_key=True, default=uid)
-    kind: Mapped[str] = mapped_column(String)  # "judge" for now - scrutineer/admin/eo later
+    kind: Mapped[str] = mapped_column(String)  # "referee" for now - scrutineer/admin/eo later
     owner_user_id: Mapped[str | None] = mapped_column(ForeignKey("users.id"), nullable=True)
     demo_user_id: Mapped[str | None] = mapped_column(ForeignKey("users.id"), nullable=True)
     created_at: Mapped[datetime] = mapped_column(default=datetime.utcnow)
@@ -94,7 +94,7 @@ class League(Base):
 
 
 class LeagueStaff(Base):
-    """League-wide capability grants: eo, judge, director, admin, scrutineer - combinable.
+    """League-wide capability grants: eo, referee, director, admin, scrutineer - combinable.
 
     Granted league-wide (not per-event) since in practice the same pool of people fulfils
     these roles across all of a league's events. 'eo' carries special rules enforced in
@@ -202,7 +202,7 @@ class Arena(Base):
     status: Mapped[str] = mapped_column(default="active")  # active|retired
     obstacle_control_mode: Mapped[str] = mapped_column(default="manual")
     # manual|automatic - whether THIS arena's physical obstacles (pit, screws, etc, see a
-    # ruleset's match phases below) are flipped by a judge watching the phase countdown, or by
+    # ruleset's match phases below) are flipped by a referee watching the phase countdown, or by
     # hardware (USB RC servo controllers via WebUSB/WebSerial - not implemented yet, see
     # docs/ARCHITECTURE.md #17) reacting to phase boundaries on its own.
 
@@ -213,7 +213,7 @@ class Arena(Base):
 class ArenaPartition(Base):
     """A physical subdivision of one arena (e.g. two pens sharing the same enclosure) that can
     each hold their own loaded-in match, but fight under one shared match clock - see
-    docs/ARCHITECTURE.md #18. Most arenas have none of these; the judge console only shows
+    docs/ARCHITECTURE.md #18. Most arenas have none of these; the referee console only shows
     partition-switching buttons once an arena has more than one."""
 
     __tablename__ = "arena_partitions"
@@ -304,7 +304,7 @@ class Match(Base):
     # standard|rumble - a rumble is an open call, not a scheduled roster: it has no
     # MatchParticipant rows at all, since which robots actually turn up and get loaded in ad-hoc
     # by their captains isn't something this app tracks. No per-robot readiness, no
-    # KO/release/tap-out/judges'-decision once it's running - just rumble_readiness below (one
+    # KO/release/tap-out/referees'-decision once it's running - just rumble_readiness below (one
     # blanket Ready to Load/Loading In/Loaded In/Ready to Fight control for the whole cohort at
     # once, see match_state.set_all_readiness) and, once started, the shared timer,
     # pause/resume, cancel, and the phase bar.
@@ -327,7 +327,7 @@ class Match(Base):
     ko_countdown_started_at_elapsed: Mapped[float | None] = mapped_column(nullable=True)
     ruleset_snapshot: Mapped[dict] = mapped_column(JSON, default=dict)
     decided_by: Mapped[str | None] = mapped_column(String, nullable=True)
-    # knockout|double_knockout|forfeit|tap_out|judges_decision
+    # knockout|double_knockout|forfeit|tap_out|referees_decision
     completed_at: Mapped[datetime | None] = mapped_column(nullable=True)
     # set when state -> complete; lets the arena page find "the last match" reliably (queue
     # position reflects scheduled order, not completion order, once matches get reordered)
@@ -354,18 +354,18 @@ class MatchParticipant(Base):
     eliminated_at: Mapped[datetime | None] = mapped_column(nullable=True)
     elimination_reason: Mapped[str | None] = mapped_column(String, nullable=True)
     being_counted: Mapped[bool] = mapped_column(default=False)
-    # toggled live by the judge during an active KO countdown - which robot(s) are currently
+    # toggled live by the referee during an active KO countdown - which robot(s) are currently
     # being counted out. Not persistent result data - reset once the countdown resolves.
     release_timer_started_at_elapsed: Mapped[float | None] = mapped_column(nullable=True)
     # each robot's release timer runs independently (unlike the KO countdown, which is one
     # shared match-level clock) - None means not counting; once started it counts down and
-    # holds at 0 rather than disappearing, until the judge resets it with another click. Like
+    # holds at 0 rather than disappearing, until the referee resets it with another click. Like
     # the KO countdown, this is a match-elapsed-seconds value (see match_state.match_elapsed_seconds)
     # so pausing the match freezes it in place.
     readiness: Mapped[str] = mapped_column(default="unknown")
     # dns|unknown|ready_to_load|loading_in|loaded_in|ready_to_fight - a robot's progress toward
     # actually fighting. The team captain can only toggle unknown<->ready_to_load (their own
-    # confirmation); a judge can do that too, or advance/cycle through the rest, or mark dns
+    # confirmation); a referee can do that too, or advance/cycle through the rest, or mark dns
     # independently (see app.services.match_state). Start Match Timer only appears once every
     # participant is ready_to_fight; Forfeit appears once all-but-one (or all) are dns.
 

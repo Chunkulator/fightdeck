@@ -29,7 +29,7 @@ from app.models import Event, League, LeagueStaff, User
 
 router = APIRouter(prefix="/league")
 
-ALL_CAPABILITIES = ["eo", "judge", "director", "admin", "scrutineer"]
+ALL_CAPABILITIES = ["eo", "referee", "director", "admin", "scrutineer"]
 
 
 @router.get("")

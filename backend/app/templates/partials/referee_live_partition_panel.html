@@ -1,18 +1,18 @@
 {% set match_is_live = match and match.state in ['countdown', 'active', 'paused'] %}
 <div id="countdown-clock" data-remaining="{{ ko_remaining if ko_remaining is not none else '' }}" data-running="{{ '1' if arena_match.state == 'active' else '0' }}" style="display:none"></div>
-<form id="countdown-resolve-form" method="post" action="/events/{{ event.id }}/judge/{{ arena.id }}/countdown/resolve" style="display:none">
+<form id="countdown-resolve-form" method="post" action="/events/{{ event.id }}/referee/{{ arena.id }}/countdown/resolve" style="display:none">
   <input type="hidden" name="partition" value="{{ selected_partition_id or '' }}">
 </form>
 
 {% if match_is_live and arena_match.state == 'paused' %}
 <div style="display:flex; justify-content:center; gap:.5rem; margin-bottom:1rem;">
   {% if match.match_type != 'rumble' %}
-  <form method="post" action="/events/{{ event.id }}/judge/{{ arena.id }}/judges-decision">
+  <form method="post" action="/events/{{ event.id }}/referee/{{ arena.id }}/referees-decision">
     <input type="hidden" name="partition" value="{{ selected_partition_id or '' }}">
-    <button class="btn-outline">Judge's Decision</button>
+    <button class="btn-outline">Referee's Decision</button>
   </form>
   {% endif %}
-  <form method="post" action="/events/{{ event.id }}/judge/{{ arena.id }}/cancel">
+  <form method="post" action="/events/{{ event.id }}/referee/{{ arena.id }}/cancel">
     <input type="hidden" name="partition" value="{{ selected_partition_id or '' }}">
     <button class="btn-danger">Cancel Match</button>
   </form>
@@ -29,13 +29,13 @@
 <div class="robot-columns">
   {% for p in match.participants if p.result == 'unknown' %}
   {# A dns robot (see match_state.begin_pre_match_countdown) is already scored out before the
-     fight ever goes live - it never gets a column here, so the judge only sees KO/Release/Tap
+     fight ever goes live - it never gets a column here, so the referee only sees KO/Release/Tap
      Out controls for whoever's actually fighting. #}
   <div class="robot-column">
     {% if p.robot.photo_url %}<img src="{{ p.robot.photo_url }}" alt="" style="align-self:center; width:120px; height:120px; object-fit:cover; border-radius:8px;">{% endif %}
     <h4>{{ p.robot.name }}</h4>
     {% if ko_enabled %}
-    <form method="post" action="/events/{{ event.id }}/judge/{{ arena.id }}/countdown/ko">
+    <form method="post" action="/events/{{ event.id }}/referee/{{ arena.id }}/countdown/ko">
       <input type="hidden" name="robot_id" value="{{ p.robot.id }}">
       <input type="hidden" name="partition" value="{{ selected_partition_id or '' }}">
       {% if ko_remaining is not none %}
@@ -47,14 +47,14 @@
     {% endif %}
     {% set release_remaining = release_remaining_by_robot.get(p.robot_id) %}
     {% if match.ruleset_snapshot.get('release_timer_seconds', 10) > 0 %}
-    <form method="post" action="/events/{{ event.id }}/judge/{{ arena.id }}/countdown/release">
+    <form method="post" action="/events/{{ event.id }}/referee/{{ arena.id }}/countdown/release">
       <input type="hidden" name="robot_id" value="{{ p.robot.id }}">
       <input type="hidden" name="partition" value="{{ selected_partition_id or '' }}">
       <button {{ controls_disabled }} class="{{ 'btn-danger' if release_remaining is not none else 'btn-outline' }}" style="width:100%">{% if release_remaining is not none %}Release in <span class="release-suffix" data-remaining="{{ release_remaining }}">{{ release_remaining }}</span>{% else %}Release Timer{% endif %}</button>
     </form>
     {% endif %}
     {% if 'tap_out' in match.ruleset_snapshot.get('end_conditions', []) %}
-    <form method="post" action="/events/{{ event.id }}/judge/{{ arena.id }}/declare">
+    <form method="post" action="/events/{{ event.id }}/referee/{{ arena.id }}/declare">
       <input type="hidden" name="condition" value="tap_out">
       <input type="hidden" name="robot_id" value="{{ p.robot.id }}">
       <input type="hidden" name="partition" value="{{ selected_partition_id or '' }}">
@@ -67,7 +67,7 @@
 {% elif match and match.state == 'awaiting_decision' and match.match_type == 'rumble' %}
 <div style="margin-top:1rem;">
   <p class="muted" style="text-align:center; font-size:.85rem;">This rumble's time is up - it doesn't track an individual winner, just confirm the bout is over.</p>
-  <form method="post" action="/events/{{ event.id }}/judge/{{ arena.id }}/decision/rumble-complete">
+  <form method="post" action="/events/{{ event.id }}/referee/{{ arena.id }}/decision/rumble-complete">
     <input type="hidden" name="match_id" value="{{ match.id }}">
     <button class="btn-success" style="width:100%">Mark Complete</button>
   </form>
@@ -81,7 +81,7 @@
     {% elif p.elimination_reason == 'forfeit' %}<span class="muted" style="font-size:.8rem;">(DNS)</span>
     {% elif p.elimination_reason == 'disqualified' %}<span class="muted" style="font-size:.8rem;">(DSQ)</span>
     {% elif p.result == 'unknown' %}
-    <form method="post" action="/events/{{ event.id }}/judge/{{ arena.id }}/decision" style="display:inline;">
+    <form method="post" action="/events/{{ event.id }}/referee/{{ arena.id }}/decision" style="display:inline;">
       <input type="hidden" name="match_id" value="{{ match.id }}">
       <input type="hidden" name="winner_robot_id" value="{{ p.robot.id }}">
       <button type="submit" class="btn-success" style="padding:.3rem .8rem; font-size:.85rem; border-radius:6px;">Winner</button>

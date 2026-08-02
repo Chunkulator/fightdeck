@@ -5,7 +5,7 @@
   <h1>Loading your sandbox&hellip;</h1>
 </div>
 <script>
-  localStorage.setItem('fd_demo_judge_token', {{ token|tojson }});
+  localStorage.setItem('fd_demo_referee_token', {{ token|tojson }});
   location.replace({{ redirect_url|tojson }});
 </script>
 {% endblock %}

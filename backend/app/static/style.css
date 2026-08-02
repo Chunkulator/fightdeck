@@ -137,7 +137,7 @@ th { color: var(--muted); font-weight: 600; font-size: .85rem; text-transform: u
 .readiness-grid input[type="radio"] { position: absolute; opacity: 0; pointer-events: none; }
 
 /* flex-shrink:0 matters here - #up-next-list is itself a flex column with max-height+overflow-y
-   (see judge_queue.html), and without this a row taller than the others (a 3+-way match
+   (see referee_queue.html), and without this a row taller than the others (a 3+-way match
    wrapping to two lines - see .up-next-body-multi) can get compressed below its own content's
    height instead of the column just scrolling, overlapping the row after it. */
 .up-next-item { border-top: 1px solid var(--border); padding: .4rem 0; cursor: grab; user-select: none; display: flex; align-items: center; gap: .4rem; min-height: 64px; flex-shrink: 0; }
@@ -152,7 +152,7 @@ th { color: var(--muted); font-weight: 600; font-size: .85rem; text-transform: u
    truncated (worse - the name becomes unreadable, not just two lines tall). */
 .up-next-side { flex: 1; min-width: 0; display: flex; align-items: center; justify-content: space-between; gap: .5rem; }
 /* The name+result-badge stack (badge only ever renders for a decided match - see result_badge
-   in judge_queue.html - so this is empty space for Up Next's still-unfought matches). Alignment
+   in referee_queue.html - so this is empty space for Up Next's still-unfought matches). Alignment
    matches the side it's on so a wrapped second name line, and the badge under it, both still
    hug "vs" in the middle rather than the row's own outer edge. */
 .up-next-name-stack { display: flex; flex-direction: column; gap: .2rem; }
@@ -176,7 +176,7 @@ th { color: var(--muted); font-weight: 600; font-size: .85rem; text-transform: u
 .up-next-multi-item { display: flex; align-items: center; gap: .5rem; }
 .up-next-multi-participant { display: flex; flex-direction: column; align-items: center; gap: .2rem; font-size: .95rem; font-weight: 700; }
 /* Recent Matches reuses the exact same matchup row (icon/name/vs layout, see matchup_row in
-   judge_queue.html) as Up Next, just without the drag/click affordances - it's read-only, each
+   referee_queue.html) as Up Next, just without the drag/click affordances - it's read-only, each
    row is immediately followed by either decision buttons or (once each robot has its own result
    badge) nothing else, so a bit of margin keeps back-to-back decided matches from crowding. */
 .recent-match-row { border-top: 1px solid var(--border); padding: .4rem 0; margin-bottom: .3rem; display: flex; align-items: center; gap: .4rem; min-height: 64px; }

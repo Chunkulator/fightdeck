@@ -35,8 +35,8 @@ RULESET_CONFIG = {
     "match_duration_seconds": 180,
     "ko_countdown_seconds": 10,
     "release_timer_seconds": 10,
-    "end_conditions": ["knockout", "double_knockout", "forfeit", "tap_out", "judges_decision"],
-    "judges_decision_mode": "informal",
+    "end_conditions": ["knockout", "double_knockout", "forfeit", "tap_out", "referees_decision"],
+    "referees_decision_mode": "informal",
     "crowd_vote_authoritative": False,
 }
 
@@ -49,8 +49,8 @@ async def main():
     async with async_session() as db:
         alice = User(display_name="Alice Chen", persona_note="League EO")
         priya = User(display_name="Priya Singh", persona_note="League EO (co-founder, hasn't logged in yet)")
-        bob = User(display_name="Bob Nguyen", persona_note="Admin + Judge")
-        carla = User(display_name="Carla Ruiz", persona_note="Judge")
+        bob = User(display_name="Bob Nguyen", persona_note="Admin + Referee")
+        carla = User(display_name="Carla Ruiz", persona_note="Referee")
         dev_p = User(display_name="Dev Patel", persona_note="Director")
         sam = User(display_name="Sam Osei", persona_note="Scrutineer")
         jess = User(display_name="Jess Adams", persona_note="Captain, Team Widowmaker")
@@ -72,8 +72,8 @@ async def main():
                 LeagueStaff(league_id=league.id, user_id=alice.id, capabilities=["eo"], eo_accepted_at=datetime.utcnow()),
                 # Priya's eo offer is still pending - she's never logged in to accept it (see persona note)
                 LeagueStaff(league_id=league.id, user_id=priya.id, capabilities=["eo"]),
-                LeagueStaff(league_id=league.id, user_id=bob.id, capabilities=["admin", "judge"]),
-                LeagueStaff(league_id=league.id, user_id=carla.id, capabilities=["judge"]),
+                LeagueStaff(league_id=league.id, user_id=bob.id, capabilities=["admin", "referee"]),
+                LeagueStaff(league_id=league.id, user_id=carla.id, capabilities=["referee"]),
                 LeagueStaff(league_id=league.id, user_id=dev_p.id, capabilities=["director"]),
                 LeagueStaff(league_id=league.id, user_id=sam.id, capabilities=["scrutineer"]),
             ]

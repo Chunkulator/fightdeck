@@ -1,15 +1,15 @@
 {% extends "base.html" %}
-{% block title %}Judge · {{ arena.name }}{% endblock %}
+{% block title %}Referee · {{ arena.name }}{% endblock %}
 {% block content %}
-{% set active_tab = 'judge' %}
+{% set active_tab = 'referee' %}
 {% include "partials/event_tabs.html" %}
-<p><a href="/events/{{ event.id }}/judge" class="muted">&larr; Change arena</a></p>
+<p><a href="/events/{{ event.id }}/referee" class="muted">&larr; Change arena</a></p>
 <h1>{{ arena.name }}</h1>
 
 {% if is_demo %}
 <div class="card" style="display:flex; align-items:center; justify-content:space-between; gap:1rem; flex-wrap:wrap; background:rgba(59,130,246,.12); border-color:var(--blue);">
-  <span>You're trying the judge console with demo data - free to click around. It resets itself after 2 hours either way.</span>
-  <form method="post" action="/demo/judge/reset"><button type="submit" class="btn-outline">Reset Demo</button></form>
+  <span>You're trying the referee console with demo data - free to click around. It resets itself after 2 hours either way.</span>
+  <form method="post" action="/demo/referee/reset"><button type="submit" class="btn-outline">Reset Demo</button></form>
 </div>
 {% endif %}
 
@@ -17,21 +17,21 @@
 
 {# One badge per robot rather than one badge summarising the whole match - a knockout/tap-out/
    DNS/DSQ badge is about that specific robot's own exit, so it shows regardless of how the rest
-   of the match was ultimately decided (e.g. one robot KO'd, the other two going to a judges'
+   of the match was ultimately decided (e.g. one robot KO'd, the other two going to a referees'
    decision in a 3-way). DNS (elimination_reason 'forfeit') and DSQ (elimination_reason
    'disqualified') are deliberately separate badges - DNS means the robot never started the
    fight at all (see declare_end_condition), DSQ means it was disqualified after the fact, quite
    possibly after actually fighting (see match_state.edit_disqualify) - conflating them would
-   erase that distinction from the record. A plain judges'-decision win only badges the winner -
-   the loser side of a judges' decision (no elimination_reason - it wasn't tapped/knocked
-   out/DNS/DSQ'd, the judges just preferred the other robot) gets no badge text, but still gets
+   erase that distinction from the record. A plain referees'-decision win only badges the winner -
+   the loser side of a referees' decision (no elimination_reason - it wasn't tapped/knocked
+   out/DNS/DSQ'd, the referees just preferred the other robot) gets no badge text, but still gets
    an invisible one of the same size (visibility:hidden, not a conditional empty string) so the
    winner's real badge doesn't pull that name up out of line with everyone else's - every row
    reserves the same badge-height space whether or not it ends up filled.
 
    A still-pending survivor in an awaiting_decision match (see #6/#19 - a rumble has no
    participants to reach this case at all) gets a small clickable "Winner" button right in that
-   same slot instead of a plain badge - the judge's decision lives exactly where the resulting
+   same slot instead of a plain badge - the referee's decision lives exactly where the resulting
    Winner badge will end up once it's made, rather than a separate oversized button elsewhere.
 
    A completed (non-rumble) match also always renders a second, normally-hidden pair of
@@ -46,7 +46,7 @@
    reserve space for; some mobile Safari versions were also observed adding large phantom gaps
    around a visibility:hidden placeholder nested in that flex column, which skipping the
    placeholder there sidesteps regardless of the exact cause. #}
-{% macro result_badge(p, m, reserve_slot=true) %}<span class="result-badge-slot">{% if p.elimination_reason == 'knockout' %}<span class="badge badge-warn">KO</span>{% elif p.elimination_reason == 'tap_out' %}<span class="badge badge-warn">Tap out</span>{% elif p.elimination_reason == 'forfeit' %}<span class="badge badge-warn">DNS</span>{% elif p.elimination_reason == 'disqualified' %}<span class="badge badge-warn">DSQ</span>{% elif p.result == 'win' %}<span class="badge badge-eligible">Winner</span>{% elif m.state == 'awaiting_decision' and p.result == 'unknown' %}<form method="post" action="/events/{{ event.id }}/judge/{{ arena.id }}/decision" style="display:inline;"><input type="hidden" name="match_id" value="{{ m.id }}"><input type="hidden" name="winner_robot_id" value="{{ p.robot.id }}"><button type="submit" class="btn-success" style="padding:.3rem .8rem; font-size:.85rem; border-radius:6px;">Winner</button></form>{% elif reserve_slot %}<span class="badge" style="visibility:hidden;">&nbsp;</span>{% endif %}</span>{% if m.state == 'complete' and m.match_type != 'rumble' %}<span class="result-edit-slot"><form method="post" action="/events/{{ event.id }}/judge/{{ arena.id }}/decision/edit" style="display:inline;"><input type="hidden" name="match_id" value="{{ m.id }}"><input type="hidden" name="winner_robot_id" value="{{ p.robot.id }}"><button type="submit" class="btn-success result-edit-btn">Winner</button></form><form method="post" action="/events/{{ event.id }}/judge/{{ arena.id }}/decision/edit-dsq" style="display:inline;"><input type="hidden" name="match_id" value="{{ m.id }}"><input type="hidden" name="robot_id" value="{{ p.robot.id }}"><button type="submit" class="btn-danger result-edit-btn">DSQ</button></form></span>{% endif %}{% endmacro %}
+{% macro result_badge(p, m, reserve_slot=true) %}<span class="result-badge-slot">{% if p.elimination_reason == 'knockout' %}<span class="badge badge-warn">KO</span>{% elif p.elimination_reason == 'tap_out' %}<span class="badge badge-warn">Tap out</span>{% elif p.elimination_reason == 'forfeit' %}<span class="badge badge-warn">DNS</span>{% elif p.elimination_reason == 'disqualified' %}<span class="badge badge-warn">DSQ</span>{% elif p.result == 'win' %}<span class="badge badge-eligible">Winner</span>{% elif m.state == 'awaiting_decision' and p.result == 'unknown' %}<form method="post" action="/events/{{ event.id }}/referee/{{ arena.id }}/decision" style="display:inline;"><input type="hidden" name="match_id" value="{{ m.id }}"><input type="hidden" name="winner_robot_id" value="{{ p.robot.id }}"><button type="submit" class="btn-success" style="padding:.3rem .8rem; font-size:.85rem; border-radius:6px;">Winner</button></form>{% elif reserve_slot %}<span class="badge" style="visibility:hidden;">&nbsp;</span>{% endif %}</span>{% if m.state == 'complete' and m.match_type != 'rumble' %}<span class="result-edit-slot"><form method="post" action="/events/{{ event.id }}/referee/{{ arena.id }}/decision/edit" style="display:inline;"><input type="hidden" name="match_id" value="{{ m.id }}"><input type="hidden" name="winner_robot_id" value="{{ p.robot.id }}"><button type="submit" class="btn-success result-edit-btn">Winner</button></form><form method="post" action="/events/{{ event.id }}/referee/{{ arena.id }}/decision/edit-dsq" style="display:inline;"><input type="hidden" name="match_id" value="{{ m.id }}"><input type="hidden" name="robot_id" value="{{ p.robot.id }}"><button type="submit" class="btn-danger result-edit-btn">DSQ</button></form></span>{% endif %}{% endmacro %}
 
 {% macro matchup_row(m) %}{% if m.match_type == 'rumble' %}
 {# An open call, not a scheduled roster (see Match.match_type) - there's never a participant
@@ -128,12 +128,12 @@
   {% endif %}
   {% if m.state == 'awaiting_decision' and m.match_type == 'rumble' %}
   <p class="muted" style="font-size:.8rem; margin:.2rem 0 .4rem; text-align:center;">Time expired - a rumble has no individual winner to pick, just confirm the bout is over.</p>
-  <form method="post" action="/events/{{ event.id }}/judge/{{ arena.id }}/decision/rumble-complete" style="margin-bottom:.75rem;">
+  <form method="post" action="/events/{{ event.id }}/referee/{{ arena.id }}/decision/rumble-complete" style="margin-bottom:.75rem;">
     <input type="hidden" name="match_id" value="{{ m.id }}">
     <button class="btn-success" style="width:100%">Mark Complete</button>
   </form>
   {% elif m.state == 'awaiting_decision' %}
-  <p class="muted" style="font-size:.8rem; margin:.2rem 0 .75rem; text-align:center;">Judge's decision needed.</p>
+  <p class="muted" style="font-size:.8rem; margin:.2rem 0 .75rem; text-align:center;">Referee's decision needed.</p>
   {% endif %}
   {% endfor %}
 </div>
@@ -142,7 +142,7 @@
 {% if live_match %}
 <div class="card">
   {{ partition_tabs() }}
-  <a href="/events/{{ event.id }}/judge/{{ arena.id }}/live" style="display:block; text-decoration:none; color:inherit;">
+  <a href="/events/{{ event.id }}/referee/{{ arena.id }}/live" style="display:block; text-decoration:none; color:inherit;">
     <h3 style="margin-top:0">On now</h3>
     <div class="matchup">
       {% for p in live_match.participants %}{{ p.robot.name }}{% if not loop.last %} <span class="muted">vs</span> {% endif %}{% endfor %}
@@ -154,10 +154,10 @@
   </a>
   <div style="text-align:center; margin-top:.5rem;">
     {% if live_match.state == 'countdown' %}
-    <form method="post" action="/events/{{ event.id }}/judge/{{ arena.id }}/cancel"><input type="hidden" name="partition" value="{{ selected_partition_id or '' }}"><button class="btn-danger">Cancel</button></form>
+    <form method="post" action="/events/{{ event.id }}/referee/{{ arena.id }}/cancel"><input type="hidden" name="partition" value="{{ selected_partition_id or '' }}"><button class="btn-danger">Cancel</button></form>
     {% else %}
     <button type="button" class="btn-outline" onclick="toggleCancelConfirm()">Cancel Fight</button>
-    <form method="post" action="/events/{{ event.id }}/judge/{{ arena.id }}/cancel" style="display:inline;">
+    <form method="post" action="/events/{{ event.id }}/referee/{{ arena.id }}/cancel" style="display:inline;">
       <input type="hidden" name="partition" value="{{ selected_partition_id or '' }}">
       <button type="submit" id="cancel-confirm-btn" class="btn-danger" style="display:none;">Confirm</button>
     </form>
@@ -170,9 +170,9 @@
   <div style="display:flex; justify-content:space-between; align-items:center;">
     <h3 style="margin:0">Load In</h3>
     <div style="display:flex; gap:.5rem;">
-      <a href="/events/{{ event.id }}/judge/{{ arena.id }}/match-config?match_id={{ next_match.id }}" class="btn-outline" style="display:inline-flex; align-items:center; padding:.3rem .6rem; font-size:.85rem; border-radius:8px; text-decoration:none;">Match Rules</a>
+      <a href="/events/{{ event.id }}/referee/{{ arena.id }}/match-config?match_id={{ next_match.id }}" class="btn-outline" style="display:inline-flex; align-items:center; padding:.3rem .6rem; font-size:.85rem; border-radius:8px; text-decoration:none;">Match Rules</a>
       {% if upcoming_matches %}
-      <form method="post" action="/events/{{ event.id }}/judge/{{ arena.id }}/delay">
+      <form method="post" action="/events/{{ event.id }}/referee/{{ arena.id }}/delay">
         <input type="hidden" name="partition" value="{{ selected_partition_id or '' }}">
         <button type="submit" class="btn-outline" style="padding:.3rem .6rem; font-size:.85rem;">Delay</button>
       </form>
@@ -186,7 +186,7 @@
   {% set rumble_states = ['ready_to_load', 'loading_in', 'loaded_in', 'ready_to_fight'] %}
   <div class="btn-grid" style="margin-top:1rem;">
     {% for state in rumble_states %}
-    <form method="post" action="/events/{{ event.id }}/judge/{{ arena.id }}/readiness/set-all">
+    <form method="post" action="/events/{{ event.id }}/referee/{{ arena.id }}/readiness/set-all">
       <input type="hidden" name="readiness" value="{{ state }}">
       <input type="hidden" name="partition" value="{{ selected_partition_id or '' }}">
       <button type="submit" class="{{ 'btn-success' if next_match.rumble_readiness == state else 'btn-outline' }}" style="width:100%;">{{ readiness_labels[state] }}</button>
@@ -204,7 +204,7 @@
       {% if p.robot.photo_url %}<img src="{{ p.robot.photo_url }}" alt="" style="align-self:center; border:none; width:140px; height:140px; object-fit:cover; border-radius:8px;">{% endif %}
       <h4 class="{% if p.robot_id in ineligible_robot_ids %}robot-name-ineligible{% elif p.readiness == 'unknown' %}robot-name-not-ready{% endif %}">{% if p.robot_id in ineligible_robot_ids %}⚠ {% endif %}{{ p.robot.name }}</h4>
       {% if p.robot_id in ineligible_robot_ids %}<p class="muted" style="font-size:.7rem; margin:-.4rem 0 0; text-align:center;">(ineligible)</p>{% else %}<p style="font-size:.7rem; margin:-.4rem 0 0; text-align:center;">&nbsp;</p>{% endif %}
-      <form method="post" action="/events/{{ event.id }}/judge/{{ arena.id }}/readiness/set" class="readiness-grid">
+      <form method="post" action="/events/{{ event.id }}/referee/{{ arena.id }}/readiness/set" class="readiness-grid">
         <input type="hidden" name="robot_id" value="{{ p.robot.id }}">
         <input type="hidden" name="partition" value="{{ selected_partition_id or '' }}">
         {% for state in ['dns', 'unknown', 'ready_to_load', 'loading_in', 'loaded_in', 'ready_to_fight'] %}
@@ -216,7 +216,7 @@
   </div>
   {% endif %}
   {% if next_match_ready_to_start and all_partitions_ready %}
-  <form method="post" action="/events/{{ event.id }}/judge/{{ arena.id }}/start" style="margin-top:1rem;">
+  <form method="post" action="/events/{{ event.id }}/referee/{{ arena.id }}/start" style="margin-top:1rem;">
     <input type="hidden" name="partition" value="{{ selected_partition_id or '' }}">
     <button class="btn-success" style="width:100%; padding:1rem; font-size:1.05rem;">Start Match</button>
   </form>
@@ -227,7 +227,7 @@
   {% endif %}
   {% if can_forfeit %}
   <p class="muted" style="font-size:.85rem; margin-top:1rem;">{{ dns_participants|map(attribute='robot.name')|join(', ') }} did not start.</p>
-  <form method="post" action="/events/{{ event.id }}/judge/{{ arena.id }}/declare">
+  <form method="post" action="/events/{{ event.id }}/referee/{{ arena.id }}/declare">
     <input type="hidden" name="condition" value="forfeit">
     <input type="hidden" name="partition" value="{{ selected_partition_id or '' }}">
     {% for p in dns_participants %}<input type="hidden" name="robot_id" value="{{ p.robot.id }}">{% endfor %}
@@ -243,7 +243,7 @@
 <div class="card">
   <h3 style="margin-top:0">Up next</h3>
   <p class="muted" style="font-size:.8rem; margin-top:-.5rem;">Click a match to load it in next. Drag to reorder.</p>
-  <div id="up-next-list" data-load-in-url="/events/{{ event.id }}/judge/{{ arena.id }}/load-in" data-reorder-url="/events/{{ event.id }}/judge/{{ arena.id }}/reorder" data-partition="{{ selected_partition_id or '' }}" style="display:flex; flex-direction:column; gap:.25rem; max-height:60vh; overflow-y:auto;">
+  <div id="up-next-list" data-load-in-url="/events/{{ event.id }}/referee/{{ arena.id }}/load-in" data-reorder-url="/events/{{ event.id }}/referee/{{ arena.id }}/reorder" data-partition="{{ selected_partition_id or '' }}" style="display:flex; flex-direction:column; gap:.25rem; max-height:60vh; overflow-y:auto;">
     {% for m in upcoming_matches %}
     <div class="up-next-item" draggable="true" data-match-id="{{ m.id }}">
       {{ matchup_row(m) }}

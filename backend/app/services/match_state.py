@@ -8,7 +8,7 @@ initial start (begin_resume_countdown, see below) before landing on active again
 paused -> active jump.
 
 Key design point from docs/ARCHITECTURE.md #6: the arena is freed to load the next match as
-soon as the fight itself ends (awaiting_decision), independent of whether the judges' decision
+soon as the fight itself ends (awaiting_decision), independent of whether the referees' decision
 has actually been finalized. We don't need extra bookkeeping for that here - a match that's no
 longer 'active'/'paused' simply doesn't block the next scheduled match on the same arena from
 being started.
@@ -19,7 +19,7 @@ which this started", not a datetime. That's what makes pausing the match freeze 
 for free: match_elapsed_seconds is itself derived from current_clock_seconds, which already
 holds steady while paused, so a KO/release countdown's "time elapsed since it started" stops
 advancing right along with the main clock, with no special-case pause/resume handling needed
-for the countdowns themselves. A judge can also start or toggle either one while paused (it
+for the countdowns themselves. A referee can also start or toggle either one while paused (it
 just starts "frozen" until the match resumes). Each start/cancel/reset is also logged as a
 MatchEvent carrying the match-elapsed-second it happened at, so the whole KO/release timeline
 can be replayed after the match, not just reconstructed from current state.
@@ -30,10 +30,10 @@ seconds).
 
 Each participant gets its own dedicated KO button. Clicking one starts the KO countdown if
 one isn't already running, and either way toggles that robot's "being counted out" flag - so a
-judge can count 1, add a 2nd while the clock is still going, etc. When the countdown's window
+referee can count 1, add a 2nd while the clock is still going, etc. When the countdown's window
 elapses (see resolve_countdown): whoever's still toggled is knocked out, whoever isn't wins -
 unless more than one survives, in which case it's genuinely unclear who won and it goes to the
-judges' decision instead of auto-picking a winner. This generalizes past 2-way matches for
+referees' decision instead of auto-picking a winner. This generalizes past 2-way matches for
 free, since it's driven by MatchParticipant rows rather than a fixed pair of robots.
 """
 from datetime import datetime
@@ -99,7 +99,7 @@ def match_elapsed_seconds(match: Match) -> float:
 
 
 def get_phase_progress(match: Match) -> dict | None:
-    """Everything the judge console's phase bar needs to render - the phase list (enriched with
+    """Everything the referee console's phase bar needs to render - the phase list (enriched with
     each phase's absolute start/end second and a display color) plus where the match currently
     sits in it. None if this match's ruleset has no phases at all (the common case), so the
     template can just skip rendering the bar entirely rather than showing a single meaningless
@@ -197,7 +197,7 @@ def is_match_ready_to_start(match: Match, participants: list[MatchParticipant] |
     """Single source of truth for "can this match's pre-match countdown begin" - shared by
     begin_pre_match_countdown itself, events._partition_readiness (the group-start gate for
     every loaded partition at once), and the Load In panel's own Start Match button (via
-    judge_console passing this straight into the template instead of recomputing it in Jinja).
+    referee_console passing this straight into the template instead of recomputing it in Jinja).
     Before this was three independent copies of the same rule that could - and did - drift out
     of sync with each other.
 
@@ -213,7 +213,7 @@ def is_match_ready_to_start(match: Match, participants: list[MatchParticipant] |
 
 async def set_captain_readiness(db: AsyncSession, match: Match, robot_id: str, readiness: str, user_id: str | None = None) -> Match:
     """The team captain's own control, on their Compete tab - can only move between unknown and
-    ready_to_load, and only while the robot is currently in one of those two - a judge who's
+    ready_to_load, and only while the robot is currently in one of those two - a referee who's
     already progressed it further (loading_in/loaded_in/ready_to_fight) or marked it dns can't
     be overridden by the captain."""
     if readiness not in CAPTAIN_READINESS_STATES:
@@ -229,8 +229,8 @@ async def set_captain_readiness(db: AsyncSession, match: Match, robot_id: str, r
 
 
 async def set_readiness(db: AsyncSession, match: Match, robot_id: str, readiness: str, user_id: str | None = None) -> Match:
-    """Judge-only: sets a robot's readiness directly to any of the 6 states (the Load In tile's
-    radio buttons) - no progression to enforce, a judge can jump straight to any state
+    """Referee-only: sets a robot's readiness directly to any of the 6 states (the Load In tile's
+    radio buttons) - no progression to enforce, a referee can jump straight to any state
     including back to dns/unknown."""
     if readiness not in READINESS_STATES:
         return match
@@ -262,7 +262,7 @@ async def set_all_readiness(db: AsyncSession, match: Match, readiness: str, user
 
 
 async def update_ruleset_snapshot(db: AsyncSession, match: Match, config: dict, user_id: str | None = None) -> Match:
-    """The judge's per-match rules override (see events.py's match-config routes) - replaces
+    """The referee's per-match rules override (see events.py's match-config routes) - replaces
     ruleset_snapshot wholesale rather than merging, since the editor always submits every field
     it knows about. No broadcast: this only ever runs while the match is still scheduled/loading
     (the route guards that), so there's no live clock/phase bar anyone's watching yet - the new
@@ -278,8 +278,8 @@ async def begin_pre_match_countdown(db: AsyncSession, match: Match, user_id: str
     is_match_ready_to_start says so (see there for exactly what that requires - the same check
     events._partition_readiness uses to gate the group-start action, and the Load In panel's
     template uses to decide whether to show the Start Match button at all). Ineligible
-    competitors (failed weigh-in/inspection) are surfaced as a prominent warning on the judge
-    console, not a hard block here - a judge can still choose to start the fight anyway (see
+    competitors (failed weigh-in/inspection) are surfaced as a prominent warning on the referee
+    console, not a hard block here - a referee can still choose to start the fight anyway (see
     docs/ARCHITECTURE.md #1).
 
     `now` lets a caller starting several matches at once (one per arena partition, see
@@ -292,8 +292,8 @@ async def begin_pre_match_countdown(db: AsyncSession, match: Match, user_id: str
     # A dns robot never fights - score it out right now, before the live view (and its
     # KO/Release/Tap Out controls) ever shows this match, rather than leaving it in limbo
     # until some later decision point. It already reads exactly like any other forfeit
-    # (elimination_reason 'forfeit' -> the DNS badge in result_badge/judge_queue.html) whether
-    # the fight between the rest ends in a knockout or goes to a judges' decision.
+    # (elimination_reason 'forfeit' -> the DNS badge in result_badge/referee_queue.html) whether
+    # the fight between the rest ends in a knockout or goes to a referees' decision.
     for p in participants:
         if p.readiness == "dns":
             p.result = "loss"
@@ -367,7 +367,7 @@ async def begin_resume_countdown(db: AsyncSession, match: Match, user_id: str | 
 
 def release_timer_remaining(match: Match, participant: MatchParticipant) -> int | None:
     """None if this robot's release timer was never started (or has been reset). Once started,
-    counts down and holds at 0 rather than returning to None - a judge has to click the button
+    counts down and holds at 0 rather than returning to None - a referee has to click the button
     again to reset it back to not-counting. Measured against match_elapsed_seconds, so it
     freezes while the match is paused just like the KO countdown does."""
     if participant.release_timer_started_at_elapsed is None:
@@ -458,7 +458,7 @@ async def declare_end_condition(
     badge no matter how the rest of the field resolves, rather than being swept up into a "wins
     by default" or "part of the tie" outcome it was never actually part of. These are clear-cut
     so we go straight to 'complete' - no separate awaiting_decision step needed, unlike a
-    time-expiry judges' decision."""
+    time-expiry referees' decision."""
     participants = await _load_participants(db, match.id)
     fighting = [p for p in participants if p.result == "unknown"]
     losing_set = set(losing_robot_ids)
@@ -469,7 +469,7 @@ async def declare_end_condition(
             p.placement = 1
             # Everyone still fighting forfeited (all-DNS) or was knocked out together, not just
             # tied on merit - each still gets its own elimination_reason so the queue's per-robot
-            # badge (result_badge in judge_queue.html) shows DNS instead of leaving the row with
+            # badge (result_badge in referee_queue.html) shows DNS instead of leaving the row with
             # no badge at all.
             if condition == "forfeit":
                 p.elimination_reason = condition
@@ -503,7 +503,7 @@ async def resolve_countdown(db: AsyncSession, match: Match, user_id: str | None 
     """Called when the KO countdown's own window (client-ticked, default 10s) runs out.
     Whoever is toggled 'being counted' at that moment is knocked out; whoever isn't wins -
     unless more than one robot survives the count, in which case there's no clear single
-    winner and it's handed to the judges' decision instead of guessing. Survivors are counted
+    winner and it's handed to the referees' decision instead of guessing. Survivors are counted
     among still-fighting (result == 'unknown') participants only - a robot already scored dns
     (see begin_pre_match_countdown) was never in this count to begin with, so it shouldn't
     inflate the survivor tally and block a clear-cut win the actual fighters earned."""
@@ -526,7 +526,7 @@ async def resolve_countdown(db: AsyncSession, match: Match, user_id: str | None 
 
     # 2+ survivors: the counted robots are definitely out, but who wins among the rest isn't
     # decidable by the count alone - eliminate the counted ones now and hand the remainder to
-    # the judges' decision (submit_informal_decision only touches still-pending participants)
+    # the referees' decision (submit_informal_decision only touches still-pending participants)
     counted_set = set(counted)
     for p in participants:
         if p.robot_id in counted_set:
@@ -590,19 +590,19 @@ async def cancel_match(db: AsyncSession, match: Match, user_id: str | None = Non
     return match
 
 
-async def request_judges_decision(db: AsyncSession, match: Match, user_id: str | None = None) -> Match:
-    """Judge-initiated early stoppage, while paused - ends the fight right now and moves
-    straight to the judges' decision instead of resuming and waiting for time to expire.
+async def request_referees_decision(db: AsyncSession, match: Match, user_id: str | None = None) -> Match:
+    """Referee-initiated early stoppage, while paused - ends the fight right now and moves
+    straight to the referees' decision instead of resuming and waiting for time to expire.
     Unlike the automatic time-expire transition, this isn't gated on a live KO countdown - the
-    judge is making a deliberate call to stop here, not letting the clock decide. Only valid
-    while paused (matching where the button is shown) - a judge stops the clock first, then
+    referee is making a deliberate call to stop here, not letting the clock decide. Only valid
+    while paused (matching where the button is shown) - a referee stops the clock first, then
     decides, rather than yanking a still-running fight to a decision."""
     if match.state != "paused":
         return match
     match.state = "awaiting_decision"
     match.active_countdown_kind = None
     match.ko_countdown_started_at_elapsed = None
-    await log_event(db, match, "judges_decision_requested", user_id=user_id)
+    await log_event(db, match, "referees_decision_requested", user_id=user_id)
     await db.commit()
     await _broadcast_match(db, match)
     return match
@@ -610,9 +610,9 @@ async def request_judges_decision(db: AsyncSession, match: Match, user_id: str |
 
 async def time_expire(db: AsyncSession, match: Match, user_id: str | None = None) -> Match:
     """Main clock hit zero with no clear finish - frees the arena for the next match while the
-    informal judges' decision is pending. No-ops if a KO countdown is still live: a call could
+    informal referees' decision is pending. No-ops if a KO countdown is still live: a call could
     still land, so we don't want to yank the match into 'awaiting_decision' out from under it
-    (server-side guard - the judge console's auto-trigger already checks this client-side, this
+    (server-side guard - the referee console's auto-trigger already checks this client-side, this
     is defense against timing drift between the two). Not rumble-specific - a rumble (see
     Match.match_type) has no KO countdown to guard against, but otherwise times out exactly like
     a standard match; see complete_rumble for how a rumble actually leaves awaiting_decision."""
@@ -633,8 +633,8 @@ async def submit_informal_decision(
 ) -> Match:
     """Only touches participants still pending (result == 'unknown') - if a KO countdown already
     eliminated some robots before handing off here (resolve_countdown, 2+ survivors), those
-    stay eliminated and the judges only decide among whoever's left. No tie option here - a
-    judge's decision always resolves to a single winner among the pending survivors (unlike
+    stay eliminated and the referees only decide among whoever's left. No tie option here - a
+    referee's decision always resolves to a single winner among the pending survivors (unlike
     declare_end_condition's double_knockout/all-dns tie, which is a different situation: nobody
     left standing to award a win to at all)."""
     participants = await _load_participants(db, match.id)
@@ -647,9 +647,9 @@ async def submit_informal_decision(
             p.result = "loss"
             p.placement = 2
     match.state = "complete"
-    match.decided_by = "judges_decision"
+    match.decided_by = "referees_decision"
     match.completed_at = datetime.utcnow()
-    await log_event(db, match, "judges_decision_submitted", robot_id=winner_robot_id, user_id=user_id)
+    await log_event(db, match, "referees_decision_submitted", robot_id=winner_robot_id, user_id=user_id)
     await db.commit()
     await _broadcast_match(db, match, kind="match_complete")
     return match
@@ -659,8 +659,8 @@ async def edit_decision(db: AsyncSession, match: Match, winner_robot_id: str, us
     """Recent Matches panel's pencil control - corrects an already-complete match's winner after
     the fact. Unlike submit_informal_decision (which only ever touches still-pending
     participants), this always reassigns every participant: the original call might have been a
-    knockout, tap-out, forfeit or judges' decision, and an edit always resolves to a clean
-    judges'-decision-style win rather than trying to merge with whatever elimination_reason/badge
+    knockout, tap-out, forfeit or referees' decision, and an edit always resolves to a clean
+    referees'-decision-style win rather than trying to merge with whatever elimination_reason/badge
     the original decision carried. completed_at is left untouched, so this never disturbs the
     Recent Matches panel's queue_position-based ordering (see _recent_matches_for_arena in
     app.routers.events) - editing a result doesn't make it jump around the list."""
@@ -676,7 +676,7 @@ async def edit_decision(db: AsyncSession, match: Match, winner_robot_id: str, us
             p.placement = 2
         p.elimination_reason = None
         p.eliminated_at = None
-    match.decided_by = "judges_decision"
+    match.decided_by = "referees_decision"
     await log_event(db, match, "decision_edited", robot_id=winner_robot_id, user_id=user_id)
     await db.commit()
     await _broadcast_match(db, match, kind="match_complete")
@@ -689,7 +689,7 @@ async def edit_disqualify(db: AsyncSession, match: Match, robot_id: str, user_id
     reassigning the winner outright (see edit_decision). "disqualified" is its own
     elimination_reason, distinct from "forfeit" (DNS) - a DSQ can happen to a robot that
     genuinely fought, where DNS specifically means it never started at all (see
-    declare_end_condition) - so the two get their own badges (result_badge in judge_queue.html)
+    declare_end_condition) - so the two get their own badges (result_badge in referee_queue.html)
     rather than being conflated. Mirrors declare_end_condition's forfeit logic otherwise:
     whoever's left un-disqualified wins if there's exactly one of them, or it's an all-out tie if
     disqualifying this robot empties the field entirely - otherwise (2+ still standing) only this

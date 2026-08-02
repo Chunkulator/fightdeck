@@ -1,9 +1,9 @@
 {% extends "base.html" %}
 {% block title %}Match Rules · {{ arena.name }}{% endblock %}
 {% block content %}
-{% set active_tab = 'judge' %}
+{% set active_tab = 'referee' %}
 {% include "partials/event_tabs.html" %}
-<p><a href="/events/{{ event.id }}/judge/{{ arena.id }}" class="muted">&larr; Match queue</a></p>
+<p><a href="/events/{{ event.id }}/referee/{{ arena.id }}" class="muted">&larr; Match queue</a></p>
 <h1>Match Rules</h1>
 <p class="muted" style="margin-top:-.75rem;">
   {% for m in matches %}{% if not loop.first %} &middot; {% endif %}{% for p in m.participants %}{{ p.robot.name }}{% if not loop.last %} <span class="muted">vs</span> {% endif %}{% endfor %}{% if m.match_type == 'rumble' %}Rumble{% endif %}{% endfor %}
@@ -14,7 +14,7 @@
 <p class="muted" style="font-size:.85rem;">This overrides the rules for this match only - it won't change any other match.</p>
 {% endif %}
 
-{% set form_action = "/events/" + event.id + "/judge/" + arena.id + "/match-config" %}
-{% set cancel_url = "/events/" + event.id + "/judge/" + arena.id %}
+{% set form_action = "/events/" + event.id + "/referee/" + arena.id + "/match-config" %}
+{% set cancel_url = "/events/" + event.id + "/referee/" + arena.id %}
 {% include "partials/ruleset_config_form.html" with context %}
 {% endblock %}

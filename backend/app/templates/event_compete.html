@@ -20,7 +20,7 @@
         <label><input type="radio" name="readiness" value="ready_to_load" onchange="this.form.requestSubmit()" {{ 'checked' if row.participant.readiness == 'ready_to_load' }}> Ready to Load</label>
       </form>
       {% else %}
-      <p class="muted">Readiness: <strong>{{ row.participant.readiness.replace('_',' ') }}</strong> — being managed by the judge now.</p>
+      <p class="muted">Readiness: <strong>{{ row.participant.readiness.replace('_',' ') }}</strong> — being managed by the referee now.</p>
       {% endif %}
     {% endif %}
   {% else %}
