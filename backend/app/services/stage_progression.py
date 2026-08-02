@@ -65,7 +65,7 @@ class BracketView:
 
 @dataclass
 class StageProgress:
-    next_matches: list[tuple[str, str, str]]  # (entrant_a, entrant_b, round_label), still undecided, in play order
+    next_matches: list[tuple[str, str, str, int | None, int | None]]  # (entrant_a, entrant_b, round_label, rest_a, rest_b) - rest_* = matches since that entrant's last fight, None if their first
     standings: list[StandingsRow]  # empty for grouped_round_robin - see `groups` instead
     is_complete: bool
     groups: list[GroupStandings] | None = None  # only set for grouped_round_robin
@@ -113,9 +113,11 @@ def _progress_round_robin(format_config: dict, entrant_ids: list[str], results_s
                 continue
             if (frozenset({a, b}), rnd.round_label) not in results_by_key:
                 next_matches.append((a, b, rnd.round_label))
-    next_matches = matchmaking.optimize_match_order(next_matches, _already_played(results_so_far))
+    history = _already_played(results_so_far)
+    next_matches = matchmaking.optimize_match_order(next_matches, history)
+    annotated = matchmaking.annotate_rest(next_matches, history)
     standings = compute_round_robin_standings(entrant_ids, results_so_far, scoring_method)
-    return StageProgress(next_matches=next_matches, standings=standings, is_complete=not next_matches)
+    return StageProgress(next_matches=annotated, standings=standings, is_complete=not annotated)
 
 
 def _progress_grouped_round_robin(
@@ -137,7 +139,7 @@ def _progress_grouped_round_robin(
     scoring_method = format_config.get("scoring_method", "simple_points")
 
     results_by_key = _results_by_key(results_so_far)
-    per_group_schedules: list[list[tuple[str, str, str]]] = []
+    per_group_schedules: list[list[tuple[str, str, str, int | None, int | None]]] = []
     group_standings: list[GroupStandings] = []
     for i, group in enumerate(groups):
         label = f"Group {chr(65 + i)}"
@@ -150,29 +152,39 @@ def _progress_grouped_round_robin(
                 round_label = f"{label} · {rnd.round_label}"
                 if (frozenset({a, b}), round_label) not in results_by_key:
                     group_next_matches.append((a, b, round_label))
-        # each group's own rest is optimized independently first (a robot only ever meets
-        # opponents from its own group, so that's what actually determines its rest) - the
-        # resulting per-group schedules are then interleaved below rather than concatenated, so
-        # groups progress together the way a real event actually runs them
-        per_group_schedules.append(matchmaking.optimize_match_order(group_next_matches, _already_played(group_results)))
+        # each group's own rest is optimized (and rest annotated) independently, using only its
+        # own history - a robot only ever meets opponents from its own group, which in real life
+        # runs on its own arena in parallel with the others, so another group's matches never
+        # give it any actual rest; annotating on the INTERLEAVED combined order instead would
+        # count other groups' simultaneous matches as if they were extra rest time for a robot
+        # that's actually just waiting for its own group's next slot - wildly overstating it (and
+        # unevenly, since groups interleave at different relative positions)
+        group_history = _already_played(group_results)
+        ordered = matchmaking.optimize_match_order(group_next_matches, group_history)
+        per_group_schedules.append(matchmaking.annotate_rest(ordered, group_history))
         group_standings.append(GroupStandings(
             group_label=label, entrant_ids=group,
             standings=compute_round_robin_standings(group, group_results, scoring_method),
         ))
 
+    # the interleave only reorders these already-annotated per-group schedules for display (so
+    # groups progress together the way a real multi-arena event runs) - it never touches the rest
+    # numbers themselves, which stay true to each entrant's own group
     next_matches = _interleave_schedules(per_group_schedules)
     return StageProgress(next_matches=next_matches, standings=[], is_complete=not next_matches, groups=group_standings)
 
 
-def _interleave_schedules(schedules: list[list[tuple[str, str, str]]]) -> list[tuple[str, str, str]]:
-    """Round-robin merges several independent match lists (one per group) into a single combined
-    schedule - Group A's next match, then Group B's, then Group C's, ... and back around - so
-    groups progress together the way a real event runs multiple pens/arenas in parallel, rather
-    than running one group's entire schedule before starting the next. Only changes the combined
-    ordering; each group's own internal order (already rest-optimized) is preserved exactly, and
-    interleaving can only ever add more "other stuff" between a group's own consecutive matches,
-    never less - so no group's own rest gets worse by merging schedules this way."""
-    combined: list[tuple[str, str, str]] = []
+def _interleave_schedules(
+    schedules: list[list[tuple[str, str, str, int | None, int | None]]],
+) -> list[tuple[str, str, str, int | None, int | None]]:
+    """Round-robin merges several independent, already rest-annotated match lists (one per group)
+    into a single combined schedule for display - Group A's next match, then Group B's, then
+    Group C's, ... and back around - so groups progress together the way a real event runs
+    multiple pens/arenas in parallel, rather than running one group's entire schedule before
+    starting the next. Purely a display-order merge: the rest_a/rest_b figures already baked into
+    each match came from that group's own schedule alone and are left untouched here - a group's
+    real-world rest is only ever about its own matches, never another group's."""
+    combined: list[tuple[str, str, str, int | None, int | None]] = []
     for i in range(max((len(s) for s in schedules), default=0)):
         for schedule in schedules:
             if i < len(schedule):
@@ -223,7 +235,8 @@ def _progress_swiss(
             decided_so_far.append((a, b))  # counts toward rest even though it's this same round
         if undecided:
             ordered = matchmaking.optimize_match_order(undecided, decided_so_far)
-            return StageProgress(next_matches=ordered, standings=_swiss_standings(entrant_ids, wins, losses, points), is_complete=False)
+            annotated = matchmaking.annotate_rest(ordered, decided_so_far)
+            return StageProgress(next_matches=annotated, standings=_swiss_standings(entrant_ids, wins, losses, points), is_complete=False)
 
     return StageProgress(next_matches=[], standings=_swiss_standings(entrant_ids, wins, losses, points), is_complete=True)
 
@@ -267,9 +280,11 @@ def _progress_single_elimination(format_config: dict, entrant_ids: list[str], re
             if bronze_round is not None and (frozenset(bronze_round.pairs[0]), bronze_round.round_label) not in results_by_key:
                 a, b = bronze_round.pairs[0]
                 pending.append((a, b, bronze_round.round_label))
-            ordered = matchmaking.optimize_match_order(pending, _already_played(results_so_far))
+            history = _already_played(results_so_far)
+            ordered = matchmaking.optimize_match_order(pending, history)
+            annotated = matchmaking.annotate_rest(ordered, history)
             bracket = BracketView(rounds=bracket_rounds, bronze=bronze_match())
-            return StageProgress(next_matches=ordered, standings=standings, is_complete=False, bracket=bracket)
+            return StageProgress(next_matches=annotated, standings=standings, is_complete=False, bracket=bracket)
 
         if len(winners) == 1:
             # this round WAS the Final - champion determined. Still waiting on the bronze match?
@@ -277,7 +292,8 @@ def _progress_single_elimination(format_config: dict, entrant_ids: list[str], re
                 a, b = bronze_round.pairs[0]
                 if (frozenset({a, b}), bronze_round.round_label) not in results_by_key:
                     bracket = BracketView(rounds=bracket_rounds, bronze=bronze_match())
-                    return StageProgress(next_matches=[(a, b, bronze_round.round_label)], standings=standings, is_complete=False, bracket=bracket)
+                    annotated = matchmaking.annotate_rest([(a, b, bronze_round.round_label)], _already_played(results_so_far))
+                    return StageProgress(next_matches=annotated, standings=standings, is_complete=False, bracket=bracket)
             bracket = BracketView(rounds=bracket_rounds, bronze=bronze_match())
             return StageProgress(next_matches=[], standings=standings, is_complete=True, bracket=bracket)
 
@@ -313,9 +329,11 @@ def _progress_double_elimination(format_config: dict, entrant_ids: list[str], re
             winners_rounds.append(BracketRound(round_label=current.round_label, matches=round_matches))
 
         if not decided:
-            ordered = matchmaking.optimize_match_order(undecided, _already_played(results_so_far))
+            history = _already_played(results_so_far)
+            ordered = matchmaking.optimize_match_order(undecided, history)
+            annotated = matchmaking.annotate_rest(ordered, history)
             bracket = BracketView(rounds=winners_rounds, losers_rounds=losers_rounds, grand_final=grand_final)
-            return StageProgress(next_matches=ordered, standings=standings, is_complete=False, bracket=bracket)
+            return StageProgress(next_matches=annotated, standings=standings, is_complete=False, bracket=bracket)
         if current.round_label == "Grand Final":
             bracket = BracketView(rounds=winners_rounds, losers_rounds=losers_rounds, grand_final=grand_final)
             return StageProgress(next_matches=[], standings=standings, is_complete=True, bracket=bracket)

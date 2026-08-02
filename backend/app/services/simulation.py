@@ -70,6 +70,11 @@ class SimState:
     # which tied entrants advance is recorded here (str(stage_index) -> chosen entrant_ids) so
     # re-computation doesn't re-ask once resolved
     tie_break_choices: dict[str, list[str]] = field(default_factory=dict)
+    # the highest stage index whose completion the admin has explicitly clicked past (see
+    # SimulationView.stage_complete) - without this, a stage finishing (whether by the last manual
+    # pick or an auto-play call) would immediately compute and show the NEXT stage's advancement
+    # in the same render, so its own final standings would never actually get shown on their own
+    confirmed_through: int = -1
 
     def to_json(self) -> str:
         return json.dumps({
@@ -77,6 +82,7 @@ class SimState:
             "stage_index": self.stage_index,
             "results_by_stage": self.results_by_stage,
             "tie_break_choices": self.tie_break_choices,
+            "confirmed_through": self.confirmed_through,
         })
 
     @staticmethod
@@ -87,6 +93,7 @@ class SimState:
             stage_index=data.get("stage_index", 0),
             results_by_stage=data.get("results_by_stage", []),
             tie_break_choices=data.get("tie_break_choices", {}),
+            confirmed_through=data.get("confirmed_through", -1),
         )
 
     def results_for_stage(self, stage_index: int) -> list[MatchResult]:
@@ -110,6 +117,7 @@ class SimulationView:
     tie_break: TieBreakInfo | None  # set instead of progress when blocked on an advancement tie feeding this stage
     tie_break_key: str | None = None  # sim_state.tie_break_choices key that resolves `tie_break` - callers never need to know the per-format key scheme
     final_standings: StageProgress | None = None  # the last stage's completed StageProgress, so the "sequence finished" view can still show where everyone placed
+    stage_complete: StageProgress | None = None  # this (non-final) stage's own completed StageProgress, shown on its own until the admin clicks "Continue" - see SimState.confirmed_through
 
 
 def _distribute_evenly(total: int, buckets: int) -> list[int]:
@@ -123,9 +131,10 @@ def _distribute_evenly(total: int, buckets: int) -> list[int]:
 
 def build_simulation_view(sim_state: SimState, stages: list[Stage]) -> SimulationView:
     """Walks the stage sequence from the start, threading each stage's advancement into the
-    next, and stops at the first stage that still needs something from the admin: either match
-    results to decide, or a tied advancement cutoff to resolve. Recomputes everything from
-    sim_state's raw results every call - see module docstring."""
+    next, and stops at the first stage that still needs something from the admin: match results
+    to decide, a tied advancement cutoff to resolve, or (new) a just-finished stage whose own
+    final standings haven't been shown yet. Recomputes everything from sim_state's raw results
+    every call - see module docstring."""
     entrants = list(sim_state.entrant_ids)
     for i, stage in enumerate(stages):
         results = sim_state.results_for_stage(i)
@@ -138,6 +147,13 @@ def build_simulation_view(sim_state: SimState, stages: list[Stage]) -> Simulatio
 
         if i + 1 >= len(stages):
             return SimulationView(stage_index=i + 1, entrant_ids=None, progress=None, tie_break=None, final_standings=progress)
+
+        if i > sim_state.confirmed_through:
+            # this stage just finished (whether by the last manual pick or an auto-play call) -
+            # show its own final standings/bracket/groups on their own and wait for an explicit
+            # "Continue" before computing (and possibly asking a tie-break about) the next stage's
+            # advancement, so the admin always gets to see how a stage actually finished
+            return SimulationView(stage_index=i, entrant_ids=entrants, progress=None, tie_break=None, stage_complete=progress)
 
         next_stage = stages[i + 1]
         count = next_stage.advancement_count or len(entrants)
@@ -182,7 +198,7 @@ def auto_play_current_stage(sim_state: SimState, stages: list[Stage]) -> None:
     view = build_simulation_view(sim_state, stages)
     target_stage_index = view.stage_index
     while view.stage_index == target_stage_index and view.progress is not None and view.progress.next_matches:
-        for entrant_a, entrant_b, round_label in view.progress.next_matches:
+        for entrant_a, entrant_b, round_label, _rest_a, _rest_b in view.progress.next_matches:
             winner = random.choice([entrant_a, entrant_b])
             sim_state.record_result(view.stage_index, entrant_a, entrant_b, winner, round_label)
         view = build_simulation_view(sim_state, stages)

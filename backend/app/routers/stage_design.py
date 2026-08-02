@@ -160,7 +160,7 @@ async def advance_simulation(
     # input element instead of the URL) - real browser submission of the rendered HTML wasn't
     # affected (that always uses the action *attribute*, not the JS property), but it's a latent
     # footgun for any future client-side JS, so named around it instead.
-    sim_action: str = Form(...),  # "pick_winner" | "auto_play" | "resolve_tie" | "restart"
+    sim_action: str = Form(...),  # "pick_winner" | "auto_play" | "resolve_tie" | "continue" | "restart"
     entrant_a: str | None = Form(None),
     entrant_b: str | None = Form(None),
     round_label: str | None = Form(None),
@@ -193,6 +193,10 @@ async def advance_simulation(
         view = build_simulation_view(state, stages)
         if view.tie_break is not None:
             state.tie_break_choices[view.tie_break_key] = tie_break_choice
+    elif sim_action == "continue":
+        view = build_simulation_view(state, stages)
+        if view.stage_complete is not None:
+            state.confirmed_through = view.stage_index
 
     return _render_simulation(request, user, event, weight_class, stages, state, ctx)
 

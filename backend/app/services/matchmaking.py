@@ -130,6 +130,27 @@ def optimize_match_order(
     return list(matches)
 
 
+def annotate_rest(
+    schedule: list[tuple[str, str, str]],
+    already_played: list[tuple[str, str]] | None = None,
+) -> list[tuple[str, str, str, int | None, int | None]]:
+    """Extends each (entrant_a, entrant_b, round_label) match with how many OTHER matches will
+    have run since each entrant's previous fight by the time this one starts (None if it would be
+    their first fight in the visible history) - so the UI can show this rest count right next to
+    each pending match, the same thing optimize_match_order is already trying to maximize.
+    `already_played` is the same chronological history passed to optimize_match_order, so an
+    entrant's count is correct across that boundary too, not just within this list."""
+    last_played = _seed_last_played(already_played or [])
+    annotated: list[tuple[str, str, str, int | None, int | None]] = []
+    for position, (a, b, round_label) in enumerate(schedule):
+        rest_a = position - last_played[a] - 1 if a in last_played else None
+        rest_b = position - last_played[b] - 1 if b in last_played else None
+        annotated.append((a, b, round_label, rest_a, rest_b))
+        last_played[a] = position
+        last_played[b] = position
+    return annotated
+
+
 def assign_groups(
     entrant_ids: list[str],
     group_size: int,

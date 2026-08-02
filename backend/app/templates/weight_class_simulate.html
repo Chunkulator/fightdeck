@@ -56,14 +56,37 @@
 {% endif %}
 {% endmacro %}
 
+{% macro rest_label(rest) %}{% if rest is not none %}{{ rest }} match{{ "es" if rest != 1 }} since last fight{% else %}first match{% endif %}{% endmacro %}
+
+{% macro stage_results(progress) %}
+{% if progress.bracket %}
+{{ bracket_tree(progress.bracket) }}
+{% endif %}
+{% if progress.groups %}
+<div style="display:flex; flex-wrap:wrap; gap:1.5rem;">
+  {% for group in progress.groups %}
+  <div style="min-width:24rem; flex:1;">
+    <h4 style="margin-bottom:.4rem;">{{ group.group_label }}</h4>
+    {{ standings_table(group.standings) }}
+  </div>
+  {% endfor %}
+</div>
+{% else %}
+{{ standings_table(progress.standings) }}
+{% endif %}
+{% endmacro %}
+
 {% macro standings_table(rows) %}
-<table>
-  <thead><tr><th>Rank</th><th>Entrant</th><th style="text-align:center">W</th><th style="text-align:center">L</th><th style="text-align:center">Points</th></tr></thead>
+<table style="width:100%; table-layout:fixed;">
+  <colgroup>
+    <col style="width:4.5rem;"><col><col style="width:1.8rem;"><col style="width:1.8rem;"><col style="width:2.4rem;">
+  </colgroup>
+  <thead><tr><th>Rank</th><th>Entrant</th><th style="text-align:center">W</th><th style="text-align:center">L</th><th style="text-align:center">Pts</th></tr></thead>
   <tbody>
     {% for row in rows %}
     <tr>
       <td>{{ row.rank }}{% if row.tied_with %} <span class="muted">(tied)</span>{% endif %}</td>
-      <td>{{ row.entrant_id }}</td>
+      <td style="overflow-wrap:break-word;">{{ row.entrant_id }}</td>
       <td style="text-align:center">{{ row.wins }}</td>
       <td style="text-align:center">{{ row.losses }}</td>
       <td style="text-align:center">{{ row.points }}</td>
@@ -101,43 +124,27 @@
     <button type="submit" class="btn-success">Resolve tie</button>
   </form>
 </div>
+{% elif view.stage_complete %}
+{% set completed_stage = stages[view.stage_index] %}
+<div class="card">
+  <h3 style="margin-top:0">{{ completed_stage.name }} <span class="muted">· {{ completed_stage.format.replace('_',' ') }} · complete</span></h3>
+  {{ stage_results(view.stage_complete) }}
+  <form method="post" action="{{ action_url }}" style="margin-top:1rem;">
+    <input type="hidden" name="sim_state" value='{{ sim_state_json }}'>
+    <input type="hidden" name="sim_action" value="continue">
+    <button type="submit" class="btn-success">Continue to next stage</button>
+  </form>
+</div>
 {% elif view.progress %}
 {% set current_stage = stages[view.stage_index] %}
 <div class="card">
   <h3 style="margin-top:0">{{ current_stage.name }} <span class="muted">· {{ current_stage.format.replace('_',' ') }}</span></h3>
-  {% if view.progress.bracket %}
-  {{ bracket_tree(view.progress.bracket) }}
-  {% endif %}
-  {% if view.progress.groups %}
-  <div style="display:flex; flex-wrap:wrap; gap:1.5rem;">
-    {% for group in view.progress.groups %}
-    <div style="min-width:16rem; flex:1;">
-      <h4 style="margin-bottom:.4rem;">{{ group.group_label }}</h4>
-      {{ standings_table(group.standings) }}
-    </div>
-    {% endfor %}
-  </div>
-  {% else %}
-  <table>
-    <thead><tr><th>Entrant</th><th style="text-align:center">W</th><th style="text-align:center">L</th><th style="text-align:center">Points</th><th style="text-align:center">Rank</th></tr></thead>
-    <tbody>
-      {% for row in view.progress.standings %}
-      <tr>
-        <td>{{ row.entrant_id }}</td>
-        <td style="text-align:center">{{ row.wins }}</td>
-        <td style="text-align:center">{{ row.losses }}</td>
-        <td style="text-align:center">{{ row.points }}</td>
-        <td style="text-align:center">{{ row.rank }}{% if row.tied_with %} <span class="muted">(tied)</span>{% endif %}</td>
-      </tr>
-      {% endfor %}
-    </tbody>
-  </table>
-  {% endif %}
+  {{ stage_results(view.progress) }}
 </div>
 
 <div class="card">
   <h3 style="margin-top:0">Matches to decide</h3>
-  {% for a, b, round_label in view.progress.next_matches %}
+  {% for a, b, round_label, rest_a, rest_b in view.progress.next_matches %}
   <form method="post" action="{{ action_url }}" style="display:flex; align-items:center; gap:.75rem; padding:.5rem 0; border-bottom:1px solid var(--border);">
     <input type="hidden" name="sim_state" value='{{ sim_state_json }}'>
     <input type="hidden" name="sim_action" value="pick_winner">
@@ -145,9 +152,9 @@
     <input type="hidden" name="entrant_b" value="{{ b }}">
     <input type="hidden" name="round_label" value="{{ round_label }}">
     <span class="muted" style="width:9rem; font-size:.8rem;">{{ round_label }}</span>
-    <button type="submit" name="winner" value="{{ a }}" class="btn-success" style="flex:1;">{{ a }}</button>
+    <button type="submit" name="winner" value="{{ a }}" class="btn-success" style="flex:1;">{{ a }} <span style="font-weight:400; color:#fff;">({{ rest_label(rest_a) }})</span></button>
     <span class="muted">vs</span>
-    <button type="submit" name="winner" value="{{ b }}" class="btn-success" style="flex:1;">{{ b }}</button>
+    <button type="submit" name="winner" value="{{ b }}" class="btn-success" style="flex:1;">{{ b }} <span style="font-weight:400; color:#fff;">({{ rest_label(rest_b) }})</span></button>
   </form>
   {% endfor %}
   {% if not view.progress.next_matches %}<p class="muted">No matches pending.</p>{% endif %}
@@ -161,20 +168,8 @@
 <div class="card">
   <h3 style="margin-top:0">Simulation complete</h3>
   <p class="muted">All {{ stages|length }} stage(s) finished. Final standings from {{ stages[-1].name }}:</p>
-  {% if view.final_standings and view.final_standings.bracket %}
-  {{ bracket_tree(view.final_standings.bracket) }}
-  {% endif %}
-  {% if view.final_standings and view.final_standings.groups %}
-  <div style="display:flex; flex-wrap:wrap; gap:1.5rem;">
-    {% for group in view.final_standings.groups %}
-    <div style="min-width:16rem; flex:1;">
-      <h4 style="margin-bottom:.4rem;">{{ group.group_label }}</h4>
-      {{ standings_table(group.standings) }}
-    </div>
-    {% endfor %}
-  </div>
-  {% elif view.final_standings %}
-  {{ standings_table(view.final_standings.standings) }}
+  {% if view.final_standings %}
+  {{ stage_results(view.final_standings) }}
   {% endif %}
 </div>
 {% endif %}
