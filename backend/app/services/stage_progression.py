@@ -34,7 +34,6 @@ from app.services.standings import (
     _rank_by_points,
     compute_elimination_standings,
     compute_round_robin_standings,
-    derive_advancement,
 )
 
 
@@ -211,23 +210,29 @@ def _progress_group_playoff(
     three_way_results: list[ThreeWayMatchResult], source_groups: list[GroupStandings], own_advancement_count: int | None,
 ) -> StageProgress:
     """Schedules extra matches so the top N finishers in each of a preceding grouped_round_robin
-    stage's groups aren't tied, instead of asking the admin to break every tie by hand. For each
-    group, checks derive_advancement at this stage's own advancement_count (split across groups
-    the same way grouped_round_robin's own advancement into a next stage is - see
-    _distribute_evenly). A group that's already tie-free at that cutoff passes through unchanged.
+    stage's groups aren't tied, instead of asking the admin to break every tie by hand. N is split
+    across groups the same way grouped_round_robin's own advancement into a next stage is (see
+    _distribute_evenly).
 
-    A group that IS tied schedules either:
-    - a single 3-way match (format_config["allow_three_way_matches"], only when exactly 3
-      entrants are tied) - its winner is unambiguously ranked above the other two; if more than
-      one slot was actually being contested, the other two then play one more 2-way decider for
-      the remaining slot, otherwise they're left tied for a slot nobody needed anyway.
+    Every tied cluster (entrants sharing a rank) whose rank falls at or before a group's own N is
+    resolved - not just a cluster that straddles the cutoff (some qualify, some don't). Even when
+    an entire tied cluster will clearly all advance regardless of order (e.g. 3 tied at rank 1
+    with N=3), their relative order is still undetermined and worth a clean answer for seeding the
+    next stage - "the first N aren't tied" means fully ordered, not just "no ambiguity about who
+    advances." A group can have more than one such cluster (e.g. 2 tied for 1st AND 2 tied for
+    3rd) - each is resolved independently.
+
+    Each cluster gets either:
+    - a single 3-way match (format_config["allow_three_way_matches"], only when exactly 3 are
+      tied) - its winner is unambiguously ranked above the other two, who then always play one
+      more 2-way decider to fully order all three (not just when advancement itself was ambiguous).
     - otherwise a full mini round robin among every tied entrant (matchmaking.generate_round_robin),
       same as a normal round_robin stage.
-    Either way, once every scheduled match is decided the tied subset's own mini-standings get
-    spliced back into that group's real standings (_merge_playoff_standings) - if that still
-    leaves some of them tied (a mini round robin doesn't always fully separate 4+ tied entrants),
-    that's left as an ordinary tie for the *next* stage's own advancement logic to surface for
-    manual resolution, exactly like grouped_round_robin's tie-break already works."""
+    Once every scheduled match for a cluster is decided, its own mini-standings get spliced back
+    into that group's real standings (_merge_playoff_standings) - if that still leaves some of
+    them tied (a mini round robin doesn't always fully separate 4+ tied entrants), that's left as
+    an ordinary tie for the *next* stage's own advancement logic to surface for manual resolution,
+    exactly like grouped_round_robin's tie-break already works."""
     allow_three_way = bool(format_config.get("allow_three_way_matches"))
     count = own_advancement_count or len(entrant_ids)
     per_group_counts = _distribute_evenly(count, len(source_groups))
@@ -240,56 +245,67 @@ def _progress_group_playoff(
 
     for group, group_n in zip(source_groups, per_group_counts):
         label = group.group_label
-        advancement = derive_advancement(group.standings, group_n)
-        if not advancement.tie_break:
+        by_rank: dict[int, list[str]] = {}
+        for row in group.standings:
+            if row.tied_with:
+                by_rank.setdefault(row.rank, []).append(row.entrant_id)
+        # a cluster needs resolving if its rank falls within the top N - even one member being a
+        # qualifier means the whole cluster's order matters (either for who advances, or, if all
+        # of them clearly do, for how they're seeded into whatever comes next)
+        clusters = sorted((rank, ids) for rank, ids in by_rank.items() if rank <= group_n)
+
+        if not clusters:
             updated_groups.append(group)
             continue
 
-        tied = advancement.tie_break.tied_entrant_ids
-        playoff_results: list[MatchResult] = []
-        pending = False
+        updated_group = group
+        for cluster_rank, tied in clusters:
+            playoff_results: list[MatchResult] = []
+            pending = False
 
-        if allow_three_way and len(tied) == 3:
-            a, b, c = tied
-            round_label = f"{label} · 3-way tiebreak"
-            three_way_result = three_way_by_key.get((frozenset({a, b, c}), round_label))
-            if three_way_result is None:
-                three_way_matches.append((a, b, c, round_label))
-                pending = True
-            else:
-                winner = three_way_result.winner
-                loser_a, loser_b = [e for e in tied if e != winner]
-                # synthetic results just to reuse compute_round_robin_standings's scoring below -
-                # round_label collisions are harmless there, it never keys off round_label
-                playoff_results.append(MatchResult(winner, loser_a, winner, round_label))
-                playoff_results.append(MatchResult(winner, loser_b, winner, round_label))
-                if advancement.tie_break.slots_remaining > 1:
-                    decider_label = f"{label} · Playoff decider"
+            if allow_three_way and len(tied) == 3:
+                a, b, c = tied
+                round_label = f"{label} · 3-way tiebreak (rank {cluster_rank})"
+                three_way_result = three_way_by_key.get((frozenset({a, b, c}), round_label))
+                if three_way_result is None:
+                    three_way_matches.append((a, b, c, round_label))
+                    pending = True
+                else:
+                    winner = three_way_result.winner
+                    loser_a, loser_b = [e for e in tied if e != winner]
+                    # synthetic results just to reuse compute_round_robin_standings's scoring
+                    # below - round_label collisions are harmless there, it never keys off it
+                    playoff_results.append(MatchResult(winner, loser_a, winner, round_label))
+                    playoff_results.append(MatchResult(winner, loser_b, winner, round_label))
+                    # always played, even if both losers would advance anyway - a 3-way match only
+                    # ever names ONE winner, so the other two still need their own order settled
+                    decider_label = f"{label} · Playoff decider (rank {cluster_rank})"
                     decider_result = results_by_key.get((frozenset({loser_a, loser_b}), decider_label))
                     if decider_result is None:
                         next_matches.append((loser_a, loser_b, decider_label))
                         pending = True
                     else:
                         playoff_results.append(decider_result)
-        else:
-            for rnd in matchmaking.generate_round_robin(tied):
-                for a, b in rnd.pairs:
-                    if a is None or b is None:
-                        continue
-                    round_label = f"{label} · {rnd.round_label} (playoff)"
-                    result = results_by_key.get((frozenset({a, b}), round_label))
-                    if result is None:
-                        next_matches.append((a, b, round_label))
-                        pending = True
-                    else:
-                        playoff_results.append(result)
+            else:
+                for rnd in matchmaking.generate_round_robin(tied):
+                    for a, b in rnd.pairs:
+                        if a is None or b is None:
+                            continue
+                        round_label = f"{label} · {rnd.round_label} (playoff rank {cluster_rank})"
+                        result = results_by_key.get((frozenset({a, b}), round_label))
+                        if result is None:
+                            next_matches.append((a, b, round_label))
+                            pending = True
+                        else:
+                            playoff_results.append(result)
 
-        if pending:
-            updated_groups.append(group)
-            continue
+            if pending:
+                continue  # this cluster's rows stay as-is in updated_group until its matches are decided
 
-        tied_sub_standings = compute_round_robin_standings(tied, playoff_results, "simple_points")
-        updated_groups.append(_merge_playoff_standings(group, tied_sub_standings))
+            tied_sub_standings = compute_round_robin_standings(tied, playoff_results, "simple_points")
+            updated_group = _merge_playoff_standings(updated_group, tied_sub_standings)
+
+        updated_groups.append(updated_group)
 
     history = _already_played(results_so_far)
     ordered = matchmaking.optimize_match_order(next_matches, history)
