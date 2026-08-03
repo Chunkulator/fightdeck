@@ -72,6 +72,7 @@ class StageProgress:
     groups: list[GroupStandings] | None = None  # only set for grouped_round_robin/group_playoff
     bracket: BracketView | None = None  # only set for single_elimination/double_elimination
     three_way_matches: list[tuple[str, str, str, str]] | None = None  # (entrant_a, entrant_b, entrant_c, round_label) - group_playoff with allow_three_way_matches only
+    rumble_pending: list[str] | None = None  # rumble only - the entrant list, set until the stage is confirmed fought (no winner to pick)
 
 
 def _results_by_key(results_so_far: list[MatchResult]) -> dict[tuple[frozenset, str], MatchResult]:
@@ -417,10 +418,14 @@ def _progress_single_elimination(format_config: dict, entrant_ids: list[str], re
         ))
 
         if not decided:
-            pending = list(undecided)
+            # bronze match listed before the final it runs alongside - real events traditionally
+            # run 3rd place before the grand final, and optimize_match_order leaves this order
+            # alone anyway (the two never share an entrant, so there's no rest gain from swapping)
+            pending: list[tuple[str, str, str]] = []
             if bronze_round is not None and (frozenset(bronze_round.pairs[0]), bronze_round.round_label) not in results_by_key:
                 a, b = bronze_round.pairs[0]
                 pending.append((a, b, bronze_round.round_label))
+            pending += undecided
             history = _already_played(results_so_far)
             ordered = matchmaking.optimize_match_order(pending, history)
             annotated = matchmaking.annotate_rest(ordered, history)
@@ -485,11 +490,23 @@ def _progress_double_elimination(format_config: dict, entrant_ids: list[str], re
             return StageProgress(next_matches=[], standings=standings, is_complete=True, bracket=bracket)
 
 
+def _progress_rumble(entrant_ids: list[str], played: bool) -> StageProgress:
+    """A rumble is one all-in match, not a schedule - every current entrant fights at once, purely
+    for fun, with no winner recorded and so no ranking implied - unlike every other format here,
+    there's nothing to pick a winner of, just a single "this happened" confirmation before the
+    stage (typically the last, festival-style stage of an event) is done."""
+    if not played:
+        return StageProgress(next_matches=[], standings=[], is_complete=False, rumble_pending=list(entrant_ids))
+    rows = [StandingsRow(entrant_id=e, rank=1, tied_with=[o for o in entrant_ids if o != e]) for e in entrant_ids]
+    return StageProgress(next_matches=[], standings=rows, is_complete=True)
+
+
 def compute_stage_progress(
     stage_format: str, format_config: dict, entrant_ids: list[str], results_so_far: list[MatchResult],
     team_of: dict[str, str] | None = None, city_of: dict[str, str] | None = None,
     three_way_results: list[ThreeWayMatchResult] | None = None,
     source_groups: list[GroupStandings] | None = None, own_advancement_count: int | None = None,
+    rumble_played: bool = False,
 ) -> StageProgress:
     """The dispatcher. Always recomputes everything from the raw fact list (results_so_far) from
     scratch on every call, replaying the relevant matchmaking.py generator round-by-round rather
@@ -510,7 +527,9 @@ def compute_stage_progress(
     group_playoff never actually reduces the entrant count itself (see app.services.simulation's
     build_simulation_view), so its own field would just be a second place to keep in sync with
     whatever the real next stage needs; own_advancement_count here is that next stage's own
-    advancement_count, derived by the caller."""
+    advancement_count, derived by the caller.
+
+    rumble_played is rumble-only: whether its one all-in match has been confirmed as fought."""
     if stage_format == "round_robin":
         return _progress_round_robin(format_config, entrant_ids, results_so_far)
     if stage_format == "grouped_round_robin":
@@ -525,6 +544,8 @@ def compute_stage_progress(
         return _progress_single_elimination(format_config, entrant_ids, results_so_far)
     if stage_format == "double_elimination":
         return _progress_double_elimination(format_config, entrant_ids, results_so_far)
+    if stage_format == "rumble":
+        return _progress_rumble(entrant_ids, rumble_played)
     raise ValueError(f"unsupported stage format: {stage_format!r}")
 
 

@@ -3,3 +3,6 @@ __pycache__/
 # used by the app live in backend/app/static/demo_assets/. These are just the source dump.
 generated_robots/
 generated_logos/
+samtts_demo/venv/
+samtts_demo/output_original/
+samtts_demo/output_float/

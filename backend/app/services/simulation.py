@@ -78,6 +78,9 @@ class SimState:
     # group_playoff's 3-way tiebreak matches - kept in their own parallel list rather than mixed
     # into results_by_stage since they're a different shape (3 participants, not 2)
     three_way_results_by_stage: list[list[dict]] = field(default_factory=list)
+    # rumble stages a confirm-it-happened step has been clicked for - no winner, just a stage
+    # index marker (a rumble has no result to record, unlike every other format here)
+    rumble_played_stages: list[int] = field(default_factory=list)
 
     def to_json(self) -> str:
         return json.dumps({
@@ -87,6 +90,7 @@ class SimState:
             "tie_break_choices": self.tie_break_choices,
             "confirmed_through": self.confirmed_through,
             "three_way_results_by_stage": self.three_way_results_by_stage,
+            "rumble_played_stages": self.rumble_played_stages,
         })
 
     @staticmethod
@@ -99,6 +103,7 @@ class SimState:
             tie_break_choices=data.get("tie_break_choices", {}),
             confirmed_through=data.get("confirmed_through", -1),
             three_way_results_by_stage=data.get("three_way_results_by_stage", []),
+            rumble_played_stages=data.get("rumble_played_stages", []),
         )
 
     def results_for_stage(self, stage_index: int) -> list[MatchResult]:
@@ -127,6 +132,13 @@ class SimState:
         self.three_way_results_by_stage[stage_index].append(
             {"participants": list(participants), "winner": winner, "round_label": round_label}
         )
+
+    def is_rumble_played(self, stage_index: int) -> bool:
+        return stage_index in self.rumble_played_stages
+
+    def mark_rumble_played(self, stage_index: int) -> None:
+        if stage_index not in self.rumble_played_stages:
+            self.rumble_played_stages.append(stage_index)
 
 
 @dataclass
@@ -161,15 +173,22 @@ def build_simulation_view(sim_state: SimState, stages: list[Stage]) -> Simulatio
             target_n = stages[i + 1].advancement_count if i + 1 < len(stages) else None
         else:
             target_n = stage.advancement_count
+        # a rumble is open to every robot at the competition, not just whoever's left in the
+        # stage chain by this point (it isn't something later stages advance from, or something
+        # earlier stages narrow down into - see the design note next to "rumble" in
+        # weight_class_design.html) - so it always draws from the FULL original entrant field
+        # rather than the threaded `entrants` every other format here uses.
+        stage_entrants = list(sim_state.entrant_ids) if stage.format == "rumble" else entrants
         progress = compute_stage_progress(
-            stage.format, stage.format_config, entrants, results,
+            stage.format, stage.format_config, stage_entrants, results,
             team_of=SYNTHETIC_TEAM_OF, city_of=SYNTHETIC_CITY_OF,
             three_way_results=sim_state.three_way_results_for_stage(i),
             source_groups=source_groups if stage.format == "group_playoff" else None,
             own_advancement_count=target_n,
+            rumble_played=sim_state.is_rumble_played(i),
         )
         if not progress.is_complete:
-            return SimulationView(stage_index=i, entrant_ids=entrants, progress=progress, tie_break=None)
+            return SimulationView(stage_index=i, entrant_ids=stage_entrants, progress=progress, tie_break=None)
 
         if i + 1 >= len(stages):
             return SimulationView(stage_index=i + 1, entrant_ids=None, progress=None, tie_break=None, final_standings=progress)
@@ -179,7 +198,7 @@ def build_simulation_view(sim_state: SimState, stages: list[Stage]) -> Simulatio
             # show its own final standings/bracket/groups on their own and wait for an explicit
             # "Continue" before computing (and possibly asking a tie-break about) the next stage's
             # advancement, so the admin always gets to see how a stage actually finished
-            return SimulationView(stage_index=i, entrant_ids=entrants, progress=None, tie_break=None, stage_complete=progress)
+            return SimulationView(stage_index=i, entrant_ids=stage_entrants, progress=None, tie_break=None, stage_complete=progress)
 
         next_stage = stages[i + 1]
         count = next_stage.advancement_count or len(entrants)
@@ -209,6 +228,12 @@ def build_simulation_view(sim_state: SimState, stages: list[Stage]) -> Simulatio
             if advancement.tie_break and not chosen:
                 return SimulationView(stage_index=i, entrant_ids=entrants, progress=None, tie_break=advancement.tie_break, tie_break_key=key)
             entrants = advancement.ranked_entrant_ids + (chosen or [])
+        elif stage.format == "rumble":
+            # no winner, nothing eliminated - whoever was already in the running before the
+            # rumble carries forward unchanged (rare in practice, since a rumble is meant to be
+            # the last, festival-style stage of an event rather than something later stages
+            # advance from - but nothing here assumes it must be last)
+            source_groups = None
         else:
             # elimination-stage advancement is always just "the stage's outright winner(s)" -
             # unambiguous by construction, no tie-break possible (see the plan's rationale)
@@ -229,13 +254,13 @@ def auto_play_current_stage(sim_state: SimState, stages: list[Stage]) -> None:
     tie blocking advancement into it) - without checking that the stage index hasn't moved on,
     this would just keep going and auto-play every remaining stage in one call instead of only
     the one the admin actually clicked "auto-play" for. Also plays any pending 3-way matches
-    (group_playoff only) - a stage isn't done just because next_matches is empty if it's still
-    waiting on those."""
+    (group_playoff only) and confirms a pending rumble - a stage isn't done just because
+    next_matches is empty if it's still waiting on either of those."""
     view = build_simulation_view(sim_state, stages)
     target_stage_index = view.stage_index
 
     def _has_pending(v):
-        return v.progress is not None and (v.progress.next_matches or v.progress.three_way_matches)
+        return v.progress is not None and (v.progress.next_matches or v.progress.three_way_matches or v.progress.rumble_pending)
 
     while view.stage_index == target_stage_index and _has_pending(view):
         for entrant_a, entrant_b, round_label, _rest_a, _rest_b in view.progress.next_matches:
@@ -244,4 +269,6 @@ def auto_play_current_stage(sim_state: SimState, stages: list[Stage]) -> None:
         for entrant_a, entrant_b, entrant_c, round_label in view.progress.three_way_matches or []:
             winner = random.choice([entrant_a, entrant_b, entrant_c])
             sim_state.record_three_way_result(view.stage_index, (entrant_a, entrant_b, entrant_c), winner, round_label)
+        if view.progress.rumble_pending:
+            sim_state.mark_rumble_played(view.stage_index)
         view = build_simulation_view(sim_state, stages)

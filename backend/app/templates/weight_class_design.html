@@ -14,7 +14,10 @@
   tied, instead of asking you to break the tie by hand - it passes every entrant through unchanged,
   so it automatically uses whatever the *next* real stage's own "Advances in" needs (no number to
   set on the group playoff stage itself). "Allow 3-way matches" breaks an exact 3-way tie with one
-  3-robot match instead of a mini round robin.
+  3-robot match instead of a mini round robin. A rumble is a single all-in match open to every
+  robot at the competition, not just whoever's still in by that point - there's no winner and no
+  ranking, just a "this happened" confirmation - typically added as a festival-style stage at the
+  very end of an event.
 </p>
 
 {% macro stage_row(stage) %}
@@ -23,7 +26,7 @@
   <div style="display:flex; gap:.75rem; flex-wrap:wrap; align-items:flex-end;">
     <label style="flex:1; min-width:10rem;">
       <span class="muted" style="display:block; font-size:.85rem; margin-bottom:.25rem;">Stage name</span>
-      <input type="text" name="stage_name" value="{{ stage.name if stage else '' }}" placeholder="e.g. Round Robin" style="width:100%;">
+      <input type="text" name="stage_name" autocomplete="off" value="{{ stage.name if stage else '' }}" placeholder="e.g. Round Robin" style="width:100%;">
     </label>
     <label>
       <span class="muted" style="display:block; font-size:.85rem; margin-bottom:.25rem;">Format</span>
@@ -34,6 +37,7 @@
         <option value="swiss" {{ 'selected' if stage and stage.format == 'swiss' }}>Swiss</option>
         <option value="single_elimination" {{ 'selected' if stage and stage.format == 'single_elimination' }}>Single elimination</option>
         <option value="double_elimination" {{ 'selected' if stage and stage.format == 'double_elimination' }}>Double elimination</option>
+        <option value="rumble" {{ 'selected' if stage and stage.format == 'rumble' }}>Rumble</option>
       </select>
     </label>
     <label>
@@ -42,11 +46,10 @@
         {% for rs in rulesets %}<option value="{{ rs.id }}" {{ 'selected' if stage and stage.ruleset_id == rs.id }}>{{ rs.name }}</option>{% endfor %}
       </select>
     </label>
-    <label class="advances-in-wrap" style="display:{{ 'none' if stage and stage.format == 'group_playoff' else 'inline-block' }};">
+    <label class="advances-in-wrap" style="display:{{ 'none' if stage and stage.format in ('group_playoff', 'rumble') else 'inline-block' }};">
       <span class="muted" style="display:block; font-size:.85rem; margin-bottom:.25rem;">Advances in</span>
-      <input type="number" name="stage_advancement_count" min="1" value="{{ stage.advancement_count if stage and stage.advancement_count else '' }}" placeholder="all" style="width:5rem;" oninput="recalcMatchCounts()">
+      <input type="number" name="stage_advancement_count" autocomplete="off" min="1" value="{{ stage.advancement_count if stage and stage.advancement_count else '' }}" placeholder="all" style="width:5rem;" oninput="recalcMatchCounts()">
     </label>
-    <span class="muted advances-in-note" style="display:{{ 'inline' if stage and stage.format == 'group_playoff' else 'none' }}; font-size:.85rem;">Uses the next stage's own "Advances in"</span>
     <label class="bronze-match-wrap" style="display:{{ 'flex' if stage and stage.format == 'single_elimination' else 'none' }}; align-items:center; gap:.5rem; cursor:pointer;">
       <input type="checkbox" class="bronze-match-checkbox" onchange="syncFormatConfig(this.closest('.stage-row')); recalcMatchCounts()" {{ 'checked' if stage and stage.format_config.get('bronze_match') }}>
       3rd/4th playoff
@@ -129,7 +132,6 @@ function updateFormatExtras(select) {
   const threeWayWrap = row.querySelector(".three-way-wrap");
   const threeWayCheckbox = row.querySelector(".three-way-checkbox");
   const advancesInWrap = row.querySelector(".advances-in-wrap");
-  const advancesInNote = row.querySelector(".advances-in-note");
 
   bronzeWrap.style.display = select.value === "single_elimination" ? "flex" : "none";
   if (select.value !== "single_elimination") bronzeCheckbox.checked = false;
@@ -138,12 +140,12 @@ function updateFormatExtras(select) {
   threeWayWrap.style.display = select.value === "group_playoff" ? "flex" : "none";
   if (select.value !== "group_playoff") threeWayCheckbox.checked = false;
   // group_playoff has no meaningful "Advances in" of its own - it always uses whatever the
-  // next real stage needs (see app.services.simulation.build_simulation_view), so hide the
-  // field entirely rather than let a stale/forgotten value there look load-bearing
-  const isGroupPlayoff = select.value === "group_playoff";
-  advancesInWrap.style.display = isGroupPlayoff ? "none" : "inline-block";
-  advancesInNote.style.display = isGroupPlayoff ? "inline" : "none";
-  if (isGroupPlayoff) row.querySelector("[name=stage_advancement_count]").value = "";
+  // next real stage needs (see app.services.simulation.build_simulation_view). rumble is
+  // typically a terminal stage nothing advances from. Either way, hide the field entirely
+  // rather than let a stale/forgotten value there look load-bearing.
+  const hideAdvancesIn = select.value === "group_playoff" || select.value === "rumble";
+  advancesInWrap.style.display = hideAdvancesIn ? "none" : "inline-block";
+  if (hideAdvancesIn) row.querySelector("[name=stage_advancement_count]").value = "";
 
   syncFormatConfig(row);
   recalcMatchCounts();
@@ -204,6 +206,9 @@ function matchCountForStage(row, entrantCount) {
   }
   if (format === "double_elimination") {
     return entrantCount < 2 ? 0 : (2 * entrantCount - 2);
+  }
+  if (format === "rumble") {
+    return entrantCount >= 1 ? 1 : 0;
   }
   return 0;
 }
