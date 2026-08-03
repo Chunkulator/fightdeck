@@ -150,12 +150,23 @@ def build_simulation_view(sim_state: SimState, stages: list[Stage]) -> Simulatio
     source_groups: list[GroupStandings] | None = None  # set when the previous stage was grouped_round_robin/group_playoff, consumed by a following group_playoff stage
     for i, stage in enumerate(stages):
         results = sim_state.results_for_stage(i)
+        if stage.format == "group_playoff":
+            # group_playoff never has its own meaningful "Advances in" - it passes every entrant
+            # through unchanged, so the N it resolves ties for is whatever the REAL next stage
+            # actually needs. Deriving this automatically (rather than making the admin duplicate
+            # the same number on both stages) avoids exactly the footgun that caused ties beyond
+            # the real cutoff (e.g. rank 4 when only the top 2 matter) to get "resolved" anyway -
+            # a blank/forgotten field on the group_playoff stage itself used to silently fall back
+            # to "everyone", not the next stage's actual target.
+            target_n = stages[i + 1].advancement_count if i + 1 < len(stages) else None
+        else:
+            target_n = stage.advancement_count
         progress = compute_stage_progress(
             stage.format, stage.format_config, entrants, results,
             team_of=SYNTHETIC_TEAM_OF, city_of=SYNTHETIC_CITY_OF,
             three_way_results=sim_state.three_way_results_for_stage(i),
             source_groups=source_groups if stage.format == "group_playoff" else None,
-            own_advancement_count=stage.advancement_count,
+            own_advancement_count=target_n,
         )
         if not progress.is_complete:
             return SimulationView(stage_index=i, entrant_ids=entrants, progress=progress, tie_break=None)

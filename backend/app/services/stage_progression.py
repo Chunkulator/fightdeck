@@ -210,9 +210,9 @@ def _progress_group_playoff(
     three_way_results: list[ThreeWayMatchResult], source_groups: list[GroupStandings], own_advancement_count: int | None,
 ) -> StageProgress:
     """Schedules extra matches so the top N finishers in each of a preceding grouped_round_robin
-    stage's groups aren't tied, instead of asking the admin to break every tie by hand. N is split
-    across groups the same way grouped_round_robin's own advancement into a next stage is (see
-    _distribute_evenly).
+    stage's groups aren't tied, instead of asking the admin to break every tie by hand. N (passed
+    in as own_advancement_count - see compute_stage_progress) is split across groups the same way
+    grouped_round_robin's own advancement into a next stage is (see _distribute_evenly).
 
     Every tied cluster (entrants sharing a rank) whose rank falls at or before a group's own N is
     resolved - not just a cluster that straddles the cutoff (some qualify, some don't). Even when
@@ -505,9 +505,12 @@ def compute_stage_progress(
 
     three_way_results/source_groups/own_advancement_count are group_playoff-only: that format
     needs its own decided 3-way matches, the *previous* (grouped_round_robin) stage's finished
-    groups to know who's tied, and its own advancement_count (an ordinary Stage column every
-    format has, but only group_playoff needs it *before* the stage completes) to know how many
-    per group must end up tie-free."""
+    groups to know who's tied, and a target N to know how many per group must end up tie-free.
+    That N is NOT read from the group_playoff Stage's own advancement_count column - a
+    group_playoff never actually reduces the entrant count itself (see app.services.simulation's
+    build_simulation_view), so its own field would just be a second place to keep in sync with
+    whatever the real next stage needs; own_advancement_count here is that next stage's own
+    advancement_count, derived by the caller."""
     if stage_format == "round_robin":
         return _progress_round_robin(format_config, entrant_ids, results_so_far)
     if stage_format == "grouped_round_robin":
