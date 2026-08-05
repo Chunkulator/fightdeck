@@ -283,21 +283,41 @@ def generate_next_swiss_round(
 
 @dataclass
 class DoubleEliminationState:
-    """Simplified double-elimination tracker: a winners bracket and a losers bracket.
-    Losers of the winners bracket drop into the losers bracket; losers bracket losers are
-    eliminated. Grand final is winners-bracket-winner vs losers-bracket-winner."""
+    """Double-elimination tracker: the winners bracket plays out to a single champion first (a
+    plain single_elimination bracket, its dropouts simply queuing up rather than being scheduled
+    yet), then the accumulated losers run their own single-elim-shaped bracket, and finally the
+    two brackets' champions meet in the Grand Final. If the losers-bracket champion (who already
+    has one loss) wins that match, both finalists now have exactly one loss, so a single "Grand
+    Final Reset" decider is played - see advance_after_grand_final. This is a simplified router
+    (winners-bracket and losers-bracket rounds run fully sequentially rather than interleaved, and
+    it does not mirror official major/minor-round seeding for non-power-of-2 counts) - good enough
+    to run a real double-elim event, refine later."""
 
-    winners_queue: list[str] = field(default_factory=list)
     losers_queue: list[str] = field(default_factory=list)
     winners_round: int = 1
-    losers_round: int = 1
-    grand_final_ready: bool = False
+    losers_round: int = 0
+    winners_champion: str | None = None  # set once the winners bracket is down to one entrant
+    losers_champion: str | None = None  # set once the losers bracket is down to one entrant
 
 
 def start_double_elimination(entrant_ids: list[str]) -> tuple[PairingRound, DoubleEliminationState]:
     first = generate_single_elimination_round1(entrant_ids)
-    state = DoubleEliminationState(winners_queue=[], losers_queue=[])
-    return first, state
+    return first, DoubleEliminationState()
+
+
+def _pair_losers_queue(queue: list[str]) -> list[tuple[str, str | None]]:
+    """Pairs up a losers-bracket queue positionally, same seeding shape as
+    generate_single_elimination_round1 - an odd-sized queue (the common case: the winners bracket
+    hands the losers bracket N-1 people total, which is odd whenever N is even) gets one bye
+    (None opponent, auto-win - see _decide_round/_winner_of, which already treat a None side as an
+    unconditional bye for any round, not just Round 1) instead of the previous plain zip(), which
+    silently truncated to pairs and dropped whichever entrant landed last in the queue - often the
+    winners-bracket runner-up, the very person a real double-elim bracket cares most about
+    tracking correctly."""
+    padded = list(queue)
+    if len(padded) % 2 == 1:
+        padded.append(None)
+    return list(zip(padded[::2], padded[1::2]))
 
 
 def advance_double_elimination(
@@ -306,15 +326,15 @@ def advance_double_elimination(
     losers_from_last_round: list[str],
     from_losers_bracket: bool,
 ) -> tuple[PairingRound | None, DoubleEliminationState]:
-    """Given the outcome of the last round played, compute the next round's pairing.
-    This is a simplified router (does not perfectly mirror official seeding rules for
-    non-power-of-2 counts) - good enough to run a real double-elim event, refine later."""
-    state.losers_queue.extend(losers_from_last_round)
-
+    """Given the outcome of the last round played, compute the next round's pairing: continue
+    whichever bracket just played, or - once both brackets are down to a single champion - the
+    Grand Final. Returns (None, state) only in the degenerate case where there's no Grand Final to
+    play at all (a 0- or 1-entrant field)."""
     if not from_losers_bracket:
-        # a winners-bracket round just finished
-        if len(winners_from_last_round) <= 1 and not state.losers_queue and state.grand_final_ready:
-            return None, state  # everything resolved
+        # a winners-bracket round just finished - its losers simply join the queue; they aren't
+        # paired into a losers-bracket round until the winners bracket itself is fully done (see
+        # the class docstring's "simplified" note)
+        state.losers_queue.extend(losers_from_last_round)
         if len(winners_from_last_round) > 1:
             state.winners_round += 1
             return (
@@ -324,30 +344,39 @@ def advance_double_elimination(
                 ),
                 state,
             )
-        # winners bracket down to a single champion - feed losers bracket, set up grand final later
-        state.grand_final_ready = True
-        if len(state.losers_queue) > 1:
-            pairs = list(zip(state.losers_queue[::2], state.losers_queue[1::2]))
-            state.losers_queue = []
-            state.losers_round += 1
-            return (
-                PairingRound(round_label=f"Losers Bracket Round {state.losers_round}", pairs=pairs),
-                state,
-            )
-        if len(state.losers_queue) == 1:
-            return (
-                PairingRound(round_label="Grand Final", pairs=[(winners_from_last_round[0], state.losers_queue[0])]),
-                state,
-            )
-        return None, state
+        state.winners_champion = winners_from_last_round[0] if winners_from_last_round else None
     else:
-        # a losers-bracket round just finished
-        state.losers_queue = [w for w in winners_from_last_round]
-        if len(state.losers_queue) > 1:
-            state.losers_round += 1
-            pairs = list(zip(state.losers_queue[::2], state.losers_queue[1::2]))
-            return (
-                PairingRound(round_label=f"Losers Bracket Round {state.losers_round}", pairs=pairs),
-                state,
-            )
+        # a losers-bracket round just finished - only ITS winners (byes included) continue;
+        # anyone it eliminated is out for good, same as a normal single-elim loss
+        state.losers_queue = list(winners_from_last_round)
+
+    if len(state.losers_queue) > 1:
+        state.losers_round += 1
+        return (
+            PairingRound(
+                round_label=f"Losers Bracket Round {state.losers_round}",
+                pairs=_pair_losers_queue(state.losers_queue),
+            ),
+            state,
+        )
+    if state.losers_queue:
+        state.losers_champion = state.losers_queue[0]
+
+    if state.winners_champion is None or state.losers_champion is None:
+        # degenerate field (<=1 real entrant reached the losers bracket at all, e.g. a 1- or
+        # 2-entrant stage) - whichever champion exists, if any, has nobody left to play
         return None, state
+    return (
+        PairingRound(round_label="Grand Final", pairs=[(state.winners_champion, state.losers_champion)]),
+        state,
+    )
+
+
+def advance_after_grand_final(state: DoubleEliminationState, grand_final_winner: str) -> PairingRound | None:
+    """Called once the Grand Final's result is known. The winners-bracket finalist enters undefeated,
+    so their win ends the tournament outright. The losers-bracket finalist enters with one loss
+    already, so if THEY win, both finalists now have exactly one loss each - a single reset match
+    decides the tournament instead of awarding it on a one-game upset."""
+    if grand_final_winner == state.losers_champion:
+        return PairingRound(round_label="Grand Final Reset", pairs=[(state.winners_champion, state.losers_champion)])
+    return None

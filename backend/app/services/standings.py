@@ -100,7 +100,13 @@ def compute_elimination_standings(entrant_ids: list[str], results: list[MatchRes
     single_elimination only, gated by format_config["bronze_match"]): if a "3rd Place Match"
     result is present, it overrides what would otherwise be a tied 3rd/4th group with a
     definitive 3rd and 4th. Its own win/loss still counts normally; it's excluded only from the
-    *elimination-round* grouping so it can't be mistaken for another ordinary round."""
+    *elimination-round* grouping so it can't be mistaken for another ordinary round.
+
+    single_elimination only - double_elimination's "a second loss is what actually eliminates you"
+    rule (a first loss just drops you into the losers bracket) is different enough from this
+    function's "any loss eliminates you" assumption that reusing it would misrank anyone who
+    reaches the Grand Final by way of the losers bracket - see compute_double_elimination_standings
+    instead."""
     rows = {entrant_id: StandingsRow(entrant_id=entrant_id) for entrant_id in entrant_ids}
     round_order: list[str] = []
     eliminated_in_round: dict[str, int] = {}
@@ -147,6 +153,64 @@ def compute_elimination_standings(entrant_ids: list[str], results: list[MatchRes
         if fourth in rows:
             rows[fourth].rank = 4
             rows[fourth].tied_with = []
+
+    return sorted(rows.values(), key=lambda r: (r.rank, r.entrant_id))
+
+
+def compute_double_elimination_standings(entrant_ids: list[str], results: list[MatchResult]) -> list[StandingsRow]:
+    """Same later-round-eliminated-ranks-higher shape as compute_elimination_standings, but for
+    double_elimination's own elimination rule: a SECOND loss is what actually eliminates someone
+    - their first just drops them from the winners bracket into the losers bracket, very much
+    still alive (see matchmaking.advance_double_elimination). Reusing compute_elimination_standings
+    (whose "never_lost = champion" logic assumes a single loss is fatal) would misrank anyone who
+    reaches the Grand Final by way of the losers bracket: they'd already have one loss on the books
+    despite still being fully in contention.
+
+    Concretely: whoever is still short of a second loss once there's nothing left to play is the
+    champion - either with zero losses (the winners-bracket finalist won the Grand Final outright)
+    or exactly one (the losers-bracket finalist won that Grand Final, forcing - and then winning -
+    a Grand Final Reset, see matchmaking.advance_after_grand_final). Everyone else groups by the
+    round their second loss landed in, same later-is-better ordering and tied-rank sharing as
+    compute_elimination_standings for anyone eliminated in the same round as each other. Byes never
+    produce a MatchResult (see that dataclass's own docstring), so they're a no-op here exactly
+    like they are for compute_elimination_standings."""
+    rows = {entrant_id: StandingsRow(entrant_id=entrant_id) for entrant_id in entrant_ids}
+    round_order: list[str] = []
+    eliminated_in_round: dict[str, int] = {}
+    losses: dict[str, int] = {entrant_id: 0 for entrant_id in entrant_ids}
+
+    for result in results:
+        if result.round_label not in round_order:
+            round_order.append(result.round_label)
+        if result.winner not in rows:
+            continue
+        rows[result.winner].wins += 1
+        loser = result.entrant_b if result.winner == result.entrant_a else result.entrant_a
+        if loser in rows:
+            rows[loser].losses += 1
+            losses[loser] += 1
+            if losses[loser] >= 2:
+                eliminated_in_round[loser] = round_order.index(result.round_label)
+
+    still_alive = [entrant_id for entrant_id in entrant_ids if entrant_id not in eliminated_in_round]
+    groups: dict[int, list[str]] = {}
+    for entrant_id, round_index in eliminated_in_round.items():
+        groups.setdefault(round_index, []).append(entrant_id)
+    # still_alive (the eventual champion, once the stage is actually complete) first, then
+    # later-eliminated-round groups before earlier ones - identical shape to
+    # compute_elimination_standings, see that function for why
+    ordered_groups = [still_alive] + [groups[i] for i in sorted(groups.keys(), reverse=True)]
+
+    rank = 1
+    for group in ordered_groups:
+        if not group:
+            continue
+        for entrant_id in group:
+            rows[entrant_id].rank = rank
+        if len(group) > 1:
+            for entrant_id in group:
+                rows[entrant_id].tied_with = [e for e in group if e != entrant_id]
+        rank += len(group)
 
     return sorted(rows.values(), key=lambda r: (r.rank, r.entrant_id))
 
