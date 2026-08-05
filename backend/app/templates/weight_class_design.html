@@ -39,21 +39,20 @@
   align-items: end;
   gap: .75rem;
   flex-wrap: wrap;
-  /* Overrides the row's own end-alignment (see .stage-row-grid) for this column specifically: a
-     lone checkbox (e.g. Playoffs, whose only extra is "Allow 3-way matches") is much shorter than
-     the label+input columns beside it, so bottom-aligning it like those would pin it to the very
-     bottom of the row instead of centering it in the available height. Columns whose content is
-     already as tall as the row (Entrants, Matches per entrant, Rounds) fill that height either
-     way, so this has no effect on them. */
-  align-self: center;
 }
 .stage-checkbox-label {
   display: flex; align-items: center; gap: .5rem; cursor: pointer; font-size: .95rem;
-  /* Same reasoning one level down: when a checkbox sits beside a taller label+input field within
-     this row (e.g. Entrants + "3rd/4th playoff" on a single-elimination stage), center it against
-     that field's full height instead of the container's default end-alignment sitting it flush
-     with the input's own bottom edge. */
-  align-self: center;
+  /* A checkbox+text line is naturally shorter than a label-above/input-below field like Entrants,
+     so plain end-alignment (matching every other column) sits its own bottom edge flush with the
+     input's bottom edge - correct for the FIELD, but the checkbox line itself then reads as
+     bottom-heavy rather than centered against the input box. Centering it against the whole
+     field's height (label + gap + input) overcorrects the other way, landing it up near the
+     label text instead. Giving the label the same vertical padding/border an <input> gets (see
+     style.css's shared `input, select` rule) inflates its own box to (about) the same height as
+     the input beside it, so the same end-alignment now lands both boxes' centers on each other
+     directly, instead of needing a separate alignment rule to approximate it. */
+  padding: .4rem 0;
+  border: 1px solid transparent;
 }
 .stage-number-field { display: flex; flex-direction: column; gap: .25rem; }
 .stage-col-actions { display: flex; gap: .35rem; }
