@@ -54,7 +54,6 @@
   padding: .4rem 0;
   border: 1px solid transparent;
 }
-.stage-number-field { display: flex; flex-direction: column; gap: .25rem; }
 .stage-col-actions { display: flex; gap: .35rem; }
 @media (max-width: 800px) {
   /* Below this width there's no room left for 4 real columns + actions - fall back to the
@@ -104,13 +103,13 @@
         <input type="checkbox" class="bronze-match-checkbox" onchange="syncFormatConfig(this.closest('.stage-row')); recalcMatchCounts()" {{ 'checked' if stage and stage.format_config.get('bronze_match') }}>
         3rd/4th playoff
       </label>
-      <label class="matches-per-entrant-wrap stage-number-field" style="display:{{ 'flex' if stage and stage.format == 'grouped_round_robin' else 'none' }};">
+      <label class="matches-per-entrant-wrap" style="display:{{ 'inline-block' if stage and stage.format == 'grouped_round_robin' else 'none' }};">
         <span class="stage-field-label muted">Matches per entrant</span>
         <input type="number" class="matches-per-entrant-input" min="1" style="width:5rem;"
                value="{{ stage.format_config.get('matches_per_entrant', 3) if stage and stage.format == 'grouped_round_robin' else 3 }}"
                oninput="syncFormatConfig(this.closest('.stage-row')); recalcMatchCounts()">
       </label>
-      <label class="swiss-rounds-wrap stage-number-field" style="display:{{ 'flex' if stage and stage.format == 'swiss' else 'none' }};">
+      <label class="swiss-rounds-wrap" style="display:{{ 'inline-block' if stage and stage.format == 'swiss' else 'none' }};">
         <span class="stage-field-label muted">Rounds</span>
         <input type="number" class="swiss-rounds-input" min="1" style="width:5rem;"
                value="{{ stage.format_config.get('rounds', 5) if stage and stage.format == 'swiss' else 5 }}"
@@ -219,8 +218,8 @@ function updateFormatExtras(select) {
 
   bronzeWrap.style.display = select.value === "single_elimination" ? "flex" : "none";
   if (select.value !== "single_elimination") bronzeCheckbox.checked = false;
-  matchesWrap.style.display = select.value === "grouped_round_robin" ? "flex" : "none";
-  roundsWrap.style.display = select.value === "swiss" ? "flex" : "none";
+  matchesWrap.style.display = select.value === "grouped_round_robin" ? "inline-block" : "none";
+  roundsWrap.style.display = select.value === "swiss" ? "inline-block" : "none";
   threeWayWrap.style.display = select.value === "group_playoff" ? "flex" : "none";
   if (select.value !== "group_playoff") threeWayCheckbox.checked = false;
   // group_playoff has no meaningful "Entrants" of its own - it always uses whatever the
