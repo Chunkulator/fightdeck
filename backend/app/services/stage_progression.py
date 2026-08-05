@@ -738,35 +738,74 @@ def _progress_single_elimination(format_config: dict, entrant_ids: list[str], re
 
 
 def _progress_double_elimination(format_config: dict, entrant_ids: list[str], results_so_far: list[MatchResult]) -> StageProgress:
+    """Drives matchmaking.{start,advance}_double_elimination one step at a time. A step can carry
+    a losers-bracket round and a winners-bracket round together (see DoubleEliminationStep) - both
+    get shown and can be played in the same pass rather than forcing the whole winners bracket to
+    finish before any losers-bracket match is scheduled. Pending matches are listed losers-round-
+    first, then winners-round, so a step that has both surfaces "run the losers bracket, then the
+    winners bracket" in that order; nothing here blocks the admin from actually deciding them in
+    either order (optimize_match_order may reorder for rest anyway, same as every other format)."""
     results_by_key = _results_by_key(results_so_far)
     standings = compute_elimination_standings(entrant_ids, results_so_far)
-    current, state = matchmaking.start_double_elimination(entrant_ids)
+    step, state = matchmaking.start_double_elimination(entrant_ids)
     winners_rounds: list[BracketRound] = []
     losers_rounds: list[BracketRound] = []
     grand_final: BracketMatch | None = None
 
     while True:
-        decided, winners, losers, undecided = _decide_round(current.pairs, current.round_label, results_by_key)
-        round_matches = [BracketMatch(a, b, _winner_of(a, b, current.round_label, results_by_key)) for a, b in current.pairs]
-        if current.round_label == "Grand Final":
-            grand_final = round_matches[0] if round_matches else None
-        elif "Losers Bracket" in current.round_label:
-            losers_rounds.append(BracketRound(round_label=current.round_label, matches=round_matches))
-        else:
-            winners_rounds.append(BracketRound(round_label=current.round_label, matches=round_matches))
+        pending: list[tuple[str, str, str]] = []
+        all_decided = True
+        winners_round_result: tuple[list[str], list[str]] | None = None
+        losers_round_result: list[str] | None = None
 
-        if not decided:
+        if step.losers_round is not None:
+            label = step.losers_round.round_label
+            decided, winners, _losers, undecided = _decide_round(step.losers_round.pairs, label, results_by_key)
+            matches = [
+                BracketMatch(a, b, _winner_of(a, b, label, results_by_key), bye=(a is None or b is None))
+                for a, b in step.losers_round.pairs
+            ]
+            losers_rounds.append(BracketRound(round_label=label, matches=matches))
+            pending.extend(undecided)
+            if decided:
+                losers_round_result = winners  # survivors only - this round's losers are simply out
+            else:
+                all_decided = False
+
+        if step.winners_round is not None:
+            label = step.winners_round.round_label
+            decided, winners, losers, undecided = _decide_round(step.winners_round.pairs, label, results_by_key)
+            matches = [
+                BracketMatch(a, b, _winner_of(a, b, label, results_by_key), bye=(a is None or b is None))
+                for a, b in step.winners_round.pairs
+            ]
+            winners_rounds.append(BracketRound(round_label=label, matches=matches))
+            pending.extend(undecided)
+            if decided:
+                winners_round_result = (winners, losers)
+            else:
+                all_decided = False
+
+        if step.grand_final is not None:
+            a, b = step.grand_final.pairs[0]
+            grand_final = BracketMatch(a, b, _winner_of(a, b, "Grand Final", results_by_key))
+            if grand_final.winner is None:
+                pending.append((a, b, "Grand Final"))
+                all_decided = False
+
+        if not all_decided:
             history = _already_played(results_so_far)
-            ordered = matchmaking.optimize_match_order(undecided, history)
+            ordered = matchmaking.optimize_match_order(pending, history)
             annotated = matchmaking.annotate_rest(ordered, history)
             bracket = BracketView(rounds=winners_rounds, losers_rounds=losers_rounds, grand_final=grand_final)
             return StageProgress(next_matches=annotated, standings=standings, is_complete=False, bracket=bracket)
-        if current.round_label == "Grand Final":
+
+        if step.grand_final is not None:
             bracket = BracketView(rounds=winners_rounds, losers_rounds=losers_rounds, grand_final=grand_final)
             return StageProgress(next_matches=[], standings=standings, is_complete=True, bracket=bracket)
-        from_losers_bracket = "Losers Bracket" in current.round_label
-        current, state = matchmaking.advance_double_elimination(state, winners, losers, from_losers_bracket)
-        if current is None:
+
+        step, state = matchmaking.advance_double_elimination(state, winners_round_result, losers_round_result)
+        if step is None:
             bracket = BracketView(rounds=winners_rounds, losers_rounds=losers_rounds, grand_final=grand_final)
             return StageProgress(next_matches=[], standings=standings, is_complete=True, bracket=bracket)
 
