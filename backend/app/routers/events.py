@@ -17,6 +17,7 @@ from sqlalchemy.orm import selectinload
 
 from app.core.auth import get_current_user, get_league_capabilities, require_user
 from app.core.database import get_db
+from app.core.ids import generate_unique_short_id
 from app.core.storage import InvalidImageUpload, delete_image_upload, save_image_upload
 from app.core.templating import templates
 from app.models import (
@@ -264,7 +265,9 @@ async def scrutineering(request: Request, event_id: str, user: User = Depends(re
             )
             weighin = weighin_result.scalar_one_or_none()
             if weighin is None:
-                weighin = RobotEventWeighIn(robot_id=robot.id, weight_class_id=wc.id, status="pending")
+                weighin = RobotEventWeighIn(
+                    id=await generate_unique_short_id(db, RobotEventWeighIn), robot_id=robot.id, weight_class_id=wc.id, status="pending"
+                )
                 db.add(weighin)
                 await db.flush()
 
@@ -277,7 +280,10 @@ async def scrutineering(request: Request, event_id: str, user: User = Depends(re
                 )
                 status_row = st_result.scalar_one_or_none()
                 if status_row is None:
-                    status_row = RobotEventInspectionStatus(robot_id=robot.id, item_id=item.id, status="not_checked")
+                    status_row = RobotEventInspectionStatus(
+                        id=await generate_unique_short_id(db, RobotEventInspectionStatus),
+                        robot_id=robot.id, item_id=item.id, status="not_checked",
+                    )
                     db.add(status_row)
                     await db.flush()
                 item_cells.append(status_row)

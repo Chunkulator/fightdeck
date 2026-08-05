@@ -228,36 +228,6 @@ def generate_single_elimination_round1(entrant_ids: list[str]) -> PairingRound:
     return PairingRound(round_label="Round of {}".format(bracket_size), pairs=pairs)
 
 
-def advance_single_elimination(prev_round_winners: list[str], round_number: int) -> PairingRound | None:
-    """Pair up winners from the previous round. None when only one winner remains (stage done)."""
-    if len(prev_round_winners) <= 1:
-        return None
-    pairs = []
-    winners = list(prev_round_winners)
-    for i in range(0, len(winners), 2):
-        a = winners[i]
-        b = winners[i + 1] if i + 1 < len(winners) else None
-        pairs.append((a, b))
-    size = len(winners)
-    label = "Final" if size == 2 else ("Semi Final" if size == 4 else f"Round of {size}")
-    return PairingRound(round_label=label, pairs=pairs)
-
-
-def generate_bronze_match(semifinal_losers: list[str]) -> PairingRound | None:
-    """3rd-place playoff for a single_elimination stage with format_config["bronze_match"] set -
-    whoever lost the semifinal round plays for 3rd/4th, alongside (not gating) the Final. The
-    caller is responsible for spotting the semifinal->final boundary (prev_round_winners dropping
-    to 2, see advance_single_elimination) and passing that same round's losers here - this
-    function doesn't track bracket state itself. Not used for double_elimination: that format's
-    bracket structure already yields an unambiguous 3rd/4th (loser of the losers-bracket final /
-    semifinal) without needing an extra match. Returns None if fewer than 2 real (non-bye)
-    semifinalists were actually eliminated - nothing meaningful to play."""
-    losers = [entrant_id for entrant_id in semifinal_losers if entrant_id is not None]
-    if len(losers) != 2:
-        return None
-    return PairingRound(round_label="3rd Place Match", pairs=[(losers[0], losers[1])])
-
-
 def generate_next_swiss_round(
     entrant_ids: list[str],
     points: dict[str, int],

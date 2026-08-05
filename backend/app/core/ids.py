@@ -1,5 +1,5 @@
-"""Collision-safe short ID generation for League/Event/Team - see app.models.models.short_id
-for why these three get short IDs instead of UUIDs (nicer in a URL people actually share)."""
+"""Collision-safe short ID generation for every model - see app.models.models.short_id for why
+everything uses a 6-char short ID instead of a UUID (nicer in a URL people actually share)."""
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 

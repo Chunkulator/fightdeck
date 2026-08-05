@@ -41,6 +41,7 @@ from datetime import datetime
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.ids import generate_unique_short_id
 from app.models import Match, MatchEvent, MatchParticipant, Stage, WeightClass
 from app.services.ws_hub import hub
 
@@ -174,7 +175,8 @@ async def log_event(
     user_id: str | None = None,
 ) -> MatchEvent:
     ev = MatchEvent(
-        match_id=match.id, event_type=event_type, robot_id=robot_id, data=data or {}, created_by=user_id
+        id=await generate_unique_short_id(db, MatchEvent),
+        match_id=match.id, event_type=event_type, robot_id=robot_id, data=data or {}, created_by=user_id,
     )
     db.add(ev)
     await db.flush()

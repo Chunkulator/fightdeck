@@ -63,6 +63,22 @@ DEMO_RULESET_CONFIG = {
     ],
 }
 
+# The demo weight class's Rumble stage (see _seed_referee_fixture's 4-stage default design) runs
+# under its own ruleset rather than DEMO_RULESET_CONFIG: 5 minutes total (phases sum to 300s, per
+# ruleset_config_form.html's "total match length is the sum of every phase's duration"), pit drop
+# at the 4-minute mark, no release/pin timer (0 disables it), and no KO/DKO end conditions - a
+# rumble is an open-call free-for-all, not a 1v1 knockout decision.
+DEMO_RUMBLE_RULESET_CONFIG = {
+    "release_timer_seconds": 0,
+    "end_conditions": ["forfeit", "tap_out", "referees_decision"],
+    "referees_decision_mode": "informal",
+    "crowd_vote_authoritative": False,
+    "phases": [
+        {"name": "Pit closed", "duration_seconds": 240, "obstacles": {"screws": True, "pit": False}},
+        {"name": "Pit Open", "duration_seconds": 60, "obstacles": {"screws": True, "pit": True}},
+    ],
+}
+
 # The full 20-robot roster shared across every demo kind - one session's LeagueStaff row grants
 # referee, scrutineer, and eo capabilities together (see docs/ARCHITECTURE.md #16) rather than
 # splitting into separate per-role demo kinds. Every entrant is seeded as a
@@ -150,12 +166,13 @@ async def _create_referee_session(db: AsyncSession, owner_user_id: str | None) -
     there's no real one to use."""
     demo_user_id = None
     if owner_user_id is None:
-        demo_user = User(display_name="Demo Referee", persona_note=DEMO_USER_PERSONA_NOTE)
+        demo_user = User(id=await generate_unique_short_id(db, User), display_name="Demo Referee", persona_note=DEMO_USER_PERSONA_NOTE)
         db.add(demo_user)
         await db.flush()
         demo_user_id = demo_user.id
 
     session = DemoSession(
+        id=await generate_unique_short_id(db, DemoSession),
         kind="referee",
         owner_user_id=owner_user_id,
         demo_user_id=demo_user_id,
@@ -229,6 +246,7 @@ async def _seed_referee_fixture(db: AsyncSession, session: DemoSession, acting_u
     # get_league_capabilities), a demo visitor should have full access right away, not a
     # not-yet-accepted offer that silently drops "eo" from their effective capabilities.
     db.add(LeagueStaff(
+        id=await generate_unique_short_id(db, LeagueStaff),
         league_id=league.id, user_id=acting_user_id, capabilities=["referee", "scrutineer", "eo"],
         eo_accepted_at=datetime.utcnow(),
     ))
@@ -249,14 +267,15 @@ async def _seed_referee_fixture(db: AsyncSession, session: DemoSession, acting_u
 
     # Two pens sharing one arena and one match clock (see docs/ARCHITECTURE.md #18) - lets the
     # referee demo exercise the partition-switch buttons without needing a second arena.
-    partition_a = ArenaPartition(arena_id=arena.id, name="Partition 1", position=0)
-    partition_b = ArenaPartition(arena_id=arena.id, name="Partition 2", position=1)
+    partition_a = ArenaPartition(id=await generate_unique_short_id(db, ArenaPartition), arena_id=arena.id, name="Partition 1", position=0)
+    partition_b = ArenaPartition(id=await generate_unique_short_id(db, ArenaPartition), arena_id=arena.id, name="Partition 2", position=1)
     db.add(partition_a)
     db.add(partition_b)
     await db.flush()
     partition_slots = [partition_a.id, partition_b.id]
 
     weight_class = WeightClass(
+        id=await generate_unique_short_id(db, WeightClass),
         event_id=event.id,
         name="Antweight",
         base_max_weight_g=150,
@@ -274,23 +293,71 @@ async def _seed_referee_fixture(db: AsyncSession, session: DemoSession, acting_u
     ]:
         db.add(
             InspectionItemDefinition(
-                weight_class_id=weight_class.id, key=key, label=label, requires_measurement=needs_measure, max_value=max_value
+                id=await generate_unique_short_id(db, InspectionItemDefinition),
+                weight_class_id=weight_class.id, key=key, label=label, requires_measurement=needs_measure, max_value=max_value,
             )
         )
 
-    ruleset = Ruleset(league_id=league.id, name="Demo Ruleset", config=DEMO_RULESET_CONFIG)
+    ruleset = Ruleset(id=await generate_unique_short_id(db, Ruleset), league_id=league.id, name="Demo Ruleset", config=DEMO_RULESET_CONFIG)
     db.add(ruleset)
+    rumble_ruleset = Ruleset(
+        id=await generate_unique_short_id(db, Ruleset), league_id=league.id, name="Demo Rumble Ruleset", config=DEMO_RUMBLE_RULESET_CONFIG
+    )
+    db.add(rumble_ruleset)
     await db.flush()
 
+    # Default competition design for the demo weight class: a full 4-stage sequence (group stage
+    # -> playoffs -> single-elim finals -> closing rumble) so the Competition design/Simulate
+    # pages have a realistic multi-stage example to show, not just a single bare stage. The real
+    # scheduled Match rows built below (referee-console demo) all still attach to `stage` (the
+    # first stage) - stage.format/name are design-only metadata nothing else in the app reads
+    # (see app.routers.stage_design), so this doesn't affect how those matches actually run.
     stage = Stage(
+        id=await generate_unique_short_id(db, Stage),
         weight_class_id=weight_class.id,
         ruleset_id=ruleset.id,
-        name="Demo Bracket",
-        format="single_elimination",
-        format_config={},
+        name="Group Stage",
+        format="grouped_round_robin",
+        format_config={"matches_per_entrant": 4},
         participants_per_match=2,
     )
     db.add(stage)
+    await db.flush()
+    playoffs_stage = Stage(
+        id=await generate_unique_short_id(db, Stage),
+        weight_class_id=weight_class.id,
+        ruleset_id=ruleset.id,
+        name="Playoffs",
+        format="group_playoff",
+        format_config={"allow_three_way_matches": True},
+        participants_per_match=2,
+        source_stage_id=stage.id,
+    )
+    db.add(playoffs_stage)
+    await db.flush()
+    finals_stage = Stage(
+        id=await generate_unique_short_id(db, Stage),
+        weight_class_id=weight_class.id,
+        ruleset_id=ruleset.id,
+        name="Finals",
+        format="single_elimination",
+        format_config={"bronze_match": True},
+        participants_per_match=2,
+        source_stage_id=playoffs_stage.id,
+        advancement_count=8,
+    )
+    db.add(finals_stage)
+    await db.flush()
+    rumble_stage = Stage(
+        id=await generate_unique_short_id(db, Stage),
+        weight_class_id=weight_class.id,
+        ruleset_id=rumble_ruleset.id,
+        name="Rumble",
+        format="rumble",
+        format_config={},
+        source_stage_id=finals_stage.id,
+    )
+    db.add(rumble_stage)
     await db.flush()
 
     # Weigh-in threshold matches events.py's own _weight_threshold_g formula exactly (same
@@ -307,6 +374,7 @@ async def _seed_referee_fixture(db: AsyncSession, session: DemoSession, acting_u
         db.add(team)
         await db.flush()
         robot = Robot(
+            id=await generate_unique_short_id(db, Robot),
             team_id=team.id, name=robot_data["robot_name"], weight_class_label="Antweight",
             locomotion_type=robot_data["locomotion"], description=robot_data["description"],
             photo_url=f"/static/demo_assets/robots/{_slugify(robot_data['robot_name'])}.png",
@@ -314,10 +382,13 @@ async def _seed_referee_fixture(db: AsyncSession, session: DemoSession, acting_u
         db.add(robot)
         await db.flush()
         all_robot_ids.append(robot.id)
-        db.add(Entry(robot_id=robot.id, weight_class_id=weight_class.id, status="confirmed"))
+        db.add(Entry(
+            id=await generate_unique_short_id(db, Entry), robot_id=robot.id, weight_class_id=weight_class.id, status="confirmed"
+        ))
         threshold = weight_class.base_max_weight_g * weight_multiplier[robot_data["locomotion"]]
         db.add(
             RobotEventWeighIn(
+                id=await generate_unique_short_id(db, RobotEventWeighIn),
                 robot_id=robot.id, weight_class_id=weight_class.id,
                 measured_weight_g=robot_data["weight_g"],
                 status="compliant" if robot_data["weight_g"] <= threshold else "overweight",
@@ -357,7 +428,10 @@ async def _seed_referee_fixture(db: AsyncSession, session: DemoSession, acting_u
         if robot_id in still_ineligible_robot_ids:
             continue
         for item in items:
-            db.add(RobotEventInspectionStatus(robot_id=robot_id, item_id=item.id, status="passed", checked_at=datetime.utcnow()))
+            db.add(RobotEventInspectionStatus(
+                id=await generate_unique_short_id(db, RobotEventInspectionStatus),
+                robot_id=robot_id, item_id=item.id, status="passed", checked_at=datetime.utcnow(),
+            ))
 
     # A couple of eligible robots' captains just haven't gotten around to marking ready yet
     # either - distinct from the still-ineligible ones above, so the Load In tile shows both
@@ -366,6 +440,7 @@ async def _seed_referee_fixture(db: AsyncSession, session: DemoSession, acting_u
 
     for position, (robot_group, match_type) in enumerate(match_groups):
         match = Match(
+            id=await generate_unique_short_id(db, Match),
             stage_id=stage.id, arena_id=arena.id, queue_position=position, match_type=match_type,
             partition_id=partition_slots[position] if position < len(partition_slots) else None,
             round_label="Round 1", state="scheduled", ruleset_snapshot=DEMO_RULESET_CONFIG,
@@ -381,7 +456,9 @@ async def _seed_referee_fixture(db: AsyncSession, session: DemoSession, acting_u
         for slot, robot_id in enumerate(robot_group):
             not_ready = robot_id in still_ineligible_robot_ids or robot_id in not_yet_ready_robot_ids
             readiness = "unknown" if not_ready else "ready_to_load"
-            db.add(MatchParticipant(match_id=match.id, robot_id=robot_id, slot=slot, readiness=readiness))
+            db.add(MatchParticipant(
+                id=await generate_unique_short_id(db, MatchParticipant), match_id=match.id, robot_id=robot_id, slot=slot, readiness=readiness
+            ))
     await db.flush()
 
 

@@ -8,6 +8,7 @@ from sqlalchemy.orm import selectinload
 
 from app.core.auth import require_user
 from app.core.database import get_db
+from app.core.ids import generate_unique_short_id
 from app.core.storage import InvalidImageUpload, delete_image_upload, save_image_upload
 from app.core.templating import templates
 from app.models import Entry, Robot, Team, TeamMember, User, WeightClass
@@ -69,7 +70,10 @@ async def add_robot(
     db: AsyncSession = Depends(get_db),
 ):
     db.add(
-        Robot(team_id=team_id, name=name, weight_class_label=weight_class_label, locomotion_type=locomotion_type, description=description)
+        Robot(
+            id=await generate_unique_short_id(db, Robot), team_id=team_id, name=name, weight_class_label=weight_class_label,
+            locomotion_type=locomotion_type, description=description,
+        )
     )
     await db.commit()
     return RedirectResponse(url=f"/team/{team_id}", status_code=303)
@@ -124,7 +128,7 @@ async def enter_event(
     team_id: str, robot_id: str, weight_class_id: str = Form(...), user: User = Depends(require_user), db: AsyncSession = Depends(get_db)
 ):
     try:
-        db.add(Entry(robot_id=robot_id, weight_class_id=weight_class_id, status="waitlisted"))
+        db.add(Entry(id=await generate_unique_short_id(db, Entry), robot_id=robot_id, weight_class_id=weight_class_id, status="waitlisted"))
         await db.commit()
     except IntegrityError:
         await db.rollback()  # already entered - fine, no-op

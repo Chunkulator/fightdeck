@@ -12,8 +12,9 @@ import random
 from dataclasses import dataclass, field
 
 from app.models import Stage
+from app.services.matchmaking import _next_power_of_two
 from app.services.stage_progression import StageProgress, _distribute_evenly, compute_stage_progress
-from app.services.standings import GroupStandings, MatchResult, ThreeWayMatchResult, TieBreakInfo, derive_advancement
+from app.services.standings import GroupStandings, MatchResult, StandingsRow, ThreeWayMatchResult, TieBreakInfo, derive_advancement
 
 # Fixed flavor list so a simulation run has readable names instead of "Entrant 1".."Entrant 20" -
 # never persisted, never touches Team/Robot/Entry.
@@ -81,6 +82,13 @@ class SimState:
     # rumble stages a confirm-it-happened step has been clicked for - no winner, just a stage
     # index marker (a rumble has no result to record, unlike every other format here)
     rumble_played_stages: list[int] = field(default_factory=list)
+    # mirrors confirmed_through, one step later: the highest stage index whose grouped_round_robin/
+    # group_playoff QUALIFIERS list (see SimulationView.qualifiers_pending) has been explicitly
+    # clicked past. Kept separate from confirmed_through because a group cutoff often lands on a
+    # tie - resolving that tie already recomputes straight through to the next stage's own
+    # progress in the same call, so without its own gate here the qualifiers list would never
+    # actually get shown whenever a tie needed resolving (the common case, not an edge case).
+    qualifiers_confirmed_through: int = -1
 
     def to_json(self) -> str:
         return json.dumps({
@@ -91,6 +99,7 @@ class SimState:
             "confirmed_through": self.confirmed_through,
             "three_way_results_by_stage": self.three_way_results_by_stage,
             "rumble_played_stages": self.rumble_played_stages,
+            "qualifiers_confirmed_through": self.qualifiers_confirmed_through,
         })
 
     @staticmethod
@@ -104,6 +113,7 @@ class SimState:
             confirmed_through=data.get("confirmed_through", -1),
             three_way_results_by_stage=data.get("three_way_results_by_stage", []),
             rumble_played_stages=data.get("rumble_played_stages", []),
+            qualifiers_confirmed_through=data.get("qualifiers_confirmed_through", -1),
         )
 
     def results_for_stage(self, stage_index: int) -> list[MatchResult]:
@@ -142,6 +152,114 @@ class SimState:
 
 
 @dataclass
+class Qualifier:
+    """One entrant advancing out of a grouped_round_robin/group_playoff stage, with the group
+    they qualified from attached - standings.StandingsRow itself has no notion of "group" (a
+    group only exists as a stage-level grouping, not a property of the entrant), so this pairs
+    the two only where the UI needs to show which group a qualifier came from."""
+
+    row: StandingsRow
+    group_label: str
+
+
+def _count_first_round_collisions(seeds: list["Qualifier | None"]) -> int:
+    """How many of the next stage's first-round pairs (seed i vs seed bracket_size-1-i, per
+    matchmaking.generate_single_elimination_round1) would put two qualifiers from the same source
+    group against each other. A bye slot (None) never collides with anything."""
+    bracket_size = len(seeds)
+    return sum(
+        1
+        for i in range(bracket_size // 2)
+        if seeds[i] is not None
+        and seeds[bracket_size - 1 - i] is not None
+        and seeds[i].group_label == seeds[bracket_size - 1 - i].group_label
+    )
+
+
+def _avoid_same_group_first_round(qualifiers: list["Qualifier"]) -> list["Qualifier"]:
+    """Greedy local-swap pass over the seed order _seed_group_qualifiers just produced: seed i
+    meets seed bracket_size-1-i in the very first round of the next single_elimination stage, so
+    two qualifiers who already share a group getting drawn against each other immediately isn't a
+    useful re-run of a match their own group already settled. Only ever swaps entrants tied on
+    identical (points, wins) - swapping across different pointscores would corrupt the ranking
+    itself, so this can only reorder within the "no correct answer anyway" band the sort already
+    left ambiguous.
+
+    Repeatedly looks for any single swap, within one tie block, that strictly reduces the total
+    collision count, and applies it - since each accepted swap strictly lowers a count bounded
+    below by zero, this always terminates. Not always solvable (e.g. one group supplies more than
+    half of a tied block): whatever collisions remain once no improving swap exists are simply
+    unavoidable, and are left in place rather than churning forever chasing zero."""
+    n = len(qualifiers)
+    bracket_size = _next_power_of_two(n)
+    seeds: list[Qualifier | None] = list(qualifiers) + [None] * (bracket_size - n)
+
+    while _count_first_round_collisions(seeds) > 0:
+        best = _count_first_round_collisions(seeds)
+        improved = False
+        for i in range(bracket_size // 2):
+            a, b = seeds[i], seeds[bracket_size - 1 - i]
+            if a is None or b is None or a.group_label != b.group_label:
+                continue
+            for side in (i, bracket_size - 1 - i):
+                own = seeds[side]
+                candidates = [
+                    j
+                    for j, other in enumerate(seeds)
+                    if j != side and other is not None and (other.row.points, other.row.wins) == (own.row.points, own.row.wins)
+                ]
+                for j in candidates:
+                    seeds[side], seeds[j] = seeds[j], seeds[side]
+                    after = _count_first_round_collisions(seeds)
+                    if after < best:
+                        improved = True
+                        break
+                    seeds[side], seeds[j] = seeds[j], seeds[side]  # no improvement - revert
+                if improved:
+                    break
+            if improved:
+                break
+        if not improved:
+            break  # remaining collisions are unavoidable given the tie structure
+
+    return [q for q in seeds if q is not None]
+
+
+def _seed_group_qualifiers(
+    groups: list[GroupStandings], count: int, tie_break_choices: dict[str, list[str]], key_prefix: str
+) -> tuple[list[Qualifier] | None, TieBreakInfo | None, str | None]:
+    """Pulls each group's own top `group_count` finishers (per _distribute_evenly), then re-ranks
+    ALL of them together by overall pointscore (points, then wins, then entrant_id - the same
+    tiebreak order _rank_by_points already uses within one group) rather than leaving them in
+    group-then-rank order. This is what makes the *next* stage's seeding correct: a following
+    single_elimination stage always pairs its Round 1 positionally (seed 1 vs seed N, seed 2 vs
+    seed N-1, ...) via matchmaking.generate_single_elimination_round1 - that pairing is only
+    actually "seed 1 vs seed 8" if the entrant list handed to it is genuinely ordered by overall
+    seed, not by "Group A's picks, then Group B's picks, ...".
+
+    Returns (None, tie_break, tie_break_key) if any group's own cutoff is still tied and
+    unresolved - the caller decides what to do (block advancement, or just skip showing a
+    preview) rather than this function guessing which case it's being used for."""
+    per_group_counts = _distribute_evenly(count, len(groups))
+    qualifiers: list[Qualifier] = []
+    for group, group_count in zip(groups, per_group_counts):
+        key = f"{key_prefix}:{group.group_label}"
+        chosen = tie_break_choices.get(key)
+        advancement = derive_advancement(group.standings, group_count)
+        if advancement.tie_break and not chosen:
+            advancement.tie_break.group_label = group.group_label
+            return None, advancement.tie_break, key
+        rows_by_id = {row.entrant_id: row for row in group.standings}
+        qualifiers += [
+            Qualifier(row=rows_by_id[entrant_id], group_label=group.group_label)
+            for entrant_id in advancement.ranked_entrant_ids + (chosen or [])
+        ]
+    qualifiers.sort(key=lambda q: (-q.row.points, -q.row.wins, q.row.entrant_id))
+    qualifiers = _avoid_same_group_first_round(qualifiers)
+    return qualifiers, None, None
+
+
+@dataclass
 class SimulationView:
     stage_index: int  # the stage currently needing attention, or len(stages) if the whole sequence is done
     entrant_ids: list[str] | None  # that stage's entrant field - None once the whole sequence is done
@@ -150,6 +268,7 @@ class SimulationView:
     tie_break_key: str | None = None  # sim_state.tie_break_choices key that resolves `tie_break` - callers never need to know the per-format key scheme
     final_standings: StageProgress | None = None  # the last stage's completed StageProgress, so the "sequence finished" view can still show where everyone placed
     stage_complete: StageProgress | None = None  # this (non-final) stage's own completed StageProgress, shown on its own until the admin clicks "Continue" - see SimState.confirmed_through
+    qualifiers_pending: list[Qualifier] | None = None  # grouped_round_robin/group_playoff only: who's advancing into the next stage, re-ranked by OVERALL pointscore across every group (not group-then-rank order) and locally reordered within pointscore ties to avoid a same-group first-round pairing (see _avoid_same_group_first_round) - its own confirmation step after stage_complete and any tie-break, shown until the admin clicks its own "Continue" - see SimState.qualifiers_confirmed_through
 
 
 def build_simulation_view(sim_state: SimState, stages: list[Stage]) -> SimulationView:
@@ -173,14 +292,8 @@ def build_simulation_view(sim_state: SimState, stages: list[Stage]) -> Simulatio
             target_n = stages[i + 1].advancement_count if i + 1 < len(stages) else None
         else:
             target_n = stage.advancement_count
-        # a rumble is open to every robot at the competition, not just whoever's left in the
-        # stage chain by this point (it isn't something later stages advance from, or something
-        # earlier stages narrow down into - see the design note next to "rumble" in
-        # weight_class_design.html) - so it always draws from the FULL original entrant field
-        # rather than the threaded `entrants` every other format here uses.
-        stage_entrants = list(sim_state.entrant_ids) if stage.format == "rumble" else entrants
         progress = compute_stage_progress(
-            stage.format, stage.format_config, stage_entrants, results,
+            stage.format, stage.format_config, entrants, results,
             team_of=SYNTHETIC_TEAM_OF, city_of=SYNTHETIC_CITY_OF,
             three_way_results=sim_state.three_way_results_for_stage(i),
             source_groups=source_groups if stage.format == "group_playoff" else None,
@@ -188,20 +301,21 @@ def build_simulation_view(sim_state: SimState, stages: list[Stage]) -> Simulatio
             rumble_played=sim_state.is_rumble_played(i),
         )
         if not progress.is_complete:
-            return SimulationView(stage_index=i, entrant_ids=stage_entrants, progress=progress, tie_break=None)
+            return SimulationView(stage_index=i, entrant_ids=entrants, progress=progress, tie_break=None)
 
         if i + 1 >= len(stages):
             return SimulationView(stage_index=i + 1, entrant_ids=None, progress=None, tie_break=None, final_standings=progress)
+
+        next_stage = stages[i + 1]
+        count = next_stage.advancement_count or len(entrants)
 
         if i > sim_state.confirmed_through:
             # this stage just finished (whether by the last manual pick or an auto-play call) -
             # show its own final standings/bracket/groups on their own and wait for an explicit
             # "Continue" before computing (and possibly asking a tie-break about) the next stage's
             # advancement, so the admin always gets to see how a stage actually finished
-            return SimulationView(stage_index=i, entrant_ids=stage_entrants, progress=None, tie_break=None, stage_complete=progress)
+            return SimulationView(stage_index=i, entrant_ids=entrants, progress=None, tie_break=None, stage_complete=progress)
 
-        next_stage = stages[i + 1]
-        count = next_stage.advancement_count or len(entrants)
         if next_stage.format == "group_playoff":
             # group_playoff needs the WHOLE field plus this stage's own finished groups to know
             # who's tied - it does its own advancement-cutoff/tie-break work internally, so this
@@ -209,17 +323,19 @@ def build_simulation_view(sim_state: SimState, stages: list[Stage]) -> Simulatio
             source_groups = progress.groups
         elif stage.format in ("grouped_round_robin", "group_playoff"):
             source_groups = None
-            per_group_counts = _distribute_evenly(count, len(progress.groups))
-            advanced: list[str] = []
-            for group, group_count in zip(progress.groups, per_group_counts):
-                key = f"{i}:{group.group_label}"
-                chosen = sim_state.tie_break_choices.get(key)
-                advancement = derive_advancement(group.standings, group_count)
-                if advancement.tie_break and not chosen:
-                    advancement.tie_break.group_label = group.group_label
-                    return SimulationView(stage_index=i, entrant_ids=entrants, progress=None, tie_break=advancement.tie_break, tie_break_key=key)
-                advanced += advancement.ranked_entrant_ids + (chosen or [])
-            entrants = advanced
+            qualifiers, tie_break, tie_break_key = _seed_group_qualifiers(progress.groups, count, sim_state.tie_break_choices, str(i))
+            if tie_break:
+                return SimulationView(stage_index=i, entrant_ids=entrants, progress=None, tie_break=tie_break, tie_break_key=tie_break_key)
+            if i > sim_state.qualifiers_confirmed_through:
+                # every group's cutoff is resolved (no tie left) - show who's actually advancing,
+                # re-ranked by overall pointscore across every group, and wait for its own
+                # "Continue" before moving on. This is a separate gate from confirmed_through
+                # above: a tie at the cutoff (the common case, not an edge case) means this point
+                # is only reached on a LATER call after "Resolve tie" - without its own gate here,
+                # that same call would recompute straight through into the next stage's own
+                # progress and this list would never actually get shown.
+                return SimulationView(stage_index=i, entrant_ids=entrants, progress=None, tie_break=None, qualifiers_pending=qualifiers)
+            entrants = [q.row.entrant_id for q in qualifiers]
         elif stage.format in ("round_robin", "swiss"):
             source_groups = None
             key = str(i)

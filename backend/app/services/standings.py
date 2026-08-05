@@ -96,7 +96,7 @@ def compute_elimination_standings(entrant_ids: list[str], results: list[MatchRes
     likewise just the latest ordinary round in this ordering, so 2nd place falls out for free
     with no special-casing needed for that format).
 
-    The one genuine special case is a bronze match (matchmaking.generate_bronze_match,
+    The one genuine special case is a bronze match (stage_progression._progress_single_elimination,
     single_elimination only, gated by format_config["bronze_match"]): if a "3rd Place Match"
     result is present, it overrides what would otherwise be a tied 3rd/4th group with a
     definitive 3rd and 4th. Its own win/loss still counts normally; it's excluded only from the

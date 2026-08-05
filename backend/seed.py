@@ -47,14 +47,17 @@ async def main():
         await conn.run_sync(Base.metadata.create_all)
 
     async with async_session() as db:
-        alice = User(display_name="Alice Chen", persona_note="League EO")
-        priya = User(display_name="Priya Singh", persona_note="League EO (co-founder, hasn't logged in yet)")
-        bob = User(display_name="Bob Nguyen", persona_note="Admin + Referee")
-        carla = User(display_name="Carla Ruiz", persona_note="Referee")
-        dev_p = User(display_name="Dev Patel", persona_note="Director")
-        sam = User(display_name="Sam Osei", persona_note="Scrutineer")
-        jess = User(display_name="Jess Adams", persona_note="Captain, Team Widowmaker")
-        tom = User(display_name="Tom Baker", persona_note="Captain, Team ScrapHeap")
+        alice = User(id=await generate_unique_short_id(db, User), display_name="Alice Chen", persona_note="League EO")
+        priya = User(
+            id=await generate_unique_short_id(db, User), display_name="Priya Singh",
+            persona_note="League EO (co-founder, hasn't logged in yet)",
+        )
+        bob = User(id=await generate_unique_short_id(db, User), display_name="Bob Nguyen", persona_note="Admin + Referee")
+        carla = User(id=await generate_unique_short_id(db, User), display_name="Carla Ruiz", persona_note="Referee")
+        dev_p = User(id=await generate_unique_short_id(db, User), display_name="Dev Patel", persona_note="Director")
+        sam = User(id=await generate_unique_short_id(db, User), display_name="Sam Osei", persona_note="Scrutineer")
+        jess = User(id=await generate_unique_short_id(db, User), display_name="Jess Adams", persona_note="Captain, Team Widowmaker")
+        tom = User(id=await generate_unique_short_id(db, User), display_name="Tom Baker", persona_note="Captain, Team ScrapHeap")
         db.add_all([alice, priya, bob, carla, dev_p, sam, jess, tom])
         await db.flush()
 
@@ -69,13 +72,25 @@ async def main():
 
         db.add_all(
             [
-                LeagueStaff(league_id=league.id, user_id=alice.id, capabilities=["eo"], eo_accepted_at=datetime.utcnow()),
+                LeagueStaff(
+                    id=await generate_unique_short_id(db, LeagueStaff), league_id=league.id, user_id=alice.id,
+                    capabilities=["eo"], eo_accepted_at=datetime.utcnow(),
+                ),
                 # Priya's eo offer is still pending - she's never logged in to accept it (see persona note)
-                LeagueStaff(league_id=league.id, user_id=priya.id, capabilities=["eo"]),
-                LeagueStaff(league_id=league.id, user_id=bob.id, capabilities=["admin", "referee"]),
-                LeagueStaff(league_id=league.id, user_id=carla.id, capabilities=["referee"]),
-                LeagueStaff(league_id=league.id, user_id=dev_p.id, capabilities=["director"]),
-                LeagueStaff(league_id=league.id, user_id=sam.id, capabilities=["scrutineer"]),
+                LeagueStaff(id=await generate_unique_short_id(db, LeagueStaff), league_id=league.id, user_id=priya.id, capabilities=["eo"]),
+                LeagueStaff(
+                    id=await generate_unique_short_id(db, LeagueStaff), league_id=league.id, user_id=bob.id,
+                    capabilities=["admin", "referee"],
+                ),
+                LeagueStaff(
+                    id=await generate_unique_short_id(db, LeagueStaff), league_id=league.id, user_id=carla.id, capabilities=["referee"]
+                ),
+                LeagueStaff(
+                    id=await generate_unique_short_id(db, LeagueStaff), league_id=league.id, user_id=dev_p.id, capabilities=["director"]
+                ),
+                LeagueStaff(
+                    id=await generate_unique_short_id(db, LeagueStaff), league_id=league.id, user_id=sam.id, capabilities=["scrutineer"]
+                ),
             ]
         )
 
@@ -98,6 +113,7 @@ async def main():
         await db.flush()
 
         session1 = EventSession(
+            id=await generate_unique_short_id(db, EventSession),
             event_id=event.id,
             name="Day 1 - Morning",
             starts_at=datetime.utcnow(),
@@ -107,6 +123,7 @@ async def main():
         await db.flush()
 
         antweight = WeightClass(
+            id=await generate_unique_short_id(db, WeightClass),
             event_id=event.id,
             name="Antweight",
             base_max_weight_g=150,
@@ -119,11 +136,14 @@ async def main():
         db.add(antweight)
         await db.flush()
 
-        ruleset = Ruleset(league_id=league.id, name="Standard Antweight Ruleset", config=RULESET_CONFIG)
+        ruleset = Ruleset(
+            id=await generate_unique_short_id(db, Ruleset), league_id=league.id, name="Standard Antweight Ruleset", config=RULESET_CONFIG
+        )
         db.add(ruleset)
         await db.flush()
 
         stage = Stage(
+            id=await generate_unique_short_id(db, Stage),
             weight_class_id=antweight.id,
             ruleset_id=ruleset.id,
             name="Antweight Round Robin",
@@ -143,7 +163,8 @@ async def main():
         ]:
             db.add(
                 InspectionItemDefinition(
-                    weight_class_id=antweight.id, key=key, label=label, requires_measurement=needs_measure, max_value=max_value
+                    id=await generate_unique_short_id(db, InspectionItemDefinition),
+                    weight_class_id=antweight.id, key=key, label=label, requires_measurement=needs_measure, max_value=max_value,
                 )
             )
         await db.flush()
@@ -161,8 +182,9 @@ async def main():
             db.add(team)
             await db.flush()
             if captain is not None:
-                db.add(TeamMember(team_id=team.id, user_id=captain.id))
+                db.add(TeamMember(id=await generate_unique_short_id(db, TeamMember), team_id=team.id, user_id=captain.id))
             robot = Robot(
+                id=await generate_unique_short_id(db, Robot),
                 team_id=team.id,
                 name=robot_name,
                 weight_class_label="Antweight",
@@ -173,11 +195,14 @@ async def main():
             await db.flush()
             robot_ids.append(robot.id)
 
-            entry = Entry(robot_id=robot.id, weight_class_id=antweight.id, status="confirmed")
+            entry = Entry(
+                id=await generate_unique_short_id(db, Entry), robot_id=robot.id, weight_class_id=antweight.id, status="confirmed"
+            )
             db.add(entry)
 
             db.add(
                 RobotEventWeighIn(
+                    id=await generate_unique_short_id(db, RobotEventWeighIn),
                     robot_id=robot.id,
                     weight_class_id=antweight.id,
                     measured_weight_g=145 if locomotion == "wheeled" else None,
@@ -196,6 +221,7 @@ async def main():
         for item in items:
             db.add(
                 RobotEventInspectionStatus(
+                    id=await generate_unique_short_id(db, RobotEventInspectionStatus),
                     robot_id=robot_ids[0],
                     item_id=item.id,
                     status="passed",
@@ -213,6 +239,7 @@ async def main():
             for pair_idx, (a, b) in enumerate(rnd.pairs):
                 arena_id = arenas_cycle[(round_idx * 10 + pair_idx) % len(arenas_cycle)]
                 match = Match(
+                    id=await generate_unique_short_id(db, Match),
                     stage_id=stage.id,
                     event_session_id=session1.id,
                     arena_id=arena_id,
@@ -224,8 +251,8 @@ async def main():
                 arena_positions[arena_id] += 1
                 db.add(match)
                 await db.flush()
-                db.add(MatchParticipant(match_id=match.id, robot_id=a, slot=0))
-                db.add(MatchParticipant(match_id=match.id, robot_id=b, slot=1))
+                db.add(MatchParticipant(id=await generate_unique_short_id(db, MatchParticipant), match_id=match.id, robot_id=a, slot=0))
+                db.add(MatchParticipant(id=await generate_unique_short_id(db, MatchParticipant), match_id=match.id, robot_id=b, slot=1))
 
         await db.commit()
         print("Seeded:")

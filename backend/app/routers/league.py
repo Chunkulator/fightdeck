@@ -65,7 +65,10 @@ async def create_league(
     db.add(league)
     await db.flush()
     # the creator is choosing this, not being offered it - no separate accept step needed
-    db.add(LeagueStaff(league_id=league.id, user_id=user.id, capabilities=["eo"], eo_accepted_at=datetime.utcnow()))
+    db.add(LeagueStaff(
+        id=await generate_unique_short_id(db, LeagueStaff), league_id=league.id, user_id=user.id,
+        capabilities=["eo"], eo_accepted_at=datetime.utcnow(),
+    ))
     await db.commit()
     return RedirectResponse(url=f"/league/{league.id}", status_code=303)
 
@@ -189,7 +192,7 @@ async def grant_role(
     result = await db.execute(select(LeagueStaff).where(LeagueStaff.league_id == league_id, LeagueStaff.user_id == target_user_id))
     staff = result.scalar_one_or_none()
     if staff is None:
-        staff = LeagueStaff(league_id=league_id, user_id=target_user_id, capabilities=[])
+        staff = LeagueStaff(id=await generate_unique_short_id(db, LeagueStaff), league_id=league_id, user_id=target_user_id, capabilities=[])
         db.add(staff)
         await db.flush()
     if capability not in staff.capabilities:

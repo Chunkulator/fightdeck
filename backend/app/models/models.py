@@ -8,27 +8,24 @@ from __future__ import annotations
 
 import secrets
 import string
-import uuid
 from datetime import datetime
 
 from sqlalchemy import ARRAY, ForeignKey, JSON, String, UniqueConstraint
-from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.database import Base
-
-
-def uid() -> str:
-    return str(uuid.uuid4())
-
 
 _SHORT_ID_ALPHABET = string.ascii_letters + string.digits
 
 
 def short_id() -> str:
-    """6-char mixed-case alphanumeric ID for the things people actually type/share URLs for
-    (League, Event, Team) - nicer than a UUID in a link. 62^6 ~= 56.8 billion combinations,
-    plenty of headroom for this app's scale without needing collision-retry logic."""
+    """6-char mixed-case alphanumeric ID used for every model's primary key - short and nice to
+    read/type/share in a URL compared to a UUID. 62^6 ~= 56.8 billion combinations, plenty of
+    headroom for this app's scale without needing collision-retry logic at the column-default
+    level - this is just a fallback for any insert that doesn't go through
+    app.core.ids.generate_unique_short_id, which every real creation site should use instead
+    since it actually checks for a collision against the DB first (astronomically rare, but
+    retrying is cheap - see that function)."""
     return "".join(secrets.choice(_SHORT_ID_ALPHABET) for _ in range(6))
 
 
@@ -41,7 +38,7 @@ class User(Base):
 
     __tablename__ = "users"
 
-    id: Mapped[str] = mapped_column(UUID(as_uuid=False), primary_key=True, default=uid)
+    id: Mapped[str] = mapped_column(String(6), primary_key=True, default=short_id)
     display_name: Mapped[str] = mapped_column(String)
     persona_note: Mapped[str | None] = mapped_column(String, nullable=True)  # e.g. "Captain of Team Widowmaker"
     last_login_at: Mapped[datetime | None] = mapped_column(nullable=True)
@@ -67,7 +64,7 @@ class DemoSession(Base):
 
     __tablename__ = "demo_sessions"
 
-    id: Mapped[str] = mapped_column(UUID(as_uuid=False), primary_key=True, default=uid)
+    id: Mapped[str] = mapped_column(String(6), primary_key=True, default=short_id)
     kind: Mapped[str] = mapped_column(String)  # "referee" for now - scrutineer/admin/eo later
     owner_user_id: Mapped[str | None] = mapped_column(ForeignKey("users.id"), nullable=True)
     demo_user_id: Mapped[str | None] = mapped_column(ForeignKey("users.id"), nullable=True)
@@ -105,7 +102,7 @@ class LeagueStaff(Base):
     __tablename__ = "league_staff"
     __table_args__ = (UniqueConstraint("league_id", "user_id", name="uq_league_staff_league_user"),)
 
-    id: Mapped[str] = mapped_column(UUID(as_uuid=False), primary_key=True, default=uid)
+    id: Mapped[str] = mapped_column(String(6), primary_key=True, default=short_id)
     league_id: Mapped[str] = mapped_column(ForeignKey("leagues.id"))
     user_id: Mapped[str] = mapped_column(ForeignKey("users.id"))
     capabilities: Mapped[list[str]] = mapped_column(ARRAY(String), default=list)
@@ -133,7 +130,7 @@ class Team(Base):
 class TeamMember(Base):
     __tablename__ = "team_members"
 
-    id: Mapped[str] = mapped_column(UUID(as_uuid=False), primary_key=True, default=uid)
+    id: Mapped[str] = mapped_column(String(6), primary_key=True, default=short_id)
     team_id: Mapped[str] = mapped_column(ForeignKey("teams.id"))
     user_id: Mapped[str] = mapped_column(ForeignKey("users.id"))
 
@@ -143,7 +140,7 @@ class TeamMember(Base):
 class Robot(Base):
     __tablename__ = "robots"
 
-    id: Mapped[str] = mapped_column(UUID(as_uuid=False), primary_key=True, default=uid)
+    id: Mapped[str] = mapped_column(String(6), primary_key=True, default=short_id)
     team_id: Mapped[str] = mapped_column(ForeignKey("teams.id"))
     name: Mapped[str] = mapped_column(String)
     weight_class_label: Mapped[str] = mapped_column(String)  # e.g. "Antweight" - descriptive, not FK
@@ -175,7 +172,7 @@ class Event(Base):
 class WeightClass(Base):
     __tablename__ = "weight_classes"
 
-    id: Mapped[str] = mapped_column(UUID(as_uuid=False), primary_key=True, default=uid)
+    id: Mapped[str] = mapped_column(String(6), primary_key=True, default=short_id)
     event_id: Mapped[str] = mapped_column(ForeignKey("events.id"))
     name: Mapped[str] = mapped_column(String)
     base_max_weight_g: Mapped[int] = mapped_column()
@@ -219,7 +216,7 @@ class ArenaPartition(Base):
     __tablename__ = "arena_partitions"
     __table_args__ = (UniqueConstraint("arena_id", "position", name="uq_arena_partition_position"),)
 
-    id: Mapped[str] = mapped_column(UUID(as_uuid=False), primary_key=True, default=uid)
+    id: Mapped[str] = mapped_column(String(6), primary_key=True, default=short_id)
     arena_id: Mapped[str] = mapped_column(ForeignKey("arenas.id"))
     name: Mapped[str] = mapped_column(String)
     position: Mapped[int] = mapped_column(default=0)
@@ -232,7 +229,7 @@ class EventSession(Base):
 
     __tablename__ = "event_sessions"
 
-    id: Mapped[str] = mapped_column(UUID(as_uuid=False), primary_key=True, default=uid)
+    id: Mapped[str] = mapped_column(String(6), primary_key=True, default=short_id)
     event_id: Mapped[str] = mapped_column(ForeignKey("events.id"))
     name: Mapped[str] = mapped_column(String)
     starts_at: Mapped[datetime] = mapped_column()
@@ -246,7 +243,7 @@ class Ruleset(Base):
 
     __tablename__ = "rulesets"
 
-    id: Mapped[str] = mapped_column(UUID(as_uuid=False), primary_key=True, default=uid)
+    id: Mapped[str] = mapped_column(String(6), primary_key=True, default=short_id)
     league_id: Mapped[str] = mapped_column(ForeignKey("leagues.id"))
     name: Mapped[str] = mapped_column(String)
     config: Mapped[dict] = mapped_column(JSON, default=dict)
@@ -257,7 +254,7 @@ class Ruleset(Base):
 class Stage(Base):
     __tablename__ = "stages"
 
-    id: Mapped[str] = mapped_column(UUID(as_uuid=False), primary_key=True, default=uid)
+    id: Mapped[str] = mapped_column(String(6), primary_key=True, default=short_id)
     weight_class_id: Mapped[str] = mapped_column(ForeignKey("weight_classes.id"))
     ruleset_id: Mapped[str] = mapped_column(ForeignKey("rulesets.id"))
     name: Mapped[str] = mapped_column(String)
@@ -278,7 +275,7 @@ class Entry(Base):
     __tablename__ = "entries"
     __table_args__ = (UniqueConstraint("robot_id", "weight_class_id", name="uq_entry_robot_weightclass"),)
 
-    id: Mapped[str] = mapped_column(UUID(as_uuid=False), primary_key=True, default=uid)
+    id: Mapped[str] = mapped_column(String(6), primary_key=True, default=short_id)
     robot_id: Mapped[str] = mapped_column(ForeignKey("robots.id"))
     weight_class_id: Mapped[str] = mapped_column(ForeignKey("weight_classes.id"))
     status: Mapped[str] = mapped_column(default="waitlisted")  # waitlisted|confirmed|withdrawn
@@ -290,7 +287,7 @@ class Entry(Base):
 class Match(Base):
     __tablename__ = "matches"
 
-    id: Mapped[str] = mapped_column(UUID(as_uuid=False), primary_key=True, default=uid)
+    id: Mapped[str] = mapped_column(String(6), primary_key=True, default=short_id)
     stage_id: Mapped[str] = mapped_column(ForeignKey("stages.id"))
     event_session_id: Mapped[str | None] = mapped_column(ForeignKey("event_sessions.id"), nullable=True)
     arena_id: Mapped[str | None] = mapped_column(ForeignKey("arenas.id"), nullable=True)
@@ -345,7 +342,7 @@ class MatchParticipant(Base):
 
     __tablename__ = "match_participants"
 
-    id: Mapped[str] = mapped_column(UUID(as_uuid=False), primary_key=True, default=uid)
+    id: Mapped[str] = mapped_column(String(6), primary_key=True, default=short_id)
     match_id: Mapped[str] = mapped_column(ForeignKey("matches.id"))
     robot_id: Mapped[str] = mapped_column(ForeignKey("robots.id"))
     slot: Mapped[int] = mapped_column(default=0)
@@ -378,7 +375,7 @@ class MatchEvent(Base):
 
     __tablename__ = "match_events"
 
-    id: Mapped[str] = mapped_column(UUID(as_uuid=False), primary_key=True, default=uid)
+    id: Mapped[str] = mapped_column(String(6), primary_key=True, default=short_id)
     match_id: Mapped[str] = mapped_column(ForeignKey("matches.id"))
     robot_id: Mapped[str | None] = mapped_column(ForeignKey("robots.id"), nullable=True)
     event_type: Mapped[str] = mapped_column(String)
@@ -392,7 +389,7 @@ class MatchEvent(Base):
 class InspectionItemDefinition(Base):
     __tablename__ = "inspection_item_definitions"
 
-    id: Mapped[str] = mapped_column(UUID(as_uuid=False), primary_key=True, default=uid)
+    id: Mapped[str] = mapped_column(String(6), primary_key=True, default=short_id)
     weight_class_id: Mapped[str] = mapped_column(ForeignKey("weight_classes.id"))
     key: Mapped[str] = mapped_column(String)  # weapon_locks|battery_safety|rc_failsafe|power_light|no_wedges|max_weapon_rpm
     label: Mapped[str] = mapped_column(String)
@@ -403,7 +400,7 @@ class InspectionItemDefinition(Base):
 class RobotEventInspectionStatus(Base):
     __tablename__ = "robot_event_inspection_status"
 
-    id: Mapped[str] = mapped_column(UUID(as_uuid=False), primary_key=True, default=uid)
+    id: Mapped[str] = mapped_column(String(6), primary_key=True, default=short_id)
     robot_id: Mapped[str] = mapped_column(ForeignKey("robots.id"))
     item_id: Mapped[str] = mapped_column(ForeignKey("inspection_item_definitions.id"))
     status: Mapped[str] = mapped_column(default="not_checked")  # not_checked|passed|failed
@@ -415,7 +412,7 @@ class RobotEventInspectionStatus(Base):
 class RobotEventWeighIn(Base):
     __tablename__ = "robot_event_weigh_ins"
 
-    id: Mapped[str] = mapped_column(UUID(as_uuid=False), primary_key=True, default=uid)
+    id: Mapped[str] = mapped_column(String(6), primary_key=True, default=short_id)
     robot_id: Mapped[str] = mapped_column(ForeignKey("robots.id"))
     weight_class_id: Mapped[str] = mapped_column(ForeignKey("weight_classes.id"))
     measured_weight_g: Mapped[float | None] = mapped_column(nullable=True)

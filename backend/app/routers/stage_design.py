@@ -12,13 +12,14 @@ import json
 
 from fastapi import APIRouter, Depends, Form, Request
 from fastapi.responses import RedirectResponse
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.auth import require_user
 from app.core.database import get_db
+from app.core.ids import generate_unique_short_id
 from app.core.templating import templates
-from app.models import Entry, Event, Ruleset, Stage, User, WeightClass
+from app.models import Entry, Event, Match, MatchEvent, MatchParticipant, Ruleset, Stage, User, WeightClass
 from app.routers.events import _viewer_context
 from app.services import stage_progression
 from app.services.simulation import SimState, auto_play_current_stage, build_simulation_view, generate_synthetic_entrants
@@ -119,7 +120,7 @@ async def save_weight_class_design(
         if row_id and row_id in existing_by_id:
             stage = existing_by_id[row_id]
         else:
-            stage = Stage(weight_class_id=weight_class_id, participants_per_match=2)
+            stage = Stage(id=await generate_unique_short_id(db, Stage), weight_class_id=weight_class_id, participants_per_match=2)
             db.add(stage)
         stage.name = stage_name[i].strip() or "Stage"
         stage.format = stage_format[i] if i < len(stage_format) else "round_robin"
@@ -129,8 +130,37 @@ async def save_weight_class_design(
         await db.flush()  # assigns stage.id for a brand-new row, needed for set_stage_sequence below
         submitted_ids.append(stage.id)
 
-    for stage_id_to_remove, stage in existing_by_id.items():
-        if stage_id_to_remove not in submitted_ids:
+    # A stage can already own real Match rows (matches.stage_id is NOT NULL) - currently only
+    # ever true for the referee-console demo fixture (see app.services.demo), since nothing else
+    # in the app schedules real matches from a Stage yet (wiring this design page into live
+    # match scheduling is explicitly out of scope for now - see this module's docstring). Deleting
+    # such a stage without also deleting its matches would leave the relationship's default
+    # behaviour trying to null out each Match's stage_id first, which violates that NOT NULL
+    # constraint and 500s - so a stage being removed here takes its own Match tree
+    # (MatchEvent/MatchParticipant, then the Match itself) down with it, the same explicit
+    # ordered delete app.services.demo._delete_league_tree already uses for the same reason.
+    stages_to_remove = [stage for stage_id_to_remove, stage in existing_by_id.items() if stage_id_to_remove not in submitted_ids]
+    if stages_to_remove:
+        # stages_source_stage_id_fkey is self-referential (each stage points at its own
+        # predecessor) - deleting a whole chain (or any stage still pointed at by another one
+        # being removed) in the wrong order 500s with a foreign key violation, since the row
+        # being deleted is "still referenced from table stages" by whichever stage comes after
+        # it. Breaking every source_stage_id link up front - both on stages being removed and on
+        # ones being kept - sidesteps the ordering problem entirely; set_stage_sequence rebuilds
+        # the correct chain for whatever's left right after this, so nulling a kept stage's link
+        # here is harmless, not lost.
+        for stage in existing_by_id.values():
+            stage.source_stage_id = None
+        await db.flush()
+
+        stage_ids_to_remove = [s.id for s in stages_to_remove]
+        match_ids_result = await db.execute(select(Match.id).where(Match.stage_id.in_(stage_ids_to_remove)))
+        match_ids = match_ids_result.scalars().all()
+        if match_ids:
+            await db.execute(delete(MatchEvent).where(MatchEvent.match_id.in_(match_ids)))
+            await db.execute(delete(MatchParticipant).where(MatchParticipant.match_id.in_(match_ids)))
+            await db.execute(delete(Match).where(Match.id.in_(match_ids)))
+        for stage in stages_to_remove:
             await db.delete(stage)
     await db.flush()
 
@@ -160,7 +190,7 @@ async def advance_simulation(
     # input element instead of the URL) - real browser submission of the rendered HTML wasn't
     # affected (that always uses the action *attribute*, not the JS property), but it's a latent
     # footgun for any future client-side JS, so named around it instead.
-    sim_action: str = Form(...),  # "pick_winner" | "pick_three_way_winner" | "confirm_rumble" | "auto_play" | "resolve_tie" | "continue" | "restart"
+    sim_action: str = Form(...),  # "pick_winner" | "pick_three_way_winner" | "confirm_rumble" | "auto_play" | "resolve_tie" | "continue" | "continue_qualifiers" | "restart"
     entrant_a: str | None = Form(None),
     entrant_b: str | None = Form(None),
     entrant_c: str | None = Form(None),  # group_playoff 3-way tiebreak matches only
@@ -207,6 +237,10 @@ async def advance_simulation(
         view = build_simulation_view(state, stages)
         if view.stage_complete is not None:
             state.confirmed_through = view.stage_index
+    elif sim_action == "continue_qualifiers":
+        view = build_simulation_view(state, stages)
+        if view.qualifiers_pending is not None:
+            state.qualifiers_confirmed_through = view.stage_index
 
     return _render_simulation(request, user, event, weight_class, stages, state, ctx)
 

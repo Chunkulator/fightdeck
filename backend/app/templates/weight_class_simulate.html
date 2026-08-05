@@ -11,17 +11,25 @@
 
 {% set action_url = "/events/" + event.id + "/eo/weight-class/" + weight_class.id + "/simulate" %}
 
-{% macro bracket_match(m, extra_class='') %}
-<div class="bracket-match {{ extra_class }}">
-  <div class="bracket-slot{{ ' bracket-winner' if m.winner and m.winner == m.entrant_a }}">{{ m.entrant_a or 'BYE' }}</div>
-  <div class="bracket-slot{{ ' bracket-winner' if m.winner and m.winner == m.entrant_b }}">{{ m.entrant_b or 'BYE' }}</div>
+{% macro bracket_match(m, extra_class='', col=none, row_start=none, row_span=none) %}
+{# A pair with neither side known yet (both None, not even a bye) renders nothing - see
+   stage_progression._progress_single_elimination's docstring for why the slot still exists
+   positionally (grid placement needs it) even though there's nothing to show yet. A None side
+   that IS known (m.bye) reads "BYE"; a None side that's just not decided yet reads "TBD" instead
+   - showing "BYE" there would wrongly imply automatic advancement with no real opponent coming. #}
+{% if m.entrant_a is not none or m.entrant_b is not none %}
+<div class="bracket-match {{ extra_class }}"{% if col %} style="grid-column:{{ col }}; grid-row:{{ row_start }} / span {{ row_span }};"{% endif %}>
+  <div class="bracket-slot{{ ' bracket-winner' if m.winner and m.winner == m.entrant_a }}">{{ m.entrant_a or ('BYE' if m.bye else 'TBD') }}</div>
+  <div class="bracket-slot{{ ' bracket-winner' if m.winner and m.winner == m.entrant_b }}">{{ m.entrant_b or ('BYE' if m.bye else 'TBD') }}</div>
 </div>
+{% endif %}
 {% endmacro %}
 
 {% macro bracket_column_matches(matches) %}
-{# Grouping matches into pairs (rather than one flat list) is what lets each pair draw its own
-   connector line, and gives the *pair wrapper* - not the individual match - the space-around
-   slot; a round of 1 (Final, 3rd place) skips pairing since there's nothing to connect. #}
+{# Used only for the double-elimination losers bracket (bracket_rounds_row below) - a flat,
+   non-recursive row of columns with no cross-round centering claim to uphold, so the simpler
+   flex layout here is fine as-is. The main bracket_tree macro below uses CSS Grid instead (see
+   its own comment for why). #}
 <div class="bracket-column">
   {% if matches|length > 1 %}
     {% for i in range(0, matches|length, 2) %}
@@ -48,52 +56,80 @@
 {% endmacro %}
 
 {% macro bracket_tree(bracket) %}
-{# A round is only actually "the Final" (and thus a candidate for the stacked Final+3rd-Place
-   treatment below) once it has narrowed down to exactly 1 match - single elimination always
-   converges to exactly 1 match in its last real round, regardless of entrant count. Checking
-   round count alone (e.g. "the last round computed so far") is wrong: before ANY match is
-   decided, bracket.rounds contains only "Round of 8" (still 4 matches, undecided) with nothing
-   after it yet - treating THAT as final-shaped skipped its pairing entirely (no gaps, no
-   connectors) since the special block below never pairs matches up. #}
+{# CSS Grid, not flexbox: a bracket needs each round's match to sit EXACTLY at the vertical
+   midpoint of the 2^r earlier-round matches feeding it - grid-row spanning gives this exactly
+   (a cell spanning rows [k*2^r+1, k*2^r+2^r] covers precisely the range its 2^r leaf-round
+   ancestors occupy, and align-items:center centers its content within that span automatically,
+   whatever those leaf rows' real heights turn out to be). Flexbox space-around/space-between
+   could only ever approximate this - close for the leaf round, visibly off for every round after
+   it (confirmed: the semifinal round sat noticeably off-center from its own two feeder matches
+   until they were decided) - because there's no way to make one flex item's "share" of the
+   container exactly equal 2^r sibling shares without literally reimplementing grid's span math
+   by hand. Row 1 is shared header space for every column's round label (including the blank cell
+   above the Final+3rd-Place stack, whose own "Final" label instead sits directly above its match
+   - see the stack below); real match content starts at row 2.
+
+   A round is only actually "the Final" (and a candidate for the stacked Final+3rd-Place
+   treatment) once it's narrowed to exactly 1 match - single elimination always converges to
+   exactly 1 match in its last real round, regardless of entrant count. Before any match is
+   decided, bracket.rounds contains only "Round of 8" (still 4 matches) with nothing after it yet
+   - treating THAT as final-shaped would skip its own pairing/connectors entirely. #}
 {% set is_final_shaped = bracket.rounds and bracket.rounds[-1].matches|length <= 1 %}
 {% set normal_rounds = bracket.rounds[:-1] if is_final_shaped else bracket.rounds %}
-<div class="bracket-tree bracket-connected">
+{% set base_count = bracket.rounds[0].matches|length if bracket.rounds else 1 %}
+{% set num_cols = normal_rounds|length + (1 if is_final_shaped else 0) + (1 if bracket.grand_final else 0) %}
+<div class="bracket-grid bracket-connected" style="grid-template-columns: repeat({{ num_cols }}, 11rem);">
   {% for round in normal_rounds %}
-  <div class="bracket-column-wrapper">
-    <div class="bracket-round-label">{{ round.round_label }}</div>
-    {{ bracket_column_matches(round.matches) }}
-  </div>
+  {% set span = 2 ** loop.index0 %}
+  {% set col = loop.index %}
+  {% set match_class = 'bracket-outgoing' + (' bracket-incoming' if loop.index0 > 0 else '') %}
+  <div class="bracket-round-label" style="grid-column:{{ col }}; grid-row:1;">{{ round.round_label }}</div>
+  {% for m in round.matches %}
+  {{ bracket_match(m, match_class, col, loop.index0 * span + 2, span) }}
+  {% endfor %}
+  {% if round.matches|length > 1 %}
+  {% for i in range(0, round.matches|length, 2) %}
+  {% set sibling = round.matches[i + 1] if i + 1 < round.matches|length else none %}
+  {# A connector joins 2 sibling matches - draw it only once BOTH actually have something in
+     them. A pair with an unrendered (fully blank) sibling has nothing to connect from on that
+     side yet, and the bar would just dangle into empty space below the one real match - exactly
+     the "how far down should this go" ambiguity that showed up before the sibling was even
+     determined. #}
+  {% if sibling and (sibling.entrant_a is not none or sibling.entrant_b is not none) %}
+  <div class="bracket-connector" style="grid-column:{{ col }}; grid-row:{{ i * span + 2 }} / span {{ span * 2 }};"></div>
+  {% endif %}
+  {% endfor %}
+  {% endif %}
   {% endfor %}
   {% if is_final_shaped %}
   {% set last_round = bracket.rounds[-1] %}
-  <div class="bracket-column-wrapper bracket-last-round">
-    {# This hidden label reserves the exact same header height every other column's real label
-       takes up, so .bracket-column below gets the same available height to center within as its
-       siblings (otherwise the Final block would center within a taller box than the Semi Final
-       column centers within, and the connector line would land off-center). The visible "Final"
-       label sits inline right above its match instead, matching how "3rd Place" is already
-       positioned directly above the bronze match rather than pinned to the column header. #}
-    <div class="bracket-round-label" style="visibility:hidden;" aria-hidden="true">{{ last_round.round_label }}</div>
-    {# Final and 3rd Place both descend from the semifinal round, so they're stacked as ONE
-       block here (not two separate trailing columns) - .bracket-final-stack is the sole item
-       in this column's space-around row, which centers the whole stack at the column's vertical
-       midpoint, same as any other single-item round (matching the semifinal's own centered
-       position). 3rd Place gets no incoming connector line (see .bracket-bronze-match below) -
-       its real source is the semifinal LOSERS, which the tree doesn't draw a line for. #}
-    <div class="bracket-column">
-      <div class="bracket-final-stack">
-        <div class="bracket-round-label">{{ last_round.round_label }}</div>
-        {% for m in last_round.matches %}{{ bracket_match(m) }}{% endfor %}
-        {% if bracket.bronze %}
-        <div class="bracket-round-label" style="margin-top:.75rem;">3rd Place</div>
-        {{ bracket_match(bracket.bronze, 'bracket-bronze-match') }}
-        {% endif %}
-      </div>
+  {% set col = normal_rounds|length + 1 %}
+  {# 3rd Place gets no incoming connector line of its own (bracket-bronze-match, no bracket-
+     incoming class) - its real source is the semifinal LOSERS, which the tree doesn't draw a
+     connector for. It's also positioned OUTSIDE this wrapper's own grid-centering: absolutely
+     positioned below it (see .bracket-bronze-wrap) rather than stacked inside the same
+     align-items:center block as Final. Centering the two of them TOGETHER as one flex column
+     (the previous approach) shifted Final's own vertical center upward to make room for 3rd
+     Place underneath it, which is what a normal round's connector never accounts for - a
+     connector always assumes the thing it's feeding into is centered on its own within the
+     shared span, exactly like every other round here. That mismatch is subtle for a bracket
+     with many leaf rows (the offset is a small fraction of a tall span) but glaring for a small
+     one, which is what actually surfaced it. Keeping Final as the ONLY thing driving this
+     wrapper's own natural height restores that "centered on its own" invariant exactly. #}
+  <div class="bracket-final-stack" style="grid-column:{{ col }}; grid-row:2 / span {{ base_count }}; position:relative;">
+    <div class="bracket-round-label">{{ last_round.round_label }}</div>
+    {% for m in last_round.matches %}{{ bracket_match(m, 'bracket-incoming' if normal_rounds else '') }}{% endfor %}
+    {% if bracket.bronze %}
+    <div class="bracket-bronze-wrap">
+      <div class="bracket-round-label">3rd Place</div>
+      {{ bracket_match(bracket.bronze, 'bracket-bronze-match') }}
     </div>
+    {% endif %}
   </div>
   {% endif %}
   {% if bracket.grand_final %}
-  <div class="bracket-column-wrapper bracket-bonus-column">
+  {% set col = normal_rounds|length + (2 if is_final_shaped else 1) %}
+  <div class="bracket-final-stack" style="grid-column:{{ col }}; grid-row:2 / span {{ base_count }};">
     <div class="bracket-round-label">Grand Final</div>
     {{ bracket_match(bracket.grand_final) }}
   </div>
@@ -107,7 +143,14 @@
 
 {% macro rest_label(rest) %}{% if rest is not none %}{{ rest }} match{{ "es" if rest != 1 }} since last fight{% else %}first match{% endif %}{% endmacro %}
 
-{% macro stage_results(progress) %}
+{# stage_format decides whether the standings table's Pts column is worth showing -
+   single_elimination/double_elimination never allocate points at all (see
+   standings.compute_elimination_standings, which ranks purely by elimination round and never
+   touches StandingsRow.points - it'd just be a column of zeroes), so it's only shown for formats
+   that actually score points (round_robin, swiss, and grouped_round_robin/group_playoff's
+   per-group tables, which are computed the round-robin way). #}
+{% macro stage_results(progress, stage_format) %}
+{% set show_points = stage_format not in ("single_elimination", "double_elimination") %}
 {% if progress.bracket %}
 {{ bracket_tree(progress.bracket) }}
 {% endif %}
@@ -116,21 +159,22 @@
   {% for group in progress.groups %}
   <div style="min-width:24rem; flex:1;">
     <h4 style="margin-bottom:.4rem;">{{ group.group_label }}</h4>
-    {{ standings_table(group.standings) }}
+    {{ standings_table(group.standings, show_points) }}
   </div>
   {% endfor %}
 </div>
-{% else %}
-{{ standings_table(progress.standings) }}
+{% elif progress.standings %}
+{{ standings_table(progress.standings, show_points) }}
 {% endif %}
+{# else: nothing to show - a rumble has no bracket/groups/standings at all, no winner or ranking #}
 {% endmacro %}
 
-{% macro standings_table(rows) %}
+{% macro standings_table(rows, show_points=True) %}
 <table style="width:100%; table-layout:fixed;">
   <colgroup>
-    <col style="width:5.5rem;"><col><col style="width:1.8rem;"><col style="width:1.8rem;"><col style="width:2.4rem;">
+    <col style="width:5.5rem;"><col><col style="width:1.8rem;"><col style="width:1.8rem;">{% if show_points %}<col style="width:2.4rem;">{% endif %}
   </colgroup>
-  <thead><tr><th>Rank</th><th>Entrant</th><th style="text-align:center">W</th><th style="text-align:center">L</th><th style="text-align:center">Pts</th></tr></thead>
+  <thead><tr><th>Rank</th><th>Entrant</th><th style="text-align:center">W</th><th style="text-align:center">L</th>{% if show_points %}<th style="text-align:center">Pts</th>{% endif %}</tr></thead>
   <tbody>
     {% for row in rows %}
     <tr>
@@ -138,7 +182,34 @@
       <td style="overflow-wrap:break-word;">{{ row.entrant_id }}</td>
       <td style="text-align:center">{{ row.wins }}</td>
       <td style="text-align:center">{{ row.losses }}</td>
-      <td style="text-align:center">{{ row.points }}</td>
+      {% if show_points %}<td style="text-align:center">{{ row.points }}</td>{% endif %}
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% endmacro %}
+
+{# Qualifiers are numbered by their POSITION in the (already overall-seeded) list, not
+   row.rank - row.rank is each entrant's rank WITHIN their own group (so several rows would all
+   read "1" here), not their seed across every group combined, which is what this table exists to
+   show. `qualifiers` is a list of Qualifier(row, group_label) - group_label is shown so it's
+   visually obvious the seeding already avoided pairing two same-group qualifiers in round 1
+   (see simulation._avoid_same_group_first_round) wherever that was possible. #}
+{% macro qualifiers_table(qualifiers) %}
+<table style="width:100%; table-layout:fixed;">
+  <colgroup>
+    <col style="width:5.5rem;"><col><col style="width:4rem;"><col style="width:1.8rem;"><col style="width:1.8rem;"><col style="width:2.4rem;">
+  </colgroup>
+  <thead><tr><th>Seed</th><th>Entrant</th><th>Group</th><th style="text-align:center">W</th><th style="text-align:center">L</th><th style="text-align:center">Pts</th></tr></thead>
+  <tbody>
+    {% for q in qualifiers %}
+    <tr>
+      <td>{{ loop.index }}</td>
+      <td style="overflow-wrap:break-word;">{{ q.row.entrant_id }}</td>
+      <td class="muted">{{ q.group_label | replace("Group ", "") }}</td>
+      <td style="text-align:center">{{ q.row.wins }}</td>
+      <td style="text-align:center">{{ q.row.losses }}</td>
+      <td style="text-align:center">{{ q.row.points }}</td>
     </tr>
     {% endfor %}
   </tbody>
@@ -177,10 +248,21 @@
 {% set completed_stage = stages[view.stage_index] %}
 <div class="card">
   <h3 style="margin-top:0">{{ completed_stage.name }} <span class="muted">· {{ completed_stage.format.replace('_',' ') }} · complete</span></h3>
-  {{ stage_results(view.stage_complete) }}
+  {{ stage_results(view.stage_complete, completed_stage.format) }}
   <form method="post" action="{{ action_url }}" style="margin-top:1rem;">
     <input type="hidden" name="sim_state" value='{{ sim_state_json }}'>
     <input type="hidden" name="sim_action" value="continue">
+    <button type="submit" class="btn-success">Continue to next stage</button>
+  </form>
+</div>
+{% elif view.qualifiers_pending %}
+<div class="card">
+  <h3 style="margin-top:0">Qualifiers - overall pointscore</h3>
+  <p class="muted" style="font-size:.85rem;">Ranked by pointscore across every group, not group-then-rank order - this is the seed order the next stage's first round pairs from (seed 1 plays the last seed, seed 2 the second-last, and so on).</p>
+  {{ qualifiers_table(view.qualifiers_pending) }}
+  <form method="post" action="{{ action_url }}" style="margin-top:1rem;">
+    <input type="hidden" name="sim_state" value='{{ sim_state_json }}'>
+    <input type="hidden" name="sim_action" value="continue_qualifiers">
     <button type="submit" class="btn-success">Continue to next stage</button>
   </form>
 </div>
@@ -188,38 +270,13 @@
 {% set current_stage = stages[view.stage_index] %}
 <div class="card">
   <h3 style="margin-top:0">{{ current_stage.name }} <span class="muted">· {{ current_stage.format.replace('_',' ') }}</span></h3>
-  {{ stage_results(view.progress) }}
+  {{ stage_results(view.progress, current_stage.format) }}
 </div>
-
-{% if view.progress.three_way_matches %}
-<div class="card">
-  <h3 style="margin-top:0">3-way tiebreak matches</h3>
-  {% for a, b, c, round_label in view.progress.three_way_matches %}
-  <form method="post" action="{{ action_url }}" style="display:flex; align-items:center; gap:.75rem; padding:.5rem 0; border-bottom:1px solid var(--border);">
-    <input type="hidden" name="sim_state" value='{{ sim_state_json }}'>
-    <input type="hidden" name="sim_action" value="pick_three_way_winner">
-    <input type="hidden" name="entrant_a" value="{{ a }}">
-    <input type="hidden" name="entrant_b" value="{{ b }}">
-    <input type="hidden" name="entrant_c" value="{{ c }}">
-    <input type="hidden" name="round_label" value="{{ round_label }}">
-    <span class="muted" style="width:9rem; font-size:.8rem;">{{ round_label }}</span>
-    <button type="submit" name="winner" value="{{ a }}" class="btn-success" style="flex:1;">{{ a }}</button>
-    <button type="submit" name="winner" value="{{ b }}" class="btn-success" style="flex:1;">{{ b }}</button>
-    <button type="submit" name="winner" value="{{ c }}" class="btn-success" style="flex:1;">{{ c }}</button>
-  </form>
-  {% endfor %}
-</div>
-{% endif %}
 
 {% if view.progress.rumble_pending %}
 <div class="card">
   <h3 style="margin-top:0">Rumble</h3>
-  <p class="muted" style="font-size:.85rem;">All {{ view.progress.rumble_pending|length }} robots at the competition fight at once, purely for fun - there's no winner and no ranking, just confirm it happened.</p>
-  <div style="display:flex; flex-wrap:wrap; gap:.5rem; margin-bottom:1rem;">
-    {% for entrant in view.progress.rumble_pending %}
-    <span class="badge">{{ entrant }}</span>
-    {% endfor %}
-  </div>
+  <p class="muted" style="font-size:.85rem;">An open call - any still-working robot at the event gets loaded in. There's no tracked participant list, no winner, and no ranking, just confirm it happened.</p>
   <form method="post" action="{{ action_url }}">
     <input type="hidden" name="sim_state" value='{{ sim_state_json }}'>
     <input type="hidden" name="sim_action" value="confirm_rumble">
@@ -242,7 +299,21 @@
     <button type="submit" name="winner" value="{{ b }}" class="btn-success" style="flex:1;">{{ b }} <span style="font-weight:400; color:#fff;">({{ rest_label(rest_b) }})</span></button>
   </form>
   {% endfor %}
-  {% if not view.progress.next_matches %}<p class="muted">No matches pending.</p>{% endif %}
+  {% for a, b, c, round_label in view.progress.three_way_matches or [] %}
+  <form method="post" action="{{ action_url }}" style="display:flex; align-items:center; gap:.75rem; padding:.5rem 0; border-bottom:1px solid var(--border);">
+    <input type="hidden" name="sim_state" value='{{ sim_state_json }}'>
+    <input type="hidden" name="sim_action" value="pick_three_way_winner">
+    <input type="hidden" name="entrant_a" value="{{ a }}">
+    <input type="hidden" name="entrant_b" value="{{ b }}">
+    <input type="hidden" name="entrant_c" value="{{ c }}">
+    <input type="hidden" name="round_label" value="{{ round_label }}">
+    <span class="muted" style="width:9rem; font-size:.8rem;">{{ round_label }}</span>
+    <button type="submit" name="winner" value="{{ a }}" class="btn-success" style="flex:1;">{{ a }}</button>
+    <button type="submit" name="winner" value="{{ b }}" class="btn-success" style="flex:1;">{{ b }}</button>
+    <button type="submit" name="winner" value="{{ c }}" class="btn-success" style="flex:1;">{{ c }}</button>
+  </form>
+  {% endfor %}
+  {% if not view.progress.next_matches and not view.progress.three_way_matches %}<p class="muted">No matches pending.</p>{% endif %}
   <form method="post" action="{{ action_url }}" style="margin-top:1rem;">
     <input type="hidden" name="sim_state" value='{{ sim_state_json }}'>
     <input type="hidden" name="sim_action" value="auto_play">
@@ -253,9 +324,13 @@
 {% else %}
 <div class="card">
   <h3 style="margin-top:0">Simulation complete</h3>
+  {% if stages[-1].format == "rumble" %}
+  <p class="muted">All {{ stages|length }} stage(s) finished, ending with {{ stages[-1].name }}.</p>
+  {% else %}
   <p class="muted">All {{ stages|length }} stage(s) finished. Final standings from {{ stages[-1].name }}:</p>
   {% if view.final_standings %}
-  {{ stage_results(view.final_standings) }}
+  {{ stage_results(view.final_standings, stages[-1].format) }}
+  {% endif %}
   {% endif %}
 </div>
 {% endif %}
@@ -269,26 +344,50 @@
 {% endif %}
 
 <style>
+/* Legacy flex layout - only bracket_rounds_row (double-elimination's losers bracket) still uses
+   this; the main bracket_tree macro uses CSS Grid instead (see its own comment for why: exact
+   recursive centering needs grid-row spanning, which flexbox space-around could only ever
+   approximate). Kept here unchanged since the losers bracket's shape doesn't need that same
+   cross-round centering guarantee. */
 .bracket-tree { display:flex; gap:1.5rem; overflow-x:auto; padding:.5rem 0; }
-/* The round label used to live *inside* the space-around flex column alongside the match boxes,
-   which meant a 5-item column (label + 4 matches) and a 2-item column (label + 1 match) were
-   distributed by completely different math - that mismatch, not the centering logic itself, was
-   what threw the columns out of alignment. Splitting the label into its own fixed-height header
-   above a separate flex:1 matches column means every column's *matches* stretch across the same
-   remaining height, so space-around lines them up correctly round to round. */
 .bracket-column-wrapper { display:flex; flex-direction:column; min-width:11rem; flex-shrink:0; }
 .bracket-column { display:flex; flex-direction:column; justify-content:space-around; gap:1rem; flex:1; }
-.bracket-round-label { color:var(--muted); font-size:.75rem; text-align:center; margin-bottom:.5rem; flex-shrink:0; }
-/* A pair wrapper holds the two matches that both feed the same next-round match. Deliberately NOT
-   flex:1 - it must keep its own natural (content) height so justify-content:space-around on the
-   parent .bracket-column distributes real free space between/around pairs (giving equal-sized
-   columns of N pairs each a pair centered at (i+0.5)/N of the column height, matching the next
-   round's single item centered at 50%). flex:1 here previously forced every pair to stretch and
-   fill the WHOLE column - fine when there's only one pair, but wrong the moment a column holds
-   more than one: each pair's 2 matches got pinned via space-between to the full column's top/
-   bottom edges instead of to that pair's own (much smaller) natural slot, which is what threw the
-   Semi Final round out of alignment with Round of 8 until the semifinal matches were decided. */
-.bracket-pair { display:flex; flex-direction:column; justify-content:space-between; gap:1rem; position:relative; }
+.bracket-pair { display:flex; flex-direction:column; justify-content:space-between; gap:1rem; position:relative; flex:1; }
+.bracket-connected .bracket-pair::after {
+  content: ""; position: absolute; top: 1.8rem; bottom: 1.8rem; right: -.75rem;
+  border-right: 2px solid var(--border);
+}
+
+.bracket-grid { display:grid; column-gap:1.5rem; row-gap:1rem; align-items:center; padding:.5rem 0; overflow-x:auto; }
+.bracket-final-stack { display:flex; flex-direction:column; }
+/* Absolutely positioned so it never contributes to .bracket-final-stack's own natural height -
+   that height must stay just "Final's own label + match" for align-items:center on .bracket-grid
+   to center Final at the shared span's true midpoint, matching the connector line meeting it (see
+   the comment above this wrapper in the bracket_tree macro for why). Anchored to the *wrapper's*
+   bottom edge (position:relative on .bracket-final-stack), which - since the wrapper's own height
+   is just Final's - lands exactly at Final's own bottom edge regardless of where that ends up. */
+.bracket-bronze-wrap { position:absolute; top:100%; left:0; right:0; margin-top:.75rem; }
+/* An empty div with no content - stretches to fill its full grid-row span by default (its two
+   sibling matches occupy the top and bottom HALF of that span each, symmetrically, since every
+   match at a given depth shares the same row-span). align-items:center on .bracket-grid (needed
+   so ordinary matches center within a multi-row span) would otherwise collapse this to zero
+   height, so it opts back into stretch explicitly. */
+.bracket-connector { align-self:stretch; position:relative; }
+/* The visible line spans from one sibling match's own vertical center down to the other's - not
+   the connector's full top-to-bottom range, which would run the line past both match boxes into
+   space that isn't actually between them. A naive 25%/75% split (the connector's exact midpoint
+   either way) is close but not quite it: it ignores that .bracket-grid's own row-gap sits between
+   the two sibling matches too, pulling their real centers a bit further apart than a plain
+   quarter-split assumes. Working through the algebra (each match's own span self-cancels out of
+   the result, so this holds at every depth in the bracket, not just directly-adjacent leaf pairs)
+   gives exactly row-gap/4 as the correction - confirmed against the live DOM, where the naive
+   version measured 4px short of each match's true center with a 1rem row-gap. */
+.bracket-connector::after {
+  content: ""; position: absolute; top: calc(25% - .25rem); bottom: calc(25% - .25rem); right: -.75rem;
+  border-right: 2px solid var(--border);
+}
+
+.bracket-round-label { color:var(--muted); font-size:.75rem; text-align:center; margin-bottom:.5rem; }
 /* overflow:hidden here would clip the connector lines below (their ::after/::before extend
    outside this box into the inter-column gap) - corner rounding is done on the slots themselves
    instead (first/last-child), not by clipping this container. */
@@ -299,23 +398,64 @@
 .bracket-slot:first-child:last-child { border-radius:5px; }
 .bracket-winner { font-weight:700; color:var(--accent2); }
 
-/* Connector lines showing bracket flow. .bracket-last-round marks the Final's column - nothing
-   follows it (the Grand Final bonus column, double-elimination only, is never connected to it
-   either), so it never sprouts an outgoing line. .bracket-bonus-column (Grand Final) never gets
-   an incoming line, and neither does .bracket-bronze-match specifically (3rd Place, stacked in
-   the Final's own column) - its real source is the semifinal *losers*, which the tree doesn't
-   draw a connector for. */
-.bracket-connected .bracket-column-wrapper:not(.bracket-last-round):not(.bracket-bonus-column) .bracket-match::after {
+/* Connector lines showing bracket flow - bracket_tree assigns .bracket-outgoing/.bracket-incoming
+   explicitly per match (see that macro) rather than deriving them from DOM position, since grid
+   placement no longer puts "which round is this" in the ancestor chain the way nested flex columns
+   did. 3rd Place (.bracket-bronze-match) never gets .bracket-incoming - its real source is the
+   semifinal *losers*, which the tree doesn't draw a connector for. */
+.bracket-connected .bracket-outgoing::after {
   content: ""; position: absolute; top: 50%; left: 100%; width: .75rem;
   border-top: 2px solid var(--border);
 }
-.bracket-connected .bracket-column-wrapper:not(:first-child):not(.bracket-bonus-column) .bracket-match:not(.bracket-bronze-match)::before {
+.bracket-connected .bracket-incoming::before {
   content: ""; position: absolute; top: 50%; right: 100%; width: .75rem;
   border-top: 2px solid var(--border);
 }
-.bracket-connected .bracket-pair::after {
-  content: ""; position: absolute; top: 1.8rem; bottom: 1.8rem; right: -.75rem;
-  border-right: 2px solid var(--border);
-}
 </style>
+
+<script>
+// Every simulation step is a POST that re-renders this whole page (see the router's own
+// docstring - deliberately no redirect, since the unpersisted sim_state has nowhere else to
+// carry forward to) - intercepting the submit and swapping in just the response's <main> keeps
+// that same server-authoritative render-from-scratch model while avoiding a full navigation, so
+// picking a winner doesn't reset scroll position or repaint the whole page each click.
+//
+// Delegated on `document` (not bound per-form) so it keeps working after a swap replaces every
+// form on the page with brand new elements - a direct per-form listener would need re-attaching
+// after every single response, which a swap that lands after the delegated listener sees the
+// submit doesn't need.
+document.addEventListener("submit", async (event) => {
+  const form = event.target;
+  if (!(form instanceof HTMLFormElement) || !form.closest("main.content")) return;
+  event.preventDefault();
+  const submitter = event.submitter;
+  try {
+    // redirect: "manual" instead of letting fetch auto-follow: a session-expired POST here
+    // gets a 307 to /login from app.main's NotLoggedInError handler, and a 307 (unlike 302/303)
+    // preserves the POST method - auto-following would re-POST to /login, which is GET-only and
+    // 405s. Catching the redirect ourselves lets us send the browser there with a plain GET
+    // instead, rather than treating it as a failed simulation step.
+    const response = await fetch(form.action, {method: "POST", body: new FormData(form, submitter), redirect: "manual"});
+    if (response.type === "opaqueredirect") {
+      window.location.href = "/login";
+      return;
+    }
+    if (!response.ok) throw new Error("simulation step failed: " + response.status);
+    const doc = new DOMParser().parseFromString(await response.text(), "text/html");
+    const newContent = doc.querySelector("main.content");
+    if (!newContent) throw new Error("response had no main.content to swap in");
+    document.querySelector("main.content").innerHTML = newContent.innerHTML;
+    const newTitle = doc.querySelector("title");
+    if (newTitle) document.title = newTitle.textContent;
+  } catch (err) {
+    // Deliberately NOT form.submit() here: that would be a real POST navigation, which on a
+    // server error just repeats the same failure via full navigation and leaves a POST in
+    // browser history - the exact cause of the "confirm form resubmission" dialog on reload.
+    // A reload safely re-GETs the current (already-GET) simulation page instead.
+    console.error(err);
+    alert("Something went wrong updating the simulation - reloading the page.");
+    window.location.reload();
+  }
+});
+</script>
 {% endblock %}
