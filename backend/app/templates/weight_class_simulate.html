@@ -25,31 +25,37 @@
 {% endif %}
 {% endmacro %}
 
-{% macro bracket_column_matches(matches) %}
-{# Used only for the double-elimination losers bracket (bracket_rounds_row below) - a flat,
-   non-recursive row of columns with no cross-round centering claim to uphold, so the simpler
-   flex layout here is fine as-is. The main bracket_tree macro below uses CSS Grid instead (see
-   its own comment for why). #}
-<div class="bracket-column">
-  {% if matches|length > 1 %}
-    {% for i in range(0, matches|length, 2) %}
-    <div class="bracket-pair">
-      {{ bracket_match(matches[i]) }}
-      {% if i + 1 < matches|length %}{{ bracket_match(matches[i+1]) }}{% endif %}
-    </div>
-    {% endfor %}
-  {% else %}
-    {% for m in matches %}{{ bracket_match(m) }}{% endfor %}
-  {% endif %}
-</div>
-{% endmacro %}
-
 {% macro bracket_rounds_row(rounds) %}
-<div class="bracket-tree bracket-connected">
+{# The losers bracket doesn't halve every round the way the winners bracket does (a "major"
+   round merges last round's survivors with this round's fresh winners-bracket drop-ins - see
+   stage_progression._progress_double_elimination), so it can't reuse bracket_tree's power-of-two
+   grid-row-span trick. Instead every match carries its own explicit `row` (a float - see
+   BracketMatch.row's docstring: fixed by original seed position, averaged forward through
+   whichever matches an entrant actually plays), and is positioned by it directly via
+   position:absolute + translateY(-50%) (centers on `row` regardless of the box's real rendered
+   height, same trick bracket_match's siblings rely on implicitly via CSS Grid's align-items).
+   Connector lines (`.bracket-elbow`) are drawn the same way, one per `bridge_from` entry, each
+   spanning from that source row to this match's own row - 1 or 2 per match, converging on the
+   exact same point CSS Grid's formulaic spans converge on in bracket_tree, just computed in
+   Python instead of derived from round depth. #}
+{% set ns = namespace(max_row=0.0) %}
+{% for round in rounds %}{% for m in round.matches %}{% if m.row and m.row > ns.max_row %}{% set ns.max_row = m.row %}{% endif %}{% endfor %}{% endfor %}
+{% set row_h = 3.6 %}
+{% set tree_h = (ns.max_row + 1) * row_h %}
+<div class="bracket-tree bracket-connected" style="height:{{ tree_h }}rem;">
   {% for round in rounds %}
-  <div class="bracket-column-wrapper{{ ' bracket-last-round' if loop.last }}">
+  {% set round_has_next = not loop.last %}
+  <div class="lb-column" style="height:{{ tree_h }}rem;">
     <div class="bracket-round-label">{{ round.round_label }}</div>
-    {{ bracket_column_matches(round.matches) }}
+    {% for m in round.matches %}
+    {% set cls = (('bracket-outgoing' if round_has_next else '') + (' bracket-incoming' if m.bridge_from else '')) | trim %}
+    <div class="lb-match-slot" style="top:{{ (m.row or 0) * row_h }}rem;">
+      {{ bracket_match(m, cls) }}
+    </div>
+    {% for src_row in m.bridge_from %}
+    <div class="bracket-elbow" style="top:{{ [src_row, m.row]|min * row_h }}rem; height:{{ ([src_row, m.row]|max - [src_row, m.row]|min) * row_h }}rem;"></div>
+    {% endfor %}
+    {% endfor %}
   </div>
   {% endfor %}
 </div>
@@ -116,9 +122,15 @@
      with many leaf rows (the offset is a small fraction of a tall span) but glaring for a small
      one, which is what actually surfaced it. Keeping Final as the ONLY thing driving this
      wrapper's own natural height restores that "centered on its own" invariant exactly. #}
+  {# This IS a real winners-bracket round like any other, so it needs the SAME incoming/outgoing
+     connector classes as every other round: incoming from whatever fed it (unless it's round 1
+     of a tiny bracket with nothing before it), and - double_elimination only - outgoing toward
+     Grand Final, which single_elimination never has (no bracket.grand_final there), so this
+     never grows a stray outgoing stub with nothing to connect to on that format. #}
+  {% set final_class = (('bracket-incoming' if normal_rounds else '') + (' bracket-outgoing' if bracket.grand_final else '')) | trim %}
   <div class="bracket-final-stack" style="grid-column:{{ col }}; grid-row:2 / span {{ base_count }}; position:relative;">
     <div class="bracket-round-label">{{ last_round.round_label }}</div>
-    {% for m in last_round.matches %}{{ bracket_match(m, 'bracket-incoming' if normal_rounds else '') }}{% endfor %}
+    {% for m in last_round.matches %}{{ bracket_match(m, final_class) }}{% endfor %}
     {% if bracket.bronze %}
     <div class="bracket-bronze-wrap">
       <div class="bracket-round-label">3rd Place</div>
@@ -131,7 +143,7 @@
   {% set col = normal_rounds|length + (2 if is_final_shaped else 1) %}
   <div class="bracket-final-stack" style="grid-column:{{ col }}; grid-row:2 / span {{ base_count }};">
     <div class="bracket-round-label">Grand Final</div>
-    {{ bracket_match(bracket.grand_final) }}
+    {{ bracket_match(bracket.grand_final, 'bracket-incoming') }}
   </div>
   {% endif %}
 </div>
@@ -360,19 +372,26 @@
 {% endif %}
 
 <style>
-/* Legacy flex layout - only bracket_rounds_row (double-elimination's losers bracket) still uses
-   this; the main bracket_tree macro uses CSS Grid instead (see its own comment for why: exact
-   recursive centering needs grid-row spanning, which flexbox space-around could only ever
-   approximate). Kept here unchanged since the losers bracket's shape doesn't need that same
-   cross-round centering guarantee. */
-.bracket-tree { display:flex; gap:1.5rem; overflow-x:auto; padding:.5rem 0; }
-.bracket-column-wrapper { display:flex; flex-direction:column; min-width:11rem; flex-shrink:0; }
-.bracket-column { display:flex; flex-direction:column; justify-content:space-around; gap:1rem; flex:1; }
-.bracket-pair { display:flex; flex-direction:column; justify-content:space-between; gap:1rem; position:relative; flex:1; }
-.bracket-connected .bracket-pair::after {
-  content: ""; position: absolute; top: 1.8rem; bottom: 1.8rem; right: -.75rem;
-  border-right: 2px solid var(--border);
-}
+/* bracket_rounds_row (double-elimination's losers bracket): unlike bracket_tree's winners-bracket
+   grid, losers rounds don't halve by a fixed power-of-two each round (a "major" round merges last
+   round's survivors with this round's fresh drop-ins - see BracketMatch.row's docstring), so
+   there's no fixed depth to derive a CSS grid span from. Every match instead carries its own
+   explicit `row` (a float, computed server-side), and is positioned directly by it - absolute
+   positioning within a shared-height column, not CSS Grid. */
+.bracket-tree { display:flex; gap:1.5rem; overflow-x:auto; padding:.5rem 0 1rem; }
+.lb-column { position:relative; min-width:11rem; flex-shrink:0; }
+/* translateY(-50%) centers each match on its own `row` regardless of the box's real rendered
+   height - the same reason bracket_match's siblings can rely on CSS Grid's align-items:center in
+   bracket_tree, just without a grid to lean on here. */
+.lb-match-slot { position:absolute; left:0; right:0; transform:translateY(-50%); }
+/* One per BracketMatch.bridge_from entry (0-2 - see its own docstring) - a plain vertical bar
+   sitting at the gap's exact midpoint, same -.75rem offset .bracket-outgoing/.bracket-incoming
+   below extend to from either side, so together they form one continuous line: the outgoing stub
+   covers the gap's first half, this bar sits exactly on the boundary, the incoming stub covers the
+   second half. Spans from the SOURCE round's match row to THIS match's own row (which for a
+   2-source match is exactly their average by construction, so both bars converge on the identical
+   point this match's own incoming stub starts from - no separate merge point to compute). */
+.bracket-elbow { position:absolute; left:-.75rem; width:0; border-left:2px solid var(--border); }
 
 .bracket-grid { display:grid; column-gap:1.5rem; row-gap:1rem; align-items:center; padding:.5rem 0; overflow-x:auto; }
 .bracket-final-stack { display:flex; flex-direction:column; }

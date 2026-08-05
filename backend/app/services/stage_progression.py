@@ -45,6 +45,15 @@ class BracketMatch:
     bye: bool = False  # True when a None side is a genuine bye (round 1 padding only) rather than
     # a real opponent slot still waiting on an earlier match - the two render differently
     # ("BYE" vs "TBD"), so the distinction is computed once here instead of re-derived per template.
+    row: float | None = None  # double_elimination's losers bracket only - see _progress_double_elimination's
+    # row-tracking docstring. None for single_elimination and every winners-bracket match, which
+    # position themselves via bracket_tree's power-of-two grid math instead.
+    bridge_from: tuple[float, ...] = ()  # double_elimination losers bracket only - the `row` of
+    # whichever of THIS match's own participants survived a match in the immediately preceding
+    # losers round (0, 1, or 2 of them - see _progress_double_elimination). Empty for every other
+    # match: losers round 1 (nothing precedes it), and any match where a participant instead just
+    # dropped in fresh from a winners-bracket loss this same round (no losers-bracket match to draw
+    # a connecting line back to).
 
 
 @dataclass
@@ -744,13 +753,43 @@ def _progress_double_elimination(format_config: dict, entrant_ids: list[str], re
     finish before any losers-bracket match is scheduled. Pending matches are listed losers-round-
     first, then winners-round, so a step that has both surfaces "run the losers bracket, then the
     winners bracket" in that order; nothing here blocks the admin from actually deciding them in
-    either order (optimize_match_order may reorder for rest anyway, same as every other format)."""
+    either order (optimize_match_order may reorder for rest anyway, same as every other format).
+
+    Also tracks a vertical `row` for every match, purely for the losers bracket's own tree
+    rendering (bracket_tree's winners-bracket half still uses the existing power-of-two CSS grid
+    trick unchanged - see BracketMatch.row's own docstring). Every entrant's row starts fixed at
+    their Round 1 SEED SLOT (whichever pair position they were drawn into, both members of a pair
+    sharing that one slot); every match thereafter - winners or losers bracket alike - sits at the
+    average of its own two participants' CURRENT row, and both participants then carry that row
+    forward as their own (whether they won and stay in whichever bracket, or lost and are about to
+    drop into the losers bracket for the first time). A losers-bracket entrant's row is therefore
+    always wherever they last actually played, whichever bracket that was in - exactly where a
+    reader's eye would expect their next match to line up. `bridge_from` (see BracketMatch) is
+    computed separately: only whichever of a losers match's participants actually survived a match
+    in the immediately preceding LOSERS round get a bridge back to it - a fresh winners-bracket
+    drop-in has no losers-round match to draw a line back to, however you title-case its row."""
     results_by_key = _results_by_key(results_so_far)
     standings = compute_elimination_standings(entrant_ids, results_so_far)
     step, state = matchmaking.start_double_elimination(entrant_ids)
     winners_rounds: list[BracketRound] = []
     losers_rounds: list[BracketRound] = []
     grand_final: BracketMatch | None = None
+
+    row_of: dict[str, float] = {}
+    for i, (a, b) in enumerate(step.winners_round.pairs):  # round 1's own seeding - fixed forever
+        if a is not None:
+            row_of[a] = float(i)
+        if b is not None:
+            row_of[b] = float(i)
+    prev_losers_winner_row: dict[str, float] = {}  # winner -> row, from the last FULLY decided losers round
+
+    def _match_row(a: str | None, b: str | None) -> float:
+        rows = [row_of[p] for p in (a, b) if p is not None]
+        row = sum(rows) / len(rows) if rows else 0.0
+        for p in (a, b):
+            if p is not None:
+                row_of[p] = row
+        return row
 
     while True:
         pending: list[tuple[str, str, str]] = []
@@ -762,13 +801,18 @@ def _progress_double_elimination(format_config: dict, entrant_ids: list[str], re
             label = step.losers_round.round_label
             decided, winners, _losers, undecided = _decide_round(step.losers_round.pairs, label, results_by_key)
             matches = [
-                BracketMatch(a, b, _winner_of(a, b, label, results_by_key), bye=(a is None or b is None))
+                BracketMatch(
+                    a, b, _winner_of(a, b, label, results_by_key), bye=(a is None or b is None),
+                    row=_match_row(a, b),
+                    bridge_from=tuple(prev_losers_winner_row[p] for p in (a, b) if p in prev_losers_winner_row),
+                )
                 for a, b in step.losers_round.pairs
             ]
             losers_rounds.append(BracketRound(round_label=label, matches=matches))
             pending.extend(undecided)
             if decided:
                 losers_round_result = winners  # survivors only - this round's losers are simply out
+                prev_losers_winner_row = {m.winner: m.row for m in matches if m.winner}
             else:
                 all_decided = False
 
@@ -779,6 +823,10 @@ def _progress_double_elimination(format_config: dict, entrant_ids: list[str], re
                 BracketMatch(a, b, _winner_of(a, b, label, results_by_key), bye=(a is None or b is None))
                 for a, b in step.winners_round.pairs
             ]
+            for m, (a, b) in zip(matches, step.winners_round.pairs):
+                _match_row(a, b)  # winners-bracket matches don't render via `row` (bracket_tree's
+                # own grid handles that column), but the losers bracket still needs every entrant's
+                # row kept current for whenever THEY eventually drop into it
             winners_rounds.append(BracketRound(round_label=label, matches=matches))
             pending.extend(undecided)
             if decided:
@@ -804,7 +852,7 @@ def _progress_double_elimination(format_config: dict, entrant_ids: list[str], re
             bracket = BracketView(rounds=winners_rounds, losers_rounds=losers_rounds, grand_final=grand_final)
             return StageProgress(next_matches=[], standings=standings, is_complete=True, bracket=bracket)
 
-        step, state = matchmaking.advance_double_elimination(state, winners_round_result, losers_round_result)
+        step, state = matchmaking.advance_double_elimination(state, winners_round_result, losers_round_result, row_of=row_of)
         if step is None:
             bracket = BracketView(rounds=winners_rounds, losers_rounds=losers_rounds, grand_final=grand_final)
             return StageProgress(next_matches=[], standings=standings, is_complete=True, bracket=bracket)

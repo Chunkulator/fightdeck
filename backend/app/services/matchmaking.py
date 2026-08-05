@@ -336,6 +336,7 @@ def advance_double_elimination(
     state: DoubleEliminationState,
     winners_round_result: tuple[list[str], list[str]] | None,
     losers_round_result: list[str] | None,
+    row_of: dict[str, float] | None = None,
 ) -> tuple[DoubleEliminationStep | None, DoubleEliminationState]:
     """Given the outcome of whichever round(s) the last step played, compute the next step - the
     heart of interleaving the two brackets correctly. `winners_round_result` is (winners, losers)
@@ -352,6 +353,15 @@ def advance_double_elimination(
     "major" round (last round's survivors merged with this round's new drop-ins) fall out of pool
     sizes alone.
 
+    `row_of` (stage_progression._progress_double_elimination's per-entrant vertical position,
+    passed through unchanged - see its own docstring) is used only to SORT the losers pool before
+    pairing, purely so a merged pool pairs its nearest-positioned entrants together instead of
+    whatever order survivors and fresh drop-ins happened to land in - without it, a round mixing
+    both (a "major" round) would zig-zag rather than reading top-to-bottom, since survivors keep
+    their old list position while drop-ins get appended at the end regardless of where either
+    group actually sits. Omitting it (None) falls back to the pool's own existing order - still
+    correct, just not reliably sorted top-to-bottom for rendering.
+
     This is a simplified router (consecutive losers-bracket pairing, not full reseeding) - good
     enough to run a real double-elim event, refine later."""
     if losers_round_result is not None:
@@ -360,6 +370,8 @@ def advance_double_elimination(
         winners, losers = winners_round_result
         state.winners_pool = winners
         state.losers_pool.extend(losers)
+    if row_of is not None:
+        state.losers_pool.sort(key=lambda e: row_of.get(e, 0.0))
 
     winners_champion = state.winners_pool[0] if len(state.winners_pool) == 1 else None
 

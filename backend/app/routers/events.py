@@ -9,7 +9,7 @@ import copy
 import json
 from datetime import datetime, timezone
 
-from fastapi import APIRouter, Depends, File, Form, Request, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import RedirectResponse
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -71,7 +71,15 @@ async def _is_demo_league(db: AsyncSession, league_id: str) -> bool:
     return bool(league and league.demo_session_id is not None)
 
 
-async def _viewer_context(db: AsyncSession, user: User | None, event: Event) -> dict:
+async def _viewer_context(db: AsyncSession, user: User | None, event: Event | None) -> dict:
+    """Raises a 404 if `event` is None - every single call site does `event = await db.get(Event,
+    event_id)` immediately followed by this call with no None-check in between (a stale/bad
+    event_id is the only way `event` ever arrives here None), so catching it once, centrally,
+    turns what would otherwise be an unhandled AttributeError on `event.league_id` (a 500) into
+    the 404 a nonexistent resource should actually produce - for every caller, including ones
+    written after this comment."""
+    if event is None:
+        raise HTTPException(status_code=404, detail="Event not found")
     caps = await get_league_capabilities(db, user.id, event.league_id) if user else set()
     can_compete = False
     has_confirmed_entry = False

@@ -88,12 +88,22 @@ def _fill_tied_with(rows: list[StandingsRow]) -> None:
 def compute_elimination_standings(entrant_ids: list[str], results: list[MatchResult]) -> list[StandingsRow]:
     """Derives finishing order from which round each entrant was eliminated in - later
     elimination = better placement, with everyone eliminated in the same round sharing a tied
-    placement group (e.g. "5th-8th") by default. This works uniformly for single_elimination
-    (whose Final is just the latest ordinary round) and double_elimination (whose Grand Final is
-    likewise just the latest ordinary round in this ordering, so 2nd place falls out for free
-    with no special-casing needed for that format).
+    placement group (e.g. "5th-8th") by default. This works for single_elimination unmodified
+    (whose Final is just the latest ordinary round, so the winner - who by construction never
+    loses - falls out of the "never lost a match" check below, and the runner-up falls out of
+    "eliminated in the last round").
 
-    The one genuine special case is a bronze match (stage_progression._progress_single_elimination,
+    double_elimination's Grand Final needs real special-casing, unlike the docstring this replaced
+    used to claim: its winner can perfectly legitimately have an EARLIER loss on their record (the
+    whole point of a losers bracket is surviving one loss, not avoiding it), so "never lost a
+    match" is the wrong test for 1st place there, and "eliminated in the last round" is the wrong
+    test for 2nd - both would instead land on the Grand Final's LOSER, who (if they're the winners-
+    bracket finalist) may easily have zero prior losses of their own, i.e. exactly backwards.
+    Handled the same way bronze already was below: pulled out and excluded from the ordinary
+    round-elimination grouping entirely, then 1st/2nd assigned directly from who actually won it -
+    correct regardless of which bracket (winners or losers) either finalist arrived from.
+
+    The other genuine special case is a bronze match (stage_progression._progress_single_elimination,
     single_elimination only, gated by format_config["bronze_match"]): if a "3rd Place Match"
     result is present, it overrides what would otherwise be a tied 3rd/4th group with a
     definitive 3rd and 4th. Its own win/loss still counts normally; it's excluded only from the
@@ -102,11 +112,15 @@ def compute_elimination_standings(entrant_ids: list[str], results: list[MatchRes
     round_order: list[str] = []
     eliminated_in_round: dict[str, int] = {}
     bronze_result: MatchResult | None = None
+    grand_final_result: MatchResult | None = None
 
     for result in results:
         is_bronze = result.round_label == "3rd Place Match"
+        is_grand_final = result.round_label == "Grand Final"
         if is_bronze:
             bronze_result = result
+        elif is_grand_final:
+            grand_final_result = result
         elif result.round_label not in round_order:
             round_order.append(result.round_label)
         if result.winner not in rows:
@@ -115,17 +129,27 @@ def compute_elimination_standings(entrant_ids: list[str], results: list[MatchRes
         for loser in result.losers:
             if loser in rows:
                 rows[loser].losses += 1
-                if not is_bronze:
+                if not is_bronze and not is_grand_final:
                     eliminated_in_round[loser] = round_order.index(result.round_label)
 
-    never_lost = [entrant_id for entrant_id in entrant_ids if entrant_id not in eliminated_in_round]
+    # Both Grand Final participants get their placement assigned explicitly below, not through
+    # the ordinary never-lost/eliminated-in-round grouping - see the docstring above for why that
+    # grouping gets exactly one of them backwards whenever the losers-bracket finalist wins it.
+    grand_finalists = {grand_final_result.winner, *grand_final_result.losers} if grand_final_result else set()
+
+    never_lost = [
+        entrant_id for entrant_id in entrant_ids
+        if entrant_id not in eliminated_in_round and entrant_id not in grand_finalists
+    ]
     groups: dict[int, list[str]] = {}
     for entrant_id, round_index in eliminated_in_round.items():
         groups.setdefault(round_index, []).append(entrant_id)
-    # never_lost (the champion) first, then later-eliminated-round groups before earlier ones
+    # never_lost (the champion, for single_elimination - empty for double_elimination once its
+    # Grand Final is decided, since both finalists are excluded above) first, then later-
+    # eliminated-round groups before earlier ones
     ordered_groups = [never_lost] + [groups[i] for i in sorted(groups.keys(), reverse=True)]
 
-    rank = 1
+    rank = 3 if grand_final_result is not None else 1  # 1st/2nd reserved for the Grand Final below
     for group in ordered_groups:
         if not group:
             continue
@@ -135,6 +159,15 @@ def compute_elimination_standings(entrant_ids: list[str], results: list[MatchRes
             for entrant_id in group:
                 rows[entrant_id].tied_with = [e for e in group if e != entrant_id]
         rank += len(group)
+
+    if grand_final_result is not None and grand_final_result.winner in rows:
+        champion = grand_final_result.winner
+        runner_up = next(iter(grand_final_result.losers), None)
+        rows[champion].rank = 1
+        rows[champion].tied_with = []
+        if runner_up is not None and runner_up in rows:
+            rows[runner_up].rank = 2
+            rows[runner_up].tied_with = []
 
     if bronze_result is not None and bronze_result.winner in rows:
         third = bronze_result.winner
