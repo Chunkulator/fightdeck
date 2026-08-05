@@ -12,28 +12,25 @@ from dataclasses import dataclass, field
 
 @dataclass
 class MatchResult:
-    """One decided match, in whatever order it was actually played - the flat unit both
-    round-robin and elimination stages get recorded as. Byes (either entrant is None) never
-    produce a MatchResult at all - there's no winner to record for a bye, so callers should just
-    skip recording one for a bye pairing entirely."""
+    """One decided match, in whatever order it was actually played - the flat unit every format
+    (round robin, elimination, and group_playoff's 3-way tie-break matches) gets recorded as.
+    `participants` holds however many actually fought - 2 for an ordinary match, 3 for a
+    group_playoff 3-way one (format_config["allow_three_way_matches"]) - one type covers both
+    rather than a parallel N-way-only type, since nothing here actually depends on a fixed count.
+    Byes (a pairing with a missing side) never produce a MatchResult at all - there's no winner to
+    record for a bye, so callers should just skip recording one for a bye pairing entirely."""
 
-    entrant_a: str
-    entrant_b: str
+    participants: tuple[str, ...]
     winner: str
     round_label: str
 
-
-@dataclass
-class ThreeWayMatchResult:
-    """A single 3-robot rumble - group_playoff's "allow 3-way matches" option only, used to break
-    a 3-way tie in one match instead of a mini round robin. Kept entirely separate from
-    MatchResult (which every other format's 2-entrant-only pairing/scoring logic assumes) rather
-    than adding a nullable third participant there - this only ever exists for group_playoff's own
-    tie-break bookkeeping, never mixed into the shared results_so_far list."""
-
-    participants: tuple[str, str, str]
-    winner: str
-    round_label: str
+    @property
+    def losers(self) -> list[str]:
+        """Everyone in this match other than the winner - a single entry for the common 2-way
+        case, more for a 3-way match. There's no meaningful order among them for a 3-way match -
+        it only ever tells us who's BEST of the group, never how the other two compare (see
+        stage_progression._resolve_cluster, which only ever asks "who won", never "who was 2nd")."""
+        return [p for p in self.participants if p != self.winner]
 
 
 @dataclass
@@ -59,11 +56,11 @@ def compute_round_robin_standings(
     for result in results:
         if result.winner not in rows:
             continue
-        loser = result.entrant_b if result.winner == result.entrant_a else result.entrant_a
         rows[result.winner].wins += 1
         rows[result.winner].points += 2
-        if loser in rows:
-            rows[loser].losses += 1
+        for loser in result.losers:
+            if loser in rows:
+                rows[loser].losses += 1
     return _rank_by_points(list(rows.values()))
 
 
@@ -115,11 +112,11 @@ def compute_elimination_standings(entrant_ids: list[str], results: list[MatchRes
         if result.winner not in rows:
             continue
         rows[result.winner].wins += 1
-        loser = result.entrant_b if result.winner == result.entrant_a else result.entrant_a
-        if loser in rows:
-            rows[loser].losses += 1
-            if not is_bronze:
-                eliminated_in_round[loser] = round_order.index(result.round_label)
+        for loser in result.losers:
+            if loser in rows:
+                rows[loser].losses += 1
+                if not is_bronze:
+                    eliminated_in_round[loser] = round_order.index(result.round_label)
 
     never_lost = [entrant_id for entrant_id in entrant_ids if entrant_id not in eliminated_in_round]
     groups: dict[int, list[str]] = {}
@@ -141,10 +138,10 @@ def compute_elimination_standings(entrant_ids: list[str], results: list[MatchRes
 
     if bronze_result is not None and bronze_result.winner in rows:
         third = bronze_result.winner
-        fourth = bronze_result.entrant_b if third == bronze_result.entrant_a else bronze_result.entrant_a
+        fourth = next(iter(bronze_result.losers), None)
         rows[third].rank = 3
         rows[third].tied_with = []
-        if fourth in rows:
+        if fourth is not None and fourth in rows:
             rows[fourth].rank = 4
             rows[fourth].tied_with = []
 

@@ -40,12 +40,16 @@ def generate_round_robin(entrant_ids: list[str]) -> list[PairingRound]:
     return rounds
 
 
-def _seed_last_played(already_played: list[tuple[str, str]]) -> dict[str, int]:
+def _seed_last_played(already_played: list[tuple[str, ...]]) -> dict[str, int]:
+    """Each entry's participants (2 for an ordinary match, 3 for a group_playoff 3-way one - see
+    stage_progression._already_played) all share the exact same position - a 3-way match's 3
+    entrants played it at the same moment, so none of them should look more or less
+    recently-played than the other two just because of how they happen to be listed."""
     last_played: dict[str, int] = {}
-    for offset, (a, b) in enumerate(already_played):
+    for offset, entrants in enumerate(already_played):
         position = offset - len(already_played)  # negative; more recent = closer to 0
-        last_played[a] = position
-        last_played[b] = position
+        for entrant in entrants:
+            last_played[entrant] = position
     return last_played
 
 

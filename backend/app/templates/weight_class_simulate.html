@@ -6,7 +6,7 @@
 <p><a href="/events/{{ event.id }}/eo/weight-class/{{ weight_class.id }}/design" class="muted">&larr; Competition design</a></p>
 <h1>{{ weight_class.name }} — Simulate</h1>
 <p class="muted" style="font-size:.85rem;">
-  Dry-run with 20 synthetic placeholder entrants - nothing here is saved, and no real robot/entry data is touched.
+  Dry-run with {{ total_entrant_count }} synthetic placeholder entrants - nothing here is saved, and no real robot/entry data is touched.
 </p>
 
 {% set action_url = "/events/" + event.id + "/eo/weight-class/" + weight_class.id + "/simulate" %}
@@ -149,7 +149,7 @@
    touches StandingsRow.points - it'd just be a column of zeroes), so it's only shown for formats
    that actually score points (round_robin, swiss, and grouped_round_robin/group_playoff's
    per-group tables, which are computed the round-robin way). #}
-{% macro stage_results(progress, stage_format) %}
+{% macro stage_results(progress, stage_format, qualify_line_after=none, group_qualify_line_after=none) %}
 {% set show_points = stage_format not in ("single_elimination", "double_elimination") %}
 {% if progress.bracket %}
 {{ bracket_tree(progress.bracket) }}
@@ -159,17 +159,24 @@
   {% for group in progress.groups %}
   <div style="min-width:24rem; flex:1;">
     <h4 style="margin-bottom:.4rem;">{{ group.group_label }}</h4>
-    {{ standings_table(group.standings, show_points) }}
+    {{ standings_table(group.standings, show_points, group_qualify_line_after.get(group.group_label) if group_qualify_line_after else none) }}
   </div>
   {% endfor %}
 </div>
 {% elif progress.standings %}
-{{ standings_table(progress.standings, show_points) }}
+{{ standings_table(progress.standings, show_points, qualify_line_after) }}
 {% endif %}
 {# else: nothing to show - a rumble has no bracket/groups/standings at all, no winner or ranking #}
 {% endmacro %}
 
-{% macro standings_table(rows, show_points=True) %}
+{# `qualify_line_after` (an entrant_id, or none) draws a dashed yellow divider directly below
+   that row - everyone above it still has a route through to the next stage, everyone below
+   doesn't. It's the entrant at the cutoff position UNLESS that position falls inside a tied
+   cluster, in which case it's already been moved to the last member of that cluster (see
+   simulation._qualify_line_after) - a tie AT the cutoff means the boundary itself isn't resolved
+   yet, so the line covers the whole cluster rather than picking an arbitrary tied entrant to draw
+   it under. #}
+{% macro standings_table(rows, show_points=True, qualify_line_after=none) %}
 <table style="width:100%; table-layout:fixed;">
   <colgroup>
     <col style="width:5.5rem;"><col><col style="width:1.8rem;"><col style="width:1.8rem;">{% if show_points %}<col style="width:2.4rem;">{% endif %}
@@ -177,12 +184,13 @@
   <thead><tr><th>Rank</th><th>Entrant</th><th style="text-align:center">W</th><th style="text-align:center">L</th>{% if show_points %}<th style="text-align:center">Pts</th>{% endif %}</tr></thead>
   <tbody>
     {% for row in rows %}
+    {% set qualify_border = "border-bottom: 2px dashed var(--warn);" if row.entrant_id == qualify_line_after else "" %}
     <tr>
-      <td>{{ row.rank }}{% if row.tied_with %} <span class="muted">(tied)</span>{% endif %}</td>
-      <td style="overflow-wrap:break-word;">{{ row.entrant_id }}</td>
-      <td style="text-align:center">{{ row.wins }}</td>
-      <td style="text-align:center">{{ row.losses }}</td>
-      {% if show_points %}<td style="text-align:center">{{ row.points }}</td>{% endif %}
+      <td style="{{ qualify_border }}">{{ row.rank }}{% if row.tied_with %} <span class="muted">(tied)</span>{% endif %}</td>
+      <td style="overflow-wrap:break-word; {{ qualify_border }}">{{ row.entrant_id }}</td>
+      <td style="text-align:center; {{ qualify_border }}">{{ row.wins }}</td>
+      <td style="text-align:center; {{ qualify_border }}">{{ row.losses }}</td>
+      {% if show_points %}<td style="text-align:center; {{ qualify_border }}">{{ row.points }}</td>{% endif %}
     </tr>
     {% endfor %}
   </tbody>
@@ -194,19 +202,27 @@
    read "1" here), not their seed across every group combined, which is what this table exists to
    show. `qualifiers` is a list of Qualifier(row, group_label) - group_label is shown so it's
    visually obvious the seeding already avoided pairing two same-group qualifiers in round 1
-   (see simulation._avoid_same_group_first_round) wherever that was possible. #}
+   (see simulation._avoid_collisions_first_round) wherever that was possible. #}
 {% macro qualifiers_table(qualifiers) %}
+{# No real grouping to show when every qualifier shares the same group_label - either a stage
+   that was never grouped to begin with (wrapped as one synthetic "Field" group - see
+   simulation.build_simulation_view) or, in principle, a single-group grouped stage. #}
+{% set show_group = (qualifiers | map(attribute='group_label') | unique | list | length) > 1 %}
 <table style="width:100%; table-layout:fixed;">
   <colgroup>
+    {% if show_group %}
     <col style="width:5.5rem;"><col><col style="width:4rem;"><col style="width:1.8rem;"><col style="width:1.8rem;"><col style="width:2.4rem;">
+    {% else %}
+    <col style="width:5.5rem;"><col><col style="width:1.8rem;"><col style="width:1.8rem;"><col style="width:2.4rem;">
+    {% endif %}
   </colgroup>
-  <thead><tr><th>Seed</th><th>Entrant</th><th>Group</th><th style="text-align:center">W</th><th style="text-align:center">L</th><th style="text-align:center">Pts</th></tr></thead>
+  <thead><tr><th>Seed</th><th>Entrant</th>{% if show_group %}<th>Group</th>{% endif %}<th style="text-align:center">W</th><th style="text-align:center">L</th><th style="text-align:center">Pts</th></tr></thead>
   <tbody>
     {% for q in qualifiers %}
     <tr>
       <td>{{ loop.index }}</td>
       <td style="overflow-wrap:break-word;">{{ q.row.entrant_id }}</td>
-      <td class="muted">{{ q.group_label | replace("Group ", "") }}</td>
+      {% if show_group %}<td class="muted">{{ q.group_label | replace("Group ", "") }}</td>{% endif %}
       <td style="text-align:center">{{ q.row.wins }}</td>
       <td style="text-align:center">{{ q.row.losses }}</td>
       <td style="text-align:center">{{ q.row.points }}</td>
@@ -248,7 +264,7 @@
 {% set completed_stage = stages[view.stage_index] %}
 <div class="card">
   <h3 style="margin-top:0">{{ completed_stage.name }} <span class="muted">· {{ completed_stage.format.replace('_',' ') }} · complete</span></h3>
-  {{ stage_results(view.stage_complete, completed_stage.format) }}
+  {{ stage_results(view.stage_complete, completed_stage.format, view.qualify_line_after, view.group_qualify_line_after) }}
   <form method="post" action="{{ action_url }}" style="margin-top:1rem;">
     <input type="hidden" name="sim_state" value='{{ sim_state_json }}'>
     <input type="hidden" name="sim_action" value="continue">
@@ -270,7 +286,7 @@
 {% set current_stage = stages[view.stage_index] %}
 <div class="card">
   <h3 style="margin-top:0">{{ current_stage.name }} <span class="muted">· {{ current_stage.format.replace('_',' ') }}</span></h3>
-  {{ stage_results(view.progress, current_stage.format) }}
+  {{ stage_results(view.progress, current_stage.format, view.qualify_line_after, view.group_qualify_line_after) }}
 </div>
 
 {% if view.progress.rumble_pending %}
@@ -317,7 +333,7 @@
   <form method="post" action="{{ action_url }}" style="margin-top:1rem;">
     <input type="hidden" name="sim_state" value='{{ sim_state_json }}'>
     <input type="hidden" name="sim_action" value="auto_play">
-    <button type="submit" class="btn-outline">Auto-play remainder of this stage</button>
+    <button type="submit" class="btn-outline">Auto-play remainder of this round</button>
   </form>
 </div>
 {% endif %}

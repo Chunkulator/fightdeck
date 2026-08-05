@@ -22,7 +22,7 @@ from app.core.templating import templates
 from app.models import Entry, Event, Match, MatchEvent, MatchParticipant, Ruleset, Stage, User, WeightClass
 from app.routers.events import _viewer_context
 from app.services import stage_progression
-from app.services.simulation import SimState, auto_play_current_stage, build_simulation_view, generate_synthetic_entrants
+from app.services.simulation import SimState, auto_play_current_round, build_simulation_view, generate_synthetic_entrants
 
 router = APIRouter(prefix="/events")
 
@@ -168,6 +168,25 @@ async def save_weight_class_design(
     return RedirectResponse(url=f"/events/{event_id}/eo/weight-class/{weight_class_id}/design", status_code=303)
 
 
+DEFAULT_SIMULATION_ENTRANT_COUNT = 20
+
+
+def _initial_entrant_count(stages: list[Stage]) -> int:
+    """How many synthetic entrants a fresh simulation run should start with - the first stage's
+    own "Entrants" field if set, otherwise DEFAULT_SIMULATION_ENTRANT_COUNT. Every other stage's
+    "Entrants" means "top N from the stage before it," which only makes sense once that previous
+    stage has real standings to rank - the first stage has no previous stage at all, so its own
+    field means something simpler and different: how many entrants exist in the first place. This
+    is deliberately NOT ignored (unlike every later stage's own value being irrelevant to the
+    field size arriving there) - an EO sketching out a competition design before registration
+    even opens has no real entrant count to seed the design page's own match-count estimate from
+    either (see stage_design._entrant_count_estimate's own fallback to max_entrants), and wants
+    the simulation to reflect their planned field size, not always default to 20."""
+    if stages and stages[0].advancement_count:
+        return max(1, stages[0].advancement_count)
+    return DEFAULT_SIMULATION_ENTRANT_COUNT
+
+
 @router.get("/{event_id}/eo/weight-class/{weight_class_id}/simulate")
 async def start_simulation(
     request: Request, event_id: str, weight_class_id: str,
@@ -177,7 +196,7 @@ async def start_simulation(
     if not event:
         return RedirectResponse(url=f"/events/{event_id}?error=not_authorized")
     stages = await stage_progression.get_stage_sequence(db, weight_class_id)
-    sim_state = SimState(entrant_ids=generate_synthetic_entrants(20))
+    sim_state = SimState(entrant_ids=generate_synthetic_entrants(_initial_entrant_count(stages)))
     return _render_simulation(request, user, event, weight_class, stages, sim_state, ctx)
 
 
@@ -213,22 +232,19 @@ async def advance_simulation(
     state = SimState.from_json(sim_state)
 
     if sim_action == "restart":
-        state = SimState(entrant_ids=generate_synthetic_entrants(len(state.entrant_ids)))
-    elif sim_action == "pick_winner" and entrant_a and entrant_b and winner and round_label:
+        state = SimState(entrant_ids=generate_synthetic_entrants(_initial_entrant_count(stages)))
+    elif sim_action in ("pick_winner", "pick_three_way_winner") and entrant_a and entrant_b and winner and round_label:
         view = build_simulation_view(state, stages)
         if view.progress is not None:
-            state.record_result(view.stage_index, entrant_a, entrant_b, winner, round_label)
-    elif sim_action == "pick_three_way_winner" and entrant_a and entrant_b and entrant_c and winner and round_label:
-        view = build_simulation_view(state, stages)
-        if view.progress is not None:
-            state.record_three_way_result(view.stage_index, (entrant_a, entrant_b, entrant_c), winner, round_label)
+            participants = tuple(e for e in (entrant_a, entrant_b, entrant_c) if e)
+            state.record_result(view.stage_index, participants, winner, round_label)
     elif sim_action == "confirm_rumble":
         # a rumble has no winner to pick - just a single "this happened" confirmation
         view = build_simulation_view(state, stages)
         if view.progress is not None and view.progress.rumble_pending:
             state.mark_rumble_played(view.stage_index)
     elif sim_action == "auto_play":
-        auto_play_current_stage(state, stages)
+        auto_play_current_round(state, stages)
     elif sim_action == "resolve_tie" and tie_break_choice:
         view = build_simulation_view(state, stages)
         if view.tie_break is not None:
@@ -256,6 +272,7 @@ def _render_simulation(request: Request, user: User, event, weight_class, stages
             "weight_class": weight_class,
             "stages": stages,
             "sim_state_json": sim_state.to_json(),
+            "total_entrant_count": len(sim_state.entrant_ids),
             "view": view,
             **ctx,
         },

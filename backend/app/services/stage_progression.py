@@ -18,6 +18,7 @@ order is always derived by walking the chain (get_stage_sequence), and every wri
 explicit ordered list rather than doing incremental pointer surgery for a single move - simpler,
 no partial-update edge cases.
 """
+import itertools
 import random
 from dataclasses import dataclass
 
@@ -30,7 +31,6 @@ from app.services.standings import (
     GroupStandings,
     MatchResult,
     StandingsRow,
-    ThreeWayMatchResult,
     _rank_by_points,
     compute_elimination_standings,
     compute_round_robin_standings,
@@ -79,7 +79,7 @@ class StageProgress:
 
 
 def _results_by_key(results_so_far: list[MatchResult]) -> dict[tuple[frozenset, str], MatchResult]:
-    return {(frozenset({r.entrant_a, r.entrant_b}), r.round_label): r for r in results_so_far}
+    return {(frozenset(r.participants), r.round_label): r for r in results_so_far}
 
 
 def _decide_round(
@@ -87,7 +87,9 @@ def _decide_round(
 ) -> tuple[bool, list[str], list[str], list[tuple[str, str, str]]]:
     """For one round's pairs: returns (fully decided?, winners, losers, still-undecided pairs).
     A bye (either side is None) auto-resolves in favor of the real entrant - there's no match to
-    play, so no MatchResult is ever recorded for one (see MatchResult's own docstring)."""
+    play, so no MatchResult is ever recorded for one (see MatchResult's own docstring). Always
+    exactly 2-entrant pairs here (round-robin/swiss/elimination pairing generators never produce
+    anything else), so each result has exactly one loser."""
     winners, losers, undecided = [], [], []
     for a, b in pairs:
         if a is None or b is None:
@@ -98,15 +100,40 @@ def _decide_round(
             undecided.append((a, b, round_label))
             continue
         winners.append(result.winner)
-        losers.append(result.entrant_b if result.winner == result.entrant_a else result.entrant_a)
+        losers.append(result.losers[0])
     return not undecided, winners, losers, undecided
 
 
-def _already_played(results_so_far: list[MatchResult]) -> list[tuple[str, str]]:
-    """The chronological (entrant_a, entrant_b) history optimize_match_order needs to seed rest
-    state across the decided/undecided boundary - results_so_far is always recorded in the order
-    matches were actually decided (see SimState.record_result), so no re-sorting is needed here."""
-    return [(r.entrant_a, r.entrant_b) for r in results_so_far]
+def _already_played(results_so_far: list[MatchResult]) -> list[tuple[str, ...]]:
+    """The chronological participants-tuple history optimize_match_order needs to seed rest state
+    across the decided/undecided boundary - results_so_far is always recorded in the order matches
+    were actually decided (see SimState.record_result), so no re-sorting is needed here. Each
+    entry is 2-wide for an ordinary match, 3-wide for a group_playoff 3-way one - see
+    matchmaking._seed_last_played, which accepts either."""
+    return [r.participants for r in results_so_far]
+
+
+def _current_round_pairs(
+    rounds: list[matchmaking.PairingRound], label_fn, results_by_key: dict
+) -> list[tuple[str, str, str]]:
+    """Walks `rounds` in schedule order and returns just the undecided (a, b, round_label) pairs
+    of the FIRST round that isn't fully decided yet - later rounds stay hidden/unscheduled until
+    that one is, same as _progress_swiss already does (a round's own pairing can genuinely depend
+    on the previous round's results there) and _progress_single_elimination's incremental bracket
+    reveal (a later round has nothing real to show until its own feeder matches are decided). For
+    round_robin/grouped_round_robin the pairing itself doesn't depend on earlier results, but
+    serving one round at a time still matches how an event actually runs a round-robin stage -
+    round 2 isn't fought until round 1 is. A bye pair (either side None) never blocks a round -
+    there's no match to play, so it's simply skipped rather than counted as undecided."""
+    for rnd in rounds:
+        round_label = label_fn(rnd.round_label)
+        undecided = [
+            (a, b, round_label) for a, b in rnd.pairs
+            if a is not None and b is not None and (frozenset({a, b}), round_label) not in results_by_key
+        ]
+        if undecided:
+            return undecided
+    return []
 
 
 def _distribute_evenly(total: int, buckets: int) -> list[int]:
@@ -122,16 +149,10 @@ def _distribute_evenly(total: int, buckets: int) -> list[int]:
 def _progress_round_robin(format_config: dict, entrant_ids: list[str], results_so_far: list[MatchResult]) -> StageProgress:
     scoring_method = format_config.get("scoring_method", "simple_points")
     results_by_key = _results_by_key(results_so_far)
-    next_matches: list[tuple[str, str, str]] = []
-    for rnd in matchmaking.generate_round_robin(entrant_ids):
-        for a, b in rnd.pairs:
-            if a is None or b is None:
-                continue
-            if (frozenset({a, b}), rnd.round_label) not in results_by_key:
-                next_matches.append((a, b, rnd.round_label))
+    next_matches = _current_round_pairs(matchmaking.generate_round_robin(entrant_ids), lambda label: label, results_by_key)
     history = _already_played(results_so_far)
-    next_matches = matchmaking.optimize_match_order(next_matches, history)
-    annotated = matchmaking.annotate_rest(next_matches, history)
+    ordered = matchmaking.optimize_match_order(next_matches, history)
+    annotated = matchmaking.annotate_rest(ordered, history)
     standings = compute_round_robin_standings(entrant_ids, results_so_far, scoring_method)
     return StageProgress(next_matches=annotated, standings=standings, is_complete=not annotated)
 
@@ -159,14 +180,14 @@ def _progress_grouped_round_robin(
     group_standings: list[GroupStandings] = []
     for i, group in enumerate(groups):
         label = f"Group {chr(65 + i)}"
-        group_results = [r for r in results_so_far if r.entrant_a in group and r.entrant_b in group]
-        for rnd in matchmaking.generate_round_robin(group):
-            for a, b in rnd.pairs:
-                if a is None or b is None:
-                    continue
-                round_label = f"{label} · {rnd.round_label}"
-                if (frozenset({a, b}), round_label) not in results_by_key:
-                    all_next_matches.append((a, b, round_label))
+        group_results = [r for r in results_so_far if all(p in group for p in r.participants)]
+        # each group is its own independent round-robin schedule (groups can even differ in size -
+        # see assign_groups), so "current round" is scoped per group: group A can be on its Round 3
+        # while group B is still on Round 1, since they share no entrants and don't block each
+        # other - only WITHIN one group does a later round stay hidden until its own is decided.
+        all_next_matches.extend(
+            _current_round_pairs(matchmaking.generate_round_robin(group), lambda rl, label=label: f"{label} · {rl}", results_by_key)
+        )
         group_standings.append(GroupStandings(
             group_label=label, entrant_ids=group,
             standings=compute_round_robin_standings(group, group_results, scoring_method),
@@ -185,67 +206,302 @@ def _progress_grouped_round_robin(
     return StageProgress(next_matches=annotated, standings=[], is_complete=not annotated, groups=group_standings)
 
 
-def _merge_playoff_standings(group: GroupStandings, tied_sub_standings: list[StandingsRow]) -> GroupStandings:
-    """Once a group's tie-break matches are all decided, folds the resulting order back into that
-    group's own standings: entrants that were already clear of the tie keep their exact original
-    row untouched; the ones that were tied get distinct ranks (in tie-break order) spliced in
-    starting at the rank they all shared before - their win/loss/points stay exactly as the group
-    stage itself produced, since those numbers describe the group stage, not the tie-break
-    matches used only to order them. If the tie-break matches themselves still leave some of them
-    tied (e.g. a 4-way mini round robin that doesn't fully separate everyone), that residual
-    tied_with is preserved as-is - downstream advancement will surface it as an ordinary tie to
-    resolve manually, exactly like any other tie in this engine."""
+def _merge_playoff_membership(group: GroupStandings, cutoff_rank: int, tiers: list[list[str]]) -> GroupStandings:
+    """Once a straddling cluster's own membership (not full order - see _resolve_cluster) is
+    settled - fully or partway through - folds that back into the group's real standings:
+    entrants that were already clear of the tie keep their exact original row untouched; the
+    cluster splits into consecutive new tied groups, one per (non-empty) list in `tiers`, in the
+    order given - each sharing its own rank starting at `cutoff_rank` and stepping forward by the
+    previous tier's size, since only membership within a tier was ever determined, not further
+    internal order. Typically 2 tiers (still-qualifying / not), but a cluster mid-resolution via a
+    3-way match can have 3: confirmed-through, still-contesting, and (once some rounds are behind
+    it) already-eliminated - see _resolve_cluster's own docstring for why a 3-way match's winner
+    is provably safe before its 2 losers are. Win/loss/points stay exactly as the group stage
+    itself produced - those numbers describe the group stage, not the tie-break matches used only
+    to settle membership."""
+    all_moved = {entrant_id for tier in tiers for entrant_id in tier}
     by_id = {row.entrant_id: row for row in group.standings}
-    tied_ids = {row.entrant_id for row in tied_sub_standings}
-    cutoff_rank = by_id[tied_sub_standings[0].entrant_id].rank
-    new_rows = [row for row in group.standings if row.entrant_id not in tied_ids]
-    for sub_row in tied_sub_standings:
-        original = by_id[sub_row.entrant_id]
-        new_rows.append(StandingsRow(
-            entrant_id=sub_row.entrant_id, wins=original.wins, losses=original.losses, points=original.points,
-            rank=cutoff_rank + sub_row.rank - 1, tied_with=sub_row.tied_with,
-        ))
+    new_rows = [row for row in group.standings if row.entrant_id not in all_moved]
+    rank = cutoff_rank
+    for tier in tiers:
+        for entrant_id in tier:
+            original = by_id[entrant_id]
+            new_rows.append(StandingsRow(
+                entrant_id=entrant_id, wins=original.wins, losses=original.losses, points=original.points,
+                rank=rank, tied_with=[e for e in tier if e != entrant_id],
+            ))
+        rank += len(tier)
     new_rows.sort(key=lambda r: (r.rank, r.entrant_id))
     return GroupStandings(group_label=group.group_label, entrant_ids=group.entrant_ids, standings=new_rows)
 
 
+def _rematch_cost(gap: int | None) -> float:
+    """How bad a rematch is, as a function of how long ago the pair last met - never having met
+    (gap is None) costs nothing; meeting again costs more the MORE RECENTLY they last fought.
+    1/(gap+1) is a smooth, strictly decreasing map from "just met" (cost 1) down toward 0 as the
+    gap grows - always < 1, so recency never outweighs a same-team/city collision, only refines
+    ordering among otherwise-equal candidates. Shared with app.services.simulation's own qualifier
+    -seeding use of the same idea (see that module's _rematch_cost callers) - this is the one
+    canonical definition, kept here since stage_progression is the reusable layer."""
+    return 0.0 if gap is None else 1.0 / (gap + 1)
+
+
+def _pairwise_cost(a: str, b: str, team_of: dict[str, str], city_of: dict[str, str], matches_since_met: dict[frozenset, int]) -> tuple[int, int, float]:
+    """How badly `a` and `b` collide if matched against each other - (same_team, same_city,
+    rematch_cost), compared lexicographically (strongest avoidance first): same TEAM (real teams
+    often share a pit crew or near-identical robots), same CITY (regional rivals, weaker signal),
+    then a graded rematch cost (see _rematch_cost) - the weakest signal, and the only graded one."""
+    same_team = team_of.get(a) is not None and team_of.get(a) == team_of.get(b)
+    same_city = city_of.get(a) is not None and city_of.get(a) == city_of.get(b)
+    rematch_cost = _rematch_cost(matches_since_met.get(frozenset({a, b})))
+    return (int(same_team), int(same_city), rematch_cost)
+
+
+def _group_cost(group: tuple[str, ...], team_of: dict[str, str], city_of: dict[str, str], matches_since_met: dict[frozenset, int]) -> tuple[int, int, float]:
+    """Sum of _pairwise_cost across every pair within one proposed match (3 pairs for a 3-way
+    match, 1 for a 2-way) - still lexicographic, so a group with zero same-team pairs always beats
+    one with any, regardless of city/rematch cost."""
+    total = (0, 0, 0.0)
+    for a, b in itertools.combinations(group, 2):
+        cost = _pairwise_cost(a, b, team_of, city_of, matches_since_met)
+        total = tuple(x + y for x, y in zip(total, cost))
+    return total
+
+
+def _build_reduction_groups(
+    pool: list[str], num_3way: int, num_2way: int,
+    team_of: dict[str, str], city_of: dict[str, str], matches_since_met: dict[frozenset, int],
+) -> tuple[list[tuple[str, str, str]], list[tuple[str, str]]]:
+    """Partitions `pool` into `num_3way` 3-way groups and `num_2way` 2-way groups (consuming
+    exactly 3*num_3way + 2*num_2way of pool - see _round_reduction_plan for how those counts are
+    chosen; anyone left over simply isn't included in either list), greedily minimizing team/city/
+    rematch-recency collisions (see _group_cost). Builds one group at a time - 3-way groups first,
+    since they carry more pairwise interactions to get right (3 pairs vs 1) - always picking
+    whichever valid combination from what's left has the lowest cost, ties broken deterministically
+    by the combination itself. Pool sizes here are always small (a tied cluster within one stage),
+    so exhaustively checking every remaining combination each pick is cheap."""
+    remaining = sorted(pool)
+    threes: list[tuple[str, str, str]] = []
+    twos: list[tuple[str, str]] = []
+    for _ in range(num_3way):
+        best = min(
+            itertools.combinations(remaining, 3),
+            key=lambda combo: (_group_cost(combo, team_of, city_of, matches_since_met), combo),
+        )
+        threes.append(best)
+        for e in best:
+            remaining.remove(e)
+    for _ in range(num_2way):
+        best = min(
+            itertools.combinations(remaining, 2),
+            key=lambda combo: (_group_cost(combo, team_of, city_of, matches_since_met), combo),
+        )
+        twos.append(best)
+        for e in best:
+            remaining.remove(e)
+    return threes, twos
+
+
+def _greedy_no_bye_split(pool_size: int, allow_three_way: bool) -> tuple[int, int]:
+    """Max (num_3way, num_2way) covering ALL of pool_size with zero leftover, maximizing 3-way
+    matches (allowed at all) since each removes 2 of 3 from contention in one match - the most
+    efficient way to narrow a tied cluster down. 2 and 3 are coprime, so some split with zero
+    remainder always exists for pool_size >= 2 when 3-way is allowed."""
+    if allow_three_way:
+        x = pool_size // 3
+        while x >= 0:
+            remainder = pool_size - 3 * x
+            if remainder % 2 == 0:
+                return x, remainder // 2
+            x -= 1
+        return 0, 0  # unreachable for pool_size >= 2
+    if pool_size % 2 == 0:
+        return 0, pool_size // 2
+    return 0, (pool_size - 1) // 2  # one entrant sits out this round (2-way-only, odd pool)
+
+
+def _round_reduction_plan(pool_size: int, target: int, allow_three_way: bool) -> tuple[int, int]:
+    """How to structure ONE round reducing `pool_size` tied candidates toward `target` survivors
+    (pool_size > target is guaranteed by the caller - see _resolve_cluster). Prefers 3-way matches
+    over 2-way (each eliminates 2 instead of 1, converging faster) and, whenever the WHOLE current
+    pool can keep contesting without dropping below target, has everyone play - no free byes while
+    the outcome for the group as a whole is still undecided, matching how an ordinary elimination
+    round works. Only once playing everyone would overshoot PAST target does it fall back to
+    playing just enough of the pool to eliminate exactly the remaining excess, since everyone left
+    out at that point is already guaranteed to advance regardless of how that decider goes."""
+    excess = pool_size - target
+    full_x, full_y = _greedy_no_bye_split(pool_size, allow_three_way)
+    if 2 * full_x + full_y <= excess:
+        return full_x, full_y
+    if allow_three_way:
+        x = excess // 2
+        y = excess - 2 * x
+    else:
+        x, y = 0, excess
+    return x, y
+
+
+def _matches_since_met_within(rounds_history: list[list[MatchResult]]) -> dict[frozenset, int]:
+    """Like a cross-stage "matches since met" tally, but scoped to one cluster's own resolution
+    rounds (see _resolve_cluster) and measured in ROUNDS rather than individual matches - matches
+    within the same round happen concurrently, with no meaningful order between them, so treating
+    everyone decided in one round as equally "that round ago" is the right granularity here."""
+    last_met_round: dict[frozenset, int] = {}
+    for round_index, results in enumerate(rounds_history):
+        for r in results:
+            for a, b in itertools.combinations(r.participants, 2):
+                last_met_round[frozenset({a, b})] = round_index
+    current_round = len(rounds_history)
+    return {pair: current_round - 1 - last_index for pair, last_index in last_met_round.items()}
+
+
+def _resolve_cluster(
+    tied: list[str], slots_needed: int, label: str, cluster_rank: int, allow_three_way: bool,
+    results_by_key: dict, team_of: dict[str, str], city_of: dict[str, str],
+) -> tuple[list[str], list[str], list[str], bool, list[tuple[str, str, str]], list[tuple[str, str, str, str]]]:
+    """Adaptively replays this cluster's own elimination-style reduction from round 1 forward,
+    using whatever results (2-way or 3-way - both are just MatchResult, see that dataclass) have
+    already been recorded in `results_by_key`. Returns (confirmed_through, still_contesting,
+    eliminated_so_far, is_resolved, pending_2way, pending_3way):
+    - `confirmed_through` is only ever non-empty WHILE the cluster is still resolving - a 3-way
+      match's winner is provably safe the moment that match is decided (only ITS OWN 2 losers
+      remain contested - see the "prefer 3-way" branch below), so they're split out from
+      `still_contesting` immediately rather than waiting for the whole cluster to finish, the same
+      "show real progress every round" principle eliminated_so_far already follows elsewhere in
+      this function. Once the cluster is fully resolved there's no remaining uncertainty left to
+      keep them visually distinct, so this is always [] then - see `still_contesting` below.
+    - `still_contesting` is whoever doesn't have a fixed final fate yet - while still narrowing
+      down, exactly `slots_needed - len(confirmed_through)`; once `is_resolved` is True, it's the
+      WHOLE final winning set instead (confirmed_through folded back in).
+    - `eliminated_so_far` accumulates every entrant cut by a round that's ALREADY fully decided,
+      even while a later round is still pending - each completed round narrows the field for good
+      (losers never come back), so there's no reason to wait for the WHOLE cluster to finish
+      before reflecting that in the group's standings.
+    - a round with any undecided match returns immediately with THAT round's pending matches -
+      later rounds stay hidden until this one is fully decided, the same incremental-reveal
+      principle used elsewhere in this module for round_robin/swiss/elimination brackets."""
+    pool = sorted(tied)
+    confirmed: list[str] = []
+    eliminated: list[str] = []
+    round_number = 1
+    rounds_history: list[list[MatchResult]] = []
+    # Set only right after a "prefer 3-way over excluding someone" round (see below) - the two
+    # entrants who lost that 3-way still need a decider before either of them is confirmed out,
+    # since a 3-way's loss doesn't carry any order between 2nd and 3rd place on its own.
+    pending_decider: tuple[str, str] | None = None
+
+    while len(pool) > slots_needed - len(confirmed):
+        round_label = f"{label} · Playoff Round {round_number} (rank {cluster_rank})"
+
+        if pending_decider is not None:
+            a, b = pending_decider
+            result = results_by_key.get((frozenset({a, b}), round_label))
+            if result is None:
+                return confirmed, pool, eliminated, False, [(a, b, round_label)], []
+            loser = result.losers[0]
+            eliminated.append(loser)
+            pool = sorted(e for e in pool if e != loser)
+            rounds_history.append([result])
+            pending_decider = None
+            round_number += 1
+            continue
+
+        remaining_target = slots_needed - len(confirmed)
+        excess = len(pool) - remaining_target
+        matches_since_met = _matches_since_met_within(rounds_history)
+
+        if excess == 1 and allow_three_way and len(pool) >= 3:
+            # The ordinary plan for eliminating exactly 1 more is a single 2-way decider (see
+            # _round_reduction_plan) - correct, but it necessarily leaves everyone outside that
+            # pair sitting out untouched, even though a 3-way match could include one more person
+            # instead. Run that 3-way instead: its winner is immediately safe (moved into
+            # `confirmed`), and its 2 losers go into a decider (the pending_decider case above)
+            # rather than being eliminated outright - a 3-way match only ever tells us who's BEST
+            # of the 3, not who's worst, so eliminating both losers here would risk cutting
+            # someone who should have gone through. This costs one extra round for a strictly
+            # better outcome: one more entrant actually gets to compete instead of an arbitrary
+            # bye.
+            threes, _ = _build_reduction_groups(pool, 1, 0, team_of, city_of, matches_since_met)
+            a, b, c = threes[0]
+            result = results_by_key.get((frozenset({a, b, c}), round_label))
+            if result is None:
+                return confirmed, pool, eliminated, False, [], [(a, b, c, round_label)]
+            winner = result.winner
+            confirmed.append(winner)
+            pool = sorted(e for e in pool if e != winner)
+            pending_decider = tuple(sorted(result.losers))
+            rounds_history.append([result])
+            round_number += 1
+            continue
+
+        num_3way, num_2way = _round_reduction_plan(len(pool), remaining_target, allow_three_way)
+        threes, twos = _build_reduction_groups(pool, num_3way, num_2way, team_of, city_of, matches_since_met)
+
+        pending_3way: list[tuple[str, str, str, str]] = []
+        pending_2way: list[tuple[str, str, str]] = []
+        winners: list[str] = []
+        decided: list[MatchResult] = []
+
+        for a, b, c in threes:
+            result = results_by_key.get((frozenset({a, b, c}), round_label))
+            if result is None:
+                pending_3way.append((a, b, c, round_label))
+            else:
+                winners.append(result.winner)
+                decided.append(result)
+        for a, b in twos:
+            result = results_by_key.get((frozenset({a, b}), round_label))
+            if result is None:
+                pending_2way.append((a, b, round_label))
+            else:
+                winners.append(result.winner)
+                decided.append(result)
+
+        if pending_2way or pending_3way:
+            return confirmed, pool, eliminated, False, pending_2way, pending_3way
+
+        rounds_history.append(decided)
+        participants = {e for group in threes for e in group} | {e for group in twos for e in group}
+        eliminated.extend(sorted(participants - set(winners)))
+        sitting_out = [e for e in pool if e not in participants]
+        pool = sorted(winners + sitting_out)
+        round_number += 1
+
+    return [], confirmed + pool, eliminated, True, [], []
+
+
 def _progress_group_playoff(
     format_config: dict, entrant_ids: list[str], results_so_far: list[MatchResult],
-    three_way_results: list[ThreeWayMatchResult], source_groups: list[GroupStandings], own_advancement_count: int | None,
+    source_groups: list[GroupStandings], own_advancement_count: int | None,
+    team_of: dict[str, str], city_of: dict[str, str],
 ) -> StageProgress:
-    """Schedules extra matches so the top N finishers in each of a preceding grouped_round_robin
-    stage's groups aren't tied, instead of asking the admin to break every tie by hand. N (passed
-    in as own_advancement_count - see compute_stage_progress) is split across groups the same way
-    grouped_round_robin's own advancement into a next stage is (see _distribute_evenly).
+    """Schedules extra matches so it's always unambiguous WHICH entrants are among the top N
+    finishers in each of a preceding stage's groups, instead of asking the admin to break every
+    tie by hand. N (passed in as own_advancement_count - see compute_stage_progress) is split
+    across groups the same way grouped_round_robin's own advancement into a next stage is (see
+    _distribute_evenly).
 
-    Every tied cluster (entrants sharing a rank) whose rank falls at or before a group's own N is
-    resolved - not just a cluster that straddles the cutoff (some qualify, some don't). Even when
-    an entire tied cluster will clearly all advance regardless of order (e.g. 3 tied at rank 1
-    with N=3), their relative order is still undetermined and worth a clean answer for seeding the
-    next stage - "the first N aren't tied" means fully ordered, not just "no ambiguity about who
-    advances." A group can have more than one such cluster (e.g. 2 tied for 1st AND 2 tied for
-    3rd) - each is resolved independently.
+    The job here is membership at the cutoff, not full internal order - a tied cluster only gets
+    resolved if it actually STRADDLES the cutoff (some of its members would qualify, some
+    wouldn't). A cluster entirely above the cutoff (e.g. 3 tied for 1st with N=8) is left tied -
+    they're all through regardless of order, so there's nothing worth fighting over. A cluster
+    entirely below the cutoff is likewise left alone - none of them are advancing either way. Only
+    when the cutoff itself falls inside a cluster (e.g. 2 tied for the last spot of N=2, or 10 tied
+    spanning positions 6-15 when N=8) does it matter, since some of those tied entrants advance
+    and some don't and there's no way to tell which from the standings alone.
 
-    Each cluster gets either:
-    - a single 3-way match (format_config["allow_three_way_matches"], only when exactly 3 are
-      tied) - its winner is unambiguously ranked above the other two. A follow-up 2-way decider
-      between those two only runs if more than one of the cluster's slots actually fall within N
-      (either because 2+ of them still need to be told apart to know who advances, or - when
-      every member of the cluster is within N - for full seeding order); if only the winner's own
-      slot was ever being contested, the other two are left tied with each other, since neither
-      their order nor a second match changes anything.
-    - otherwise a full mini round robin among every tied entrant (matchmaking.generate_round_robin),
-      same as a normal round_robin stage.
-    Once every scheduled match for a cluster is decided, its own mini-standings get spliced back
-    into that group's real standings (_merge_playoff_standings) - if that still leaves some of
-    them tied (a mini round robin doesn't always fully separate 4+ tied entrants), that's left as
-    an ordinary tie for the *next* stage's own advancement logic to surface for manual resolution,
-    exactly like grouped_round_robin's tie-break already works."""
+    A straddling cluster is resolved by _resolve_cluster's own adaptive, round-gated elimination
+    process - preferring 3-way matches over 2-way (format_config["allow_three_way_matches"]),
+    never running more matches in one round than the cluster actually needs, and never revealing a
+    later round until the current one is fully decided (same incremental-reveal principle used
+    elsewhere in this module). Once a cluster's membership is settled, it's spliced back into that
+    group's real standings as two new tied groups - winners and losers - via
+    _merge_playoff_membership; a cluster still mid-resolution keeps its original rows untouched in
+    updated_group until then."""
     allow_three_way = bool(format_config.get("allow_three_way_matches"))
     count = own_advancement_count or len(entrant_ids)
     per_group_counts = _distribute_evenly(count, len(source_groups))
     results_by_key = _results_by_key(results_so_far)
-    three_way_by_key = {(frozenset(r.participants), r.round_label): r for r in three_way_results}
 
     next_matches: list[tuple[str, str, str]] = []
     three_way_matches: list[tuple[str, str, str, str]] = []
@@ -257,10 +513,13 @@ def _progress_group_playoff(
         for row in group.standings:
             if row.tied_with:
                 by_rank.setdefault(row.rank, []).append(row.entrant_id)
-        # a cluster needs resolving if its rank falls within the top N - even one member being a
-        # qualifier means the whole cluster's order matters (either for who advances, or, if all
-        # of them clearly do, for how they're seeded into whatever comes next)
-        clusters = sorted((rank, ids) for rank, ids in by_rank.items() if rank <= group_n)
+        # a cluster spans positions [rank, rank + len(ids) - 1] (rank is shared by every member -
+        # see standings._rank_by_points) - it needs resolving only if the cutoff falls strictly
+        # inside that span, i.e. some members are within the top N and some aren't. A cluster
+        # entirely within N (rank + len(ids) - 1 <= group_n) or entirely past it (rank > group_n)
+        # is left tied - either way membership is already unambiguous, so there's nothing to fight
+        # over even though the cluster's own internal order stays undetermined.
+        clusters = sorted((rank, ids) for rank, ids in by_rank.items() if rank <= group_n < rank + len(ids) - 1)
 
         if not clusters:
             updated_groups.append(group)
@@ -270,60 +529,22 @@ def _progress_group_playoff(
         for cluster_rank, tied in clusters:
             # how many of this cluster's members actually fall within the top N - a cluster
             # starting at rank 2 with N=2 only has 1 slot open (rank 1 already took the other),
-            # even though all 3 members share that rank; a cluster starting at rank 1 with N>=
-            # its whole size has every member contesting a slot (full seeding order wanted, see
-            # the module docstring)
+            # even though all 3 members share that rank
             slots_needed = min(len(tied), group_n - (cluster_rank - 1))
-            playoff_results: list[MatchResult] = []
-            pending = False
-
-            if allow_three_way and len(tied) == 3:
-                a, b, c = tied
-                round_label = f"{label} · 3-way tiebreak (rank {cluster_rank})"
-                three_way_result = three_way_by_key.get((frozenset({a, b, c}), round_label))
-                if three_way_result is None:
-                    three_way_matches.append((a, b, c, round_label))
-                    pending = True
-                else:
-                    winner = three_way_result.winner
-                    loser_a, loser_b = [e for e in tied if e != winner]
-                    # synthetic results just to reuse compute_round_robin_standings's scoring
-                    # below - round_label collisions are harmless there, it never keys off it
-                    playoff_results.append(MatchResult(winner, loser_a, winner, round_label))
-                    playoff_results.append(MatchResult(winner, loser_b, winner, round_label))
-                    if slots_needed > 1:
-                        # more than the outright winner is needed (either to fill a second
-                        # contested slot, or - when slots_needed equals the whole cluster size -
-                        # for full seeding order) - a 3-way match only ever names ONE winner, so
-                        # the other two need their own decider to settle which fills the rest
-                        decider_label = f"{label} · Playoff decider (rank {cluster_rank})"
-                        decider_result = results_by_key.get((frozenset({loser_a, loser_b}), decider_label))
-                        if decider_result is None:
-                            next_matches.append((loser_a, loser_b, decider_label))
-                            pending = True
-                        else:
-                            playoff_results.append(decider_result)
-                    # else: only the winner's slot was actually being contested - the other two
-                    # are both excluded (or both already secure) either way, so their relative
-                    # order doesn't matter and is left tied
-            else:
-                for rnd in matchmaking.generate_round_robin(tied):
-                    for a, b in rnd.pairs:
-                        if a is None or b is None:
-                            continue
-                        round_label = f"{label} · {rnd.round_label} (playoff rank {cluster_rank})"
-                        result = results_by_key.get((frozenset({a, b}), round_label))
-                        if result is None:
-                            next_matches.append((a, b, round_label))
-                            pending = True
-                        else:
-                            playoff_results.append(result)
-
-            if pending:
-                continue  # this cluster's rows stay as-is in updated_group until its matches are decided
-
-            tied_sub_standings = compute_round_robin_standings(tied, playoff_results, "simple_points")
-            updated_group = _merge_playoff_standings(updated_group, tied_sub_standings)
+            confirmed_through, still_contesting, eliminated_so_far, is_resolved, pending_2way, pending_3way = _resolve_cluster(
+                tied, slots_needed, label, cluster_rank, allow_three_way, results_by_key, team_of, city_of,
+            )
+            if pending_2way or pending_3way:
+                next_matches.extend(pending_2way)
+                three_way_matches.extend(pending_3way)
+            # always reflect whatever's been decided so far, even mid-resolution - a round that's
+            # already fully decided permanently narrows the field (see _resolve_cluster), so the
+            # standings shouldn't sit frozen at the original tie until every last round is done;
+            # when nothing's been decided yet this is a no-op (still_contesting == tied, nothing
+            # confirmed or eliminated), so no separate branch is needed for that case
+            updated_group = _merge_playoff_membership(
+                updated_group, cluster_rank, [confirmed_through, still_contesting, eliminated_so_far]
+            )
 
         updated_groups.append(updated_group)
 
@@ -408,7 +629,7 @@ def _loser_of(a: str | None, b: str | None, round_label: str, results_by_key: di
     result = results_by_key.get((frozenset({a, b}), round_label))
     if result is None:
         return None
-    return result.entrant_b if result.winner == result.entrant_a else result.entrant_a
+    return result.losers[0]
 
 
 def _elimination_round_label(participant_count: int) -> str:
@@ -564,7 +785,6 @@ def _progress_rumble(played: bool) -> StageProgress:
 def compute_stage_progress(
     stage_format: str, format_config: dict, entrant_ids: list[str], results_so_far: list[MatchResult],
     team_of: dict[str, str] | None = None, city_of: dict[str, str] | None = None,
-    three_way_results: list[ThreeWayMatchResult] | None = None,
     source_groups: list[GroupStandings] | None = None, own_advancement_count: int | None = None,
     rumble_played: bool = False,
 ) -> StageProgress:
@@ -580,10 +800,11 @@ def compute_stage_progress(
     here is; callers source them however fits (app.services.simulation's synthetic maps today, a
     real Entry/Robot/Team join once live-event stage advancement is built).
 
-    three_way_results/source_groups/own_advancement_count are group_playoff-only: that format
-    needs its own decided 3-way matches, the *previous* (grouped_round_robin) stage's finished
-    groups to know who's tied, and a target N to know how many per group must end up tie-free.
-    That N is NOT read from the group_playoff Stage's own advancement_count column - a
+    source_groups/own_advancement_count are group_playoff-only: that format needs the *previous*
+    (grouped_round_robin) stage's finished groups to know who's tied, and a target N to know how
+    many per group must end up tie-free (its own decided 3-way matches just flow through
+    results_so_far like everything else - see MatchResult). That N is NOT read from the
+    group_playoff Stage's own advancement_count column - a
     group_playoff never actually reduces the entrant count itself (see app.services.simulation's
     build_simulation_view), so its own field would just be a second place to keep in sync with
     whatever the real next stage needs; own_advancement_count here is that next stage's own
@@ -596,7 +817,8 @@ def compute_stage_progress(
         return _progress_grouped_round_robin(format_config, entrant_ids, results_so_far, team_of or {}, city_of or {})
     if stage_format == "group_playoff":
         return _progress_group_playoff(
-            format_config, entrant_ids, results_so_far, three_way_results or [], source_groups or [], own_advancement_count,
+            format_config, entrant_ids, results_so_far, source_groups or [], own_advancement_count,
+            team_of or {}, city_of or {},
         )
     if stage_format == "swiss":
         return _progress_swiss(format_config, entrant_ids, results_so_far, team_of or {}, city_of or {})
