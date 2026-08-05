@@ -39,8 +39,22 @@
   align-items: end;
   gap: .75rem;
   flex-wrap: wrap;
+  /* Overrides the row's own end-alignment (see .stage-row-grid) for this column specifically: a
+     lone checkbox (e.g. Playoffs, whose only extra is "Allow 3-way matches") is much shorter than
+     the label+input columns beside it, so bottom-aligning it like those would pin it to the very
+     bottom of the row instead of centering it in the available height. Columns whose content is
+     already as tall as the row (Entrants, Matches per entrant, Rounds) fill that height either
+     way, so this has no effect on them. */
+  align-self: center;
 }
-.stage-checkbox-label { display: flex; align-items: center; gap: .5rem; cursor: pointer; font-size: .95rem; }
+.stage-checkbox-label {
+  display: flex; align-items: center; gap: .5rem; cursor: pointer; font-size: .95rem;
+  /* Same reasoning one level down: when a checkbox sits beside a taller label+input field within
+     this row (e.g. Entrants + "3rd/4th playoff" on a single-elimination stage), center it against
+     that field's full height instead of the container's default end-alignment sitting it flush
+     with the input's own bottom edge. */
+  align-self: center;
+}
 .stage-number-field { display: flex; flex-direction: column; gap: .25rem; }
 .stage-col-actions { display: flex; gap: .35rem; }
 @media (max-width: 800px) {
