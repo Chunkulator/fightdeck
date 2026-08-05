@@ -6,72 +6,110 @@
 <p><a href="/events/{{ event.id }}/eo" class="muted">&larr; EO dashboard</a></p>
 <h1>{{ weight_class.name }} — Competition Design</h1>
 <p class="muted" style="font-size:.85rem;">
-  Each stage's entrants come from the stage above it (the top stage always starts from the full
-  entrant field - its own "Advances in" value is ignored). At least one phase isn't required here -
-  a stage can be single- or double-elimination with an optional 3rd/4th playoff, round robin,
-  a FIFA-style group round robin, Swiss, or a group playoff. A group playoff goes directly after a
-  group round robin and schedules extra matches so the top finishers in every group are never left
-  tied, instead of asking you to break the tie by hand - it passes every entrant through unchanged,
-  so it automatically uses whatever the *next* real stage's own "Advances in" needs (no number to
-  set on the group playoff stage itself). "Allow 3-way matches" breaks an exact 3-way tie with one
-  3-robot match instead of a mini round robin. A rumble is a single all-in match open to every
-  robot at the competition, not just whoever's still in by that point - there's no winner and no
-  ranking, just a "this happened" confirmation - typically added as a festival-style stage at the
-  very end of an event.
+  Each stage draws its entrants from the one above it (the top stage sets the field size directly)
+  and can be a Round Robin, Group Round Robin, Swiss, Single/Double Elimination, Playoffs (auto-
+  resolves ties into the next stage), or Rumble (a winner-less, all-in free-for-all).
 </p>
+
+<style>
+/* Format/Stage name/Ruleset are fixed-width columns (not content-sized flex items) so they line
+   up underneath each other across every stage row, regardless of how long that row's selected
+   format's label or ruleset name happens to be. Stage name gets whatever's left over (minmax
+   keeps it from collapsing on a narrow viewport before the row wraps at the breakpoint below).
+   Extras is its own fixed-width 4th column sized to comfortably fit the widest combination any
+   one format shows there (Entrants + a checkbox) - narrower combinations (e.g. just "Allow 3-way
+   matches" alone) simply leave the rest of the column's width unused rather than shifting the
+   Actions column that follows. */
+.stage-row-grid {
+  display: grid;
+  grid-template-columns: 12rem minmax(9rem, 1fr) 12rem 15rem auto;
+  gap: .75rem;
+  align-items: end;
+}
+.stage-col-format select, .stage-col-name input, .stage-col-ruleset select { width: 100%; }
+/* Matches the font-size the rest of this page's <input>/<select> elements render at by default
+   (style.css's shared `input, select` rule leaves font-size unset, so browsers fall back to their
+   own UA default for form controls - noticeably smaller than ordinary text) - stated explicitly
+   here instead so a plain-text checkbox label (.stage-checkbox-label below) has a concrete value
+   to match rather than an implicit browser default. */
+.stage-row-grid input, .stage-row-grid select { font-size: .95rem; }
+.stage-field-label { display: block; font-size: .85rem; margin-bottom: .25rem; }
+.stage-col-extras {
+  display: flex;
+  align-items: end;
+  gap: .75rem;
+  flex-wrap: wrap;
+}
+.stage-checkbox-label { display: flex; align-items: center; gap: .5rem; cursor: pointer; font-size: .95rem; }
+.stage-number-field { display: flex; flex-direction: column; gap: .25rem; }
+.stage-col-actions { display: flex; gap: .35rem; }
+@media (max-width: 800px) {
+  /* Below this width there's no room left for 4 real columns + actions - fall back to the
+     original stacked layout rather than truncating or forcing a horizontal scroll. */
+  .stage-row-grid { grid-template-columns: 1fr; }
+  .stage-col-actions { justify-content: flex-end; }
+}
+</style>
 
 {% macro stage_row(stage) %}
 <div class="stage-row" style="border:1px solid var(--border); border-radius:10px; padding:1rem; margin-bottom:.75rem;">
   <input type="hidden" name="stage_id" value="{{ stage.id if stage else '' }}">
-  <div style="display:flex; gap:.75rem; flex-wrap:wrap; align-items:flex-end;">
-    <label style="flex:1; min-width:10rem;">
-      <span class="muted" style="display:block; font-size:.85rem; margin-bottom:.25rem;">Stage name</span>
-      <input type="text" name="stage_name" autocomplete="off" value="{{ stage.name if stage else '' }}" placeholder="e.g. Round Robin" style="width:100%;">
-    </label>
-    <label>
-      <span class="muted" style="display:block; font-size:.85rem; margin-bottom:.25rem;">Format</span>
+  <div class="stage-row-grid">
+    <label class="stage-col-format">
+      <span class="stage-field-label muted">Format</span>
       <select name="stage_format" class="stage-format-select" onchange="updateFormatExtras(this)">
-        <option value="round_robin" {{ 'selected' if stage and stage.format == 'round_robin' }}>Round robin</option>
+        <option value="round_robin" {{ 'selected' if stage and stage.format == 'round_robin' }}>Full round robin</option>
         <option value="grouped_round_robin" {{ 'selected' if stage and stage.format == 'grouped_round_robin' }}>Group round robin</option>
-        <option value="group_playoff" {{ 'selected' if stage and stage.format == 'group_playoff' }}>Group playoff</option>
+        <option value="group_playoff" {{ 'selected' if stage and stage.format == 'group_playoff' }}>Playoffs</option>
         <option value="swiss" {{ 'selected' if stage and stage.format == 'swiss' }}>Swiss</option>
         <option value="single_elimination" {{ 'selected' if stage and stage.format == 'single_elimination' }}>Single elimination</option>
         <option value="double_elimination" {{ 'selected' if stage and stage.format == 'double_elimination' }}>Double elimination</option>
         <option value="rumble" {{ 'selected' if stage and stage.format == 'rumble' }}>Rumble</option>
       </select>
     </label>
-    <label>
-      <span class="muted" style="display:block; font-size:.85rem; margin-bottom:.25rem;">Ruleset</span>
+    <label class="stage-col-name">
+      <span class="stage-field-label muted">Stage name</span>
+      <input type="text" name="stage_name" autocomplete="off" value="{{ stage.name if stage else '' }}" placeholder="e.g. Round Robin">
+    </label>
+    <label class="stage-col-ruleset">
+      <span class="stage-field-label muted">Ruleset</span>
       <select name="stage_ruleset_id">
         {% for rs in rulesets %}<option value="{{ rs.id }}" {{ 'selected' if stage and stage.ruleset_id == rs.id }}>{{ rs.name }}</option>{% endfor %}
       </select>
     </label>
-    <label class="advances-in-wrap" style="display:{{ 'none' if stage and stage.format in ('group_playoff', 'rumble') else 'inline-block' }};">
-      <span class="muted" style="display:block; font-size:.85rem; margin-bottom:.25rem;">Advances in</span>
-      <input type="number" name="stage_advancement_count" autocomplete="off" min="1" value="{{ stage.advancement_count if stage and stage.advancement_count else '' }}" placeholder="all" style="width:5rem;" oninput="recalcMatchCounts()">
-    </label>
-    <label class="bronze-match-wrap" style="display:{{ 'flex' if stage and stage.format == 'single_elimination' else 'none' }}; align-items:center; gap:.5rem; cursor:pointer;">
-      <input type="checkbox" class="bronze-match-checkbox" onchange="syncFormatConfig(this.closest('.stage-row')); recalcMatchCounts()" {{ 'checked' if stage and stage.format_config.get('bronze_match') }}>
-      3rd/4th playoff
-    </label>
-    <label class="matches-per-entrant-wrap" style="display:{{ 'flex' if stage and stage.format == 'grouped_round_robin' else 'none' }}; flex-direction:column; gap:.25rem;">
-      <span class="muted" style="font-size:.85rem;">Matches per entrant</span>
-      <input type="number" class="matches-per-entrant-input" min="1" style="width:5rem;"
-             value="{{ stage.format_config.get('matches_per_entrant', 3) if stage and stage.format == 'grouped_round_robin' else 3 }}"
-             oninput="syncFormatConfig(this.closest('.stage-row')); recalcMatchCounts()">
-    </label>
-    <label class="swiss-rounds-wrap" style="display:{{ 'flex' if stage and stage.format == 'swiss' else 'none' }}; flex-direction:column; gap:.25rem;">
-      <span class="muted" style="font-size:.85rem;">Rounds</span>
-      <input type="number" class="swiss-rounds-input" min="1" style="width:5rem;"
-             value="{{ stage.format_config.get('rounds', 5) if stage and stage.format == 'swiss' else 5 }}"
-             oninput="syncFormatConfig(this.closest('.stage-row')); recalcMatchCounts()">
-    </label>
-    <label class="three-way-wrap" style="display:{{ 'flex' if stage and stage.format == 'group_playoff' else 'none' }}; align-items:center; gap:.5rem; cursor:pointer;">
-      <input type="checkbox" class="three-way-checkbox" onchange="syncFormatConfig(this.closest('.stage-row'))" {{ 'checked' if stage and stage.format_config.get('allow_three_way_matches') }}>
-      Allow 3-way matches
-    </label>
+    <!-- Every format's extra control lives in this one fixed-width column (see .stage-col-extras)
+         rather than each pushing the columns after it around depending on which format is picked -
+         only the controls THIS stage's format needs are ever visible at once (see
+         updateFormatExtras), but the column itself stays the same width and position regardless,
+         so Format/Stage name/Ruleset always line up underneath each other across every stage row. -->
+    <div class="stage-col-extras">
+      <label class="advances-in-wrap" style="display:{{ 'none' if stage and stage.format in ('group_playoff', 'rumble') else 'inline-block' }};">
+        <span class="stage-field-label muted">Entrants</span>
+        <input type="number" name="stage_advancement_count" autocomplete="off" min="1" value="{{ stage.advancement_count if stage and stage.advancement_count else '' }}" placeholder="all" style="width:5rem;" oninput="recalcMatchCounts()">
+      </label>
+      <label class="bronze-match-wrap stage-checkbox-label" style="display:{{ 'flex' if stage and stage.format == 'single_elimination' else 'none' }};">
+        <input type="checkbox" class="bronze-match-checkbox" onchange="syncFormatConfig(this.closest('.stage-row')); recalcMatchCounts()" {{ 'checked' if stage and stage.format_config.get('bronze_match') }}>
+        3rd/4th playoff
+      </label>
+      <label class="matches-per-entrant-wrap stage-number-field" style="display:{{ 'flex' if stage and stage.format == 'grouped_round_robin' else 'none' }};">
+        <span class="stage-field-label muted">Matches per entrant</span>
+        <input type="number" class="matches-per-entrant-input" min="1" style="width:5rem;"
+               value="{{ stage.format_config.get('matches_per_entrant', 3) if stage and stage.format == 'grouped_round_robin' else 3 }}"
+               oninput="syncFormatConfig(this.closest('.stage-row')); recalcMatchCounts()">
+      </label>
+      <label class="swiss-rounds-wrap stage-number-field" style="display:{{ 'flex' if stage and stage.format == 'swiss' else 'none' }};">
+        <span class="stage-field-label muted">Rounds</span>
+        <input type="number" class="swiss-rounds-input" min="1" style="width:5rem;"
+               value="{{ stage.format_config.get('rounds', 5) if stage and stage.format == 'swiss' else 5 }}"
+               oninput="syncFormatConfig(this.closest('.stage-row')); recalcMatchCounts()">
+      </label>
+      <label class="three-way-wrap stage-checkbox-label" style="display:{{ 'flex' if stage and stage.format == 'group_playoff' else 'none' }};">
+        <input type="checkbox" class="three-way-checkbox" onchange="syncFormatConfig(this.closest('.stage-row'))" {{ 'checked' if stage and stage.format_config.get('allow_three_way_matches') }}>
+        Allow 3-way matches
+      </label>
+    </div>
     <input type="hidden" name="stage_format_config" class="stage-format-config" value='{{ stage.format_config | tojson if stage else "{}" }}'>
-    <div style="display:flex; gap:.35rem; margin-left:auto;">
+    <div class="stage-col-actions">
       <button type="button" class="btn-outline" style="padding:.4rem .6rem;" onclick="moveStageRow(this, -1)" aria-label="Move stage up">&uarr;</button>
       <button type="button" class="btn-outline" style="padding:.4rem .6rem;" onclick="moveStageRow(this, 1)" aria-label="Move stage down">&darr;</button>
       <button type="button" class="btn-danger" style="padding:.4rem .6rem;" onclick="removeStageRow(this)" aria-label="Remove stage">&#10005;</button>
@@ -120,6 +158,34 @@ function moveStageRow(btn, direction) {
   else row.parentElement.insertBefore(sibling, row);
   recalcMatchCounts();
 }
+// Each format's own sensible "Entrants" starting point - applied whenever the format
+// dropdown changes (not on initial page load, so an existing saved stage's own value is never
+// clobbered just by rendering). Most formats have no natural default (blank = "all" carries
+// forward); single/double elimination need a power-of-2 bracket size, and 8/16 are the sizes an
+// EO reaches for most often - still just a starting point, freely overridden by hand afterward.
+const DEFAULT_ADVANCES_IN = {
+  round_robin: null,
+  grouped_round_robin: null,
+  group_playoff: null,
+  swiss: null,
+  single_elimination: 8,
+  double_elimination: 16,
+  rumble: null,
+};
+// Each format's own default Stage name - filled in on format change same as DEFAULT_ADVANCES_IN,
+// so picking a format alone leaves a sensible, ready-to-save stage without typing a name at all;
+// changing it afterward is optional, not required. Only applied when the name field is still
+// blank or still holds some OTHER format's default (see updateFormatExtras) - a name the EO
+// actually typed themselves is never clobbered by a later format change.
+const DEFAULT_STAGE_NAMES = {
+  round_robin: "Round Robin",
+  grouped_round_robin: "Group Stage",
+  group_playoff: "Playoffs",
+  swiss: "Swiss Stage",
+  single_elimination: "Finals",
+  double_elimination: "Finals",
+  rumble: "Rumble",
+};
 // Each format's extra config widget (bronze checkbox / matches-per-entrant / rounds) is shown
 // only for the format it applies to - switching away from a format resets its widget so a
 // leftover value from a previous format choice never sneaks into the saved config.
@@ -132,6 +198,11 @@ function updateFormatExtras(select) {
   const threeWayWrap = row.querySelector(".three-way-wrap");
   const threeWayCheckbox = row.querySelector(".three-way-checkbox");
   const advancesInWrap = row.querySelector(".advances-in-wrap");
+  const nameInput = row.querySelector("[name=stage_name]");
+  const knownDefaultNames = Object.values(DEFAULT_STAGE_NAMES);
+  if (!nameInput.value.trim() || knownDefaultNames.includes(nameInput.value)) {
+    nameInput.value = DEFAULT_STAGE_NAMES[select.value] || "";
+  }
 
   bronzeWrap.style.display = select.value === "single_elimination" ? "flex" : "none";
   if (select.value !== "single_elimination") bronzeCheckbox.checked = false;
@@ -139,13 +210,15 @@ function updateFormatExtras(select) {
   roundsWrap.style.display = select.value === "swiss" ? "flex" : "none";
   threeWayWrap.style.display = select.value === "group_playoff" ? "flex" : "none";
   if (select.value !== "group_playoff") threeWayCheckbox.checked = false;
-  // group_playoff has no meaningful "Advances in" of its own - it always uses whatever the
+  // group_playoff has no meaningful "Entrants" of its own - it always uses whatever the
   // next real stage needs (see app.services.simulation.build_simulation_view). rumble is
   // typically a terminal stage nothing advances from. Either way, hide the field entirely
   // rather than let a stale/forgotten value there look load-bearing.
   const hideAdvancesIn = select.value === "group_playoff" || select.value === "rumble";
   advancesInWrap.style.display = hideAdvancesIn ? "none" : "inline-block";
-  if (hideAdvancesIn) row.querySelector("[name=stage_advancement_count]").value = "";
+  const advancesInInput = row.querySelector("[name=stage_advancement_count]");
+  const defaultAdvancesIn = DEFAULT_ADVANCES_IN[select.value];
+  advancesInInput.value = hideAdvancesIn || defaultAdvancesIn === null ? "" : defaultAdvancesIn;
 
   syncFormatConfig(row);
   recalcMatchCounts();
@@ -173,9 +246,13 @@ function syncFormatConfig(row) {
 // Estimated match count per stage/overall - mirrors the exact formulas app.services.matchmaking
 // uses (round_robin/grouped_round_robin/swiss are exact; single/double elimination are exact for
 // this app's own bracket shape, i.e. no bracket-reset grand final). Entrants feeding a stage
-// chain the same way app.services.stage_progression's real advancement does: the top stage always
-// gets the full field regardless of its own "Advances in" value; every stage after that gets
-// whatever its OWN "Advances in" says (blank = everyone from the stage above carries forward).
+// chain the same way app.services.stage_progression's real advancement does: every stage after
+// the first gets whatever its OWN "Entrants" says (blank = everyone from the stage above carries
+// forward). The top stage is different - it has no stage above it to carry anything forward from,
+// so its own "Entrants" sets the simulated field size directly instead of being ignored (see
+// stage_design._initial_entrant_count) - useful for planning a design before real registration
+// numbers exist yet; blank there falls back to the best real entrant-count estimate available
+// (see stage_design._entrant_count_estimate).
 function matchCountForStage(row, entrantCount) {
   if (entrantCount <= 0) return 0;
   const format = row.querySelector(".stage-format-select").value;
@@ -217,16 +294,31 @@ function recalcMatchCounts() {
   const form = document.querySelector("form[data-entrant-count]");
   const totalEntrants = parseInt(form.dataset.entrantCount) || 0;
   const rows = [...document.querySelectorAll("#stage-rows .stage-row")];
-  let entrantCount = totalEntrants;
+  // The top stage's own "Entrants" sets the simulated field size directly (not "ignored" like
+  // every later stage's own value being irrelevant to what arrives there) - blank falls back to
+  // the best real-data estimate (totalEntrants, from confirmed/waitlisted entries or max_entrants
+  // - see stage_design._entrant_count_estimate), for when a real entrant count isn't known yet.
+  const firstStageEntrantsInput = rows.length ? rows[0].querySelector("[name=stage_advancement_count]") : null;
+  if (firstStageEntrantsInput) {
+    // unlike every later row (whose blank placeholder "all" is literally accurate - everyone
+    // from the stage above carries forward), a blank first stage falls back to a real-data
+    // estimate, not "all" - reflect that estimate directly so it's clear what blank means here
+    firstStageEntrantsInput.placeholder = totalEntrants > 0 ? String(totalEntrants) : "all";
+  }
+  const firstStageEntrants = firstStageEntrantsInput ? parseInt(firstStageEntrantsInput.value) : NaN;
+  let entrantCount = (!isNaN(firstStageEntrants) && firstStageEntrants > 0) ? firstStageEntrants : totalEntrants;
   let totalMatches = 0;
+
+  const TIE_PRONE_FORMATS = ["round_robin", "grouped_round_robin", "swiss"];
 
   rows.forEach((row, i) => {
     const format = row.querySelector(".stage-format-select").value;
-    // group_playoff passes every entrant through unchanged - its own "Advances in" means the N
-    // it resolves ties for, not "how many entrants enter this stage" like every other format, so
-    // it never reduces entrantCount for ITSELF the way a normal stage's own field would
+    // group_playoff passes every entrant through unchanged - its own "Entrants" means the N it
+    // resolves ties for, not "how many entrants enter this stage" like every other format, so it
+    // never reduces entrantCount for ITSELF the way a normal stage's own field would
+    let advancesRaw = NaN;
     if (i > 0 && format !== "group_playoff") {
-      const advancesRaw = parseInt(row.querySelector("[name=stage_advancement_count]").value);
+      advancesRaw = parseInt(row.querySelector("[name=stage_advancement_count]").value);
       if (!isNaN(advancesRaw) && advancesRaw > 0) entrantCount = Math.min(advancesRaw, entrantCount);
     }
     const matches = matchCountForStage(row, entrantCount);
@@ -242,15 +334,15 @@ function recalcMatchCounts() {
         : "No entrants to estimate from yet";
     }
 
+    const warningEl = row.querySelector(".stage-warning");
+    const warnings = [];
+
     // Warn when a group round robin's group count won't split evenly into whatever eventually
     // needs these finalists - the split still works (_distribute_evenly handles uneven splits),
     // but some groups sending 1 more finalist than others is worth flagging rather than
     // discovering by surprise. Looks past any group_playoff stage(s) in between (they have no
-    // "Advances in" of their own - see the note next to that field) to the first stage that
+    // "Entrants" of their own - see the note next to that field) to the first stage that
     // actually has one, same target N group_playoff itself would derive.
-    const warningEl = row.querySelector(".stage-warning");
-    warningEl.style.display = "none";
-    warningEl.textContent = "";
     if (format === "grouped_round_robin" && i + 1 < rows.length && entrantCount > 0) {
       const matchesPerEntrant = parseInt(row.querySelector(".matches-per-entrant-input").value) || 3;
       const groupSize = Math.max(2, matchesPerEntrant + 1);
@@ -265,10 +357,29 @@ function recalcMatchCounts() {
       if (targetN % numGroups !== 0) {
         const low = Math.floor(targetN / numGroups);
         const high = low + 1;
-        warningEl.textContent = `⚠ ${numGroups} groups won't split ${targetN} evenly - some groups will send ${high}, others ${low}. Try a "Matches per entrant" that produces a group count dividing evenly into ${targetN}.`;
-        warningEl.style.display = "block";
+        warnings.push(`⚠ ${numGroups} groups won't split ${targetN} evenly - some groups will send ${high}, others ${low}. Try a "Matches per entrant" that produces a group count dividing evenly into ${targetN}.`);
       }
     }
+
+    // Warn when this stage's own "Entrants" cuts down to a specific number, but the stage right
+    // before it can produce ties in its own standings (full/group round robin, Swiss) with no
+    // Playoffs stage in between to make that cutoff well-defined - a group_playoff resolves
+    // exactly this (see its description above), so its absence here means an ambiguous position
+    // N is possible with nothing to resolve it. Only the IMMEDIATELY preceding stage's format
+    // matters: it's the one whose own standings this stage's cutoff actually reads (an earlier
+    // stage's ties don't carry forward once a stage in between has already produced its own
+    // fresh, independent standings).
+    if (i > 0 && format !== "group_playoff" && !isNaN(advancesRaw) && advancesRaw > 0) {
+      const prevRow = rows[i - 1];
+      const prevFormat = prevRow.querySelector(".stage-format-select").value;
+      if (TIE_PRONE_FORMATS.includes(prevFormat)) {
+        const prevName = prevRow.querySelector("[name=stage_name]").value || "The previous stage";
+        warnings.push(`⚠ "${prevName}" could leave ties at the cutoff - add a Playoffs stage before this one so position ${advancesRaw} is well-defined.`);
+      }
+    }
+
+    warningEl.textContent = warnings.join(" ");
+    warningEl.style.display = warnings.length ? "block" : "none";
     // group_playoff never reduces entrantCount for the stage after it here - it passes every
     // entrant through unchanged (matches the real advancement logic in build_simulation_view)
   });
