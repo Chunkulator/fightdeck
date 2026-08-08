@@ -36,6 +36,8 @@ from app.models import (
     TeamMember,
     User,
     WeightClass,
+    WeightClassSubclass,
+    WeightClassTemplate,
 )
 from app.services import match_state
 from app.services.eligibility import get_ineligible_robot_ids_for_weight_class, get_weight_class_id_for_stage
@@ -153,7 +155,7 @@ async def eo_dashboard(request: Request, event_id: str, user: User = Depends(req
     if not (ctx["is_eo"] or ctx["is_admin"]):
         return RedirectResponse(url=f"/events/{event_id}?error=not_authorized")
 
-    arenas_result = await db.execute(select(Arena).where(Arena.event_id == event_id).order_by(Arena.name))
+    arenas_result = await db.execute(select(Arena).where(Arena.league_id == event.league_id).order_by(Arena.name))
     arenas = arenas_result.scalars().all()
     queues = {}
     for arena in arenas:
@@ -170,10 +172,20 @@ async def eo_dashboard(request: Request, event_id: str, user: User = Depends(req
     )
     weight_classes = wc_result.scalars().all()
 
+    # Every league-level class DEFINITION available to start THIS event's actual competition from
+    # (see WeightClassTemplate's own docstring) - offered on the "Add weight class" picker below.
+    templates_result = await db.execute(
+        select(WeightClassTemplate).where(WeightClassTemplate.league_id == event.league_id).order_by(WeightClassTemplate.name)
+    )
+    class_templates = templates_result.scalars().all()
+
     return templates.TemplateResponse(
         request,
         "event_eo.html",
-        {"user": user, "event": event, "arenas": arenas, "queues": queues, "weight_classes": weight_classes, **ctx},
+        {
+            "user": user, "event": event, "arenas": arenas, "queues": queues,
+            "weight_classes": weight_classes, "class_templates": class_templates, **ctx,
+        },
     )
 
 
@@ -195,6 +207,53 @@ async def move_match(event_id: str, match_id: str, direction: str = Form(...), u
 async def set_entry_status(event_id: str, entry_id: str, status: str = Form(...), user: User = Depends(require_user), db: AsyncSession = Depends(get_db)):
     entry = await db.get(Entry, entry_id)
     entry.status = status
+    await db.commit()
+    return RedirectResponse(url=f"/events/{event_id}/eo", status_code=303)
+
+
+@router.post("/{event_id}/eo/weight-class/new")
+async def create_weight_class_from_template(
+    event_id: str, template_id: str = Form(...), user: User = Depends(require_user), db: AsyncSession = Depends(get_db)
+):
+    """Clones a league WeightClassTemplate (name, weight limit, subclasses, rules bullets, safety
+    checklist) into a fresh WeightClass for THIS event - the row Entries/Stages/results actually
+    attach to (see that class's own docstring). Cloned, not shared: editing the template
+    afterward never retroactively changes this event's own copy."""
+    event = await db.get(Event, event_id)
+    ctx = await _viewer_context(db, user, event)
+    if not (ctx["is_eo"] or ctx["is_admin"]):
+        return RedirectResponse(url=f"/events/{event_id}?error=not_authorized")
+
+    template = await db.get(
+        WeightClassTemplate, template_id,
+        options=[selectinload(WeightClassTemplate.subclasses), selectinload(WeightClassTemplate.inspection_items)],
+    )
+    if template is None or template.league_id != event.league_id:
+        return RedirectResponse(url=f"/events/{event_id}/eo", status_code=303)
+
+    wc = WeightClass(
+        id=await generate_unique_short_id(db, WeightClass),
+        event_id=event_id,
+        template_id=template.id,
+        name=template.name,
+        base_max_weight_g=template.base_max_weight_g,
+        rules_bullets=list(template.rules_bullets),
+        admission_mode="auto_confirm",
+        waitlist_auto_promote=True,
+    )
+    db.add(wc)
+    await db.flush()
+    for sub in template.subclasses:
+        db.add(WeightClassSubclass(
+            id=await generate_unique_short_id(db, WeightClassSubclass),
+            weight_class_id=wc.id, name=sub.name, bonus_percent=sub.bonus_percent, position=sub.position,
+        ))
+    for item in template.inspection_items:
+        db.add(InspectionItemDefinition(
+            id=await generate_unique_short_id(db, InspectionItemDefinition),
+            weight_class_id=wc.id, key=item.key, label=item.label,
+            requires_measurement=item.requires_measurement, max_value=item.max_value, position=item.position,
+        ))
     await db.commit()
     return RedirectResponse(url=f"/events/{event_id}/eo", status_code=303)
 
@@ -226,7 +285,7 @@ async def direct_console(request: Request, event_id: str, user: User = Depends(r
     ctx = await _viewer_context(db, user, event)
     if not ctx["is_director"]:
         return RedirectResponse(url=f"/events/{event_id}?error=not_authorized")
-    arenas_result = await db.execute(select(Arena).where(Arena.event_id == event_id).order_by(Arena.name))
+    arenas_result = await db.execute(select(Arena).where(Arena.league_id == event.league_id).order_by(Arena.name))
     arenas = arenas_result.scalars().all()
     return templates.TemplateResponse(request, "event_direct.html", {"user": user, "event": event, "arenas": arenas, **ctx})
 
@@ -235,10 +294,18 @@ async def direct_console(request: Request, event_id: str, user: User = Depends(r
 
 
 def _weight_threshold_g(wc: WeightClass, locomotion_type: str) -> float:
-    if locomotion_type == "walker":
-        return wc.base_max_weight_g * wc.walker_multiplier
-    if locomotion_type == "shuffler":
-        return wc.base_max_weight_g * wc.shuffler_multiplier
+    """wc.subclasses replaces the old fixed shuffler_multiplier/walker_multiplier fields with an
+    arbitrary, EO-named list (see WeightClassTemplateSubclass's own docstring) - matched here by
+    name against Robot.locomotion_type, which is still a fixed wheeled/shuffler/walker string
+    (team_landing.html's registration dropdown isn't generalized yet, only weight-class SETUP is
+    - see docs/ARCHITECTURE.md #20). Case-insensitive so the 3 built-in subclass defaults
+    ("Wheeled"/"Shuffler"/"Walker") still match a robot's lowercase locomotion_type out of the
+    box. No match (an EO-defined subclass with a name that doesn't correspond to any of Robot's 3
+    fixed values, or a class with no subclasses at all) falls back to the base weight, no bonus -
+    the same behavior "wheeled" already got under the old fixed fields."""
+    for sub in wc.subclasses:
+        if sub.name.lower() == locomotion_type.lower():
+            return wc.base_max_weight_g * (1 + sub.bonus_percent / 100)
     return wc.base_max_weight_g
 
 
@@ -249,7 +316,9 @@ async def scrutineering(request: Request, event_id: str, user: User = Depends(re
     if not ctx["is_scrutineer"]:
         return RedirectResponse(url=f"/events/{event_id}?error=not_authorized")
 
-    wc_result = await db.execute(select(WeightClass).where(WeightClass.event_id == event_id))
+    wc_result = await db.execute(
+        select(WeightClass).where(WeightClass.event_id == event_id).options(selectinload(WeightClass.subclasses))
+    )
     weight_classes = wc_result.scalars().all()
 
     # one table per weight class, since the checklist columns (InspectionItemDefinition) are
@@ -259,6 +328,7 @@ async def scrutineering(request: Request, event_id: str, user: User = Depends(re
     for wc in weight_classes:
         items_result = await db.execute(
             select(InspectionItemDefinition).where(InspectionItemDefinition.weight_class_id == wc.id)
+            .order_by(InspectionItemDefinition.position)
         )
         items = items_result.scalars().all()
 
@@ -318,7 +388,7 @@ async def set_weighin(
 ):
     weighin = await db.get(RobotEventWeighIn, weighin_id)
     robot = await db.get(Robot, weighin.robot_id)
-    wc = await db.get(WeightClass, weighin.weight_class_id)
+    wc = await db.get(WeightClass, weighin.weight_class_id, options=[selectinload(WeightClass.subclasses)])
     threshold = _weight_threshold_g(wc, robot.locomotion_type)
     weighin.measured_weight_g = measured_weight_g
     weighin.status = "compliant" if measured_weight_g <= threshold else "overweight"
@@ -553,7 +623,7 @@ async def referee_arena_picker(request: Request, event_id: str, user: User = Dep
     ctx = await _viewer_context(db, user, event)
     if not ctx["is_referee"]:
         return RedirectResponse(url=f"/events/{event_id}?error=not_authorized")
-    result = await db.execute(select(Arena).where(Arena.event_id == event_id, Arena.status == "active").order_by(Arena.name))
+    result = await db.execute(select(Arena).where(Arena.league_id == event.league_id, Arena.status == "active").order_by(Arena.name))
     arenas = result.scalars().all()
     return templates.TemplateResponse(request, "referee_pick_arena.html", {"user": user, "event": event, "arenas": arenas, **ctx})
 
@@ -729,11 +799,16 @@ DEFAULT_END_CONDITIONS = ["knockout", "double_knockout", "forfeit", "tap_out", "
 
 
 def _ruleset_config_with_defaults(snapshot: dict) -> dict:
-    """Fills in the match-config editor's defaults for whatever a given match's ruleset_snapshot
+    """Fills in the rules editor's defaults for whatever a given ruleset_snapshot/Ruleset.config
     is missing - a freshly-scheduled match (or one seeded before a field existed) won't
-    necessarily have every key the editor now expects. At least one phase is always present -
-    see match_config.html/ruleset_config_form.html, which enforce that invariant client-side too
-    (the "Remove" control is unavailable on the last remaining phase)."""
+    necessarily have every key the editor now expects, and a brand-new league-level Ruleset (see
+    app.routers.league) starts from `{}` entirely. At least one phase is always present - see
+    match_config.html/ruleset_config_form.html, which enforce that invariant client-side too
+    (the "Remove" control is unavailable on the last remaining phase). crowd_vote_authoritative
+    is carried through even though the referee's own per-match editor never shows or edits it
+    (see ruleset_config_form.html's show_crowd_vote_toggle) - the league-level Ruleset editor
+    does, and needs its checkbox to reflect the actually-stored value, not silently default to
+    unchecked on every edit."""
     phases = snapshot.get("phases") or [{"name": "Main phase", "duration_seconds": DEFAULT_PHASE_DURATION_SECONDS, "obstacles": {}}]
     end_conditions = snapshot.get("end_conditions") or DEFAULT_END_CONDITIONS
     return {
@@ -742,6 +817,7 @@ def _ruleset_config_with_defaults(snapshot: dict) -> dict:
         "release_timer_seconds": snapshot.get("release_timer_seconds", DEFAULT_RELEASE_TIMER_SECONDS),
         "pre_match_countdown_seconds": snapshot.get("pre_match_countdown_seconds", DEFAULT_PRE_MATCH_COUNTDOWN_SECONDS),
         "tap_out_enabled": "tap_out" in end_conditions,
+        "crowd_vote_authoritative": snapshot.get("crowd_vote_authoritative", False),
     }
 
 
@@ -786,6 +862,61 @@ async def match_config_form(
     )
 
 
+def _clamp_int(raw: str | None, minimum: int, default: int) -> int:
+    if raw is None:
+        return default
+    try:
+        return max(minimum, int(raw))
+    except ValueError:
+        return default
+
+
+def build_ruleset_config_from_form(
+    phase_name: list[str], phase_duration_seconds: list[str], phase_obstacles: list[str],
+    ko_countdown_seconds: str | None, release_timer_seconds: str | None, pre_match_countdown_seconds: str,
+    tap_out_enabled: bool, reference_config: dict, crowd_vote_authoritative: bool | None = None,
+) -> dict:
+    """Shared by the referee's per-match rules override (action_match_config_save below) and the
+    league-level Ruleset editor (app.routers.league) - same form (ruleset_config_form.html),
+    same parsing either way. `reference_config` supplies fallbacks for whichever fields THIS
+    particular caller's form doesn't collect - the match editor doesn't expose ko/release timers
+    at all for a rumble (falls back to the match's own existing snapshot values), and doesn't
+    expose crowd_vote_authoritative or referees_decision_mode at all (both always carried forward
+    unchanged - see this function's own crowd_vote_authoritative default below and
+    match_config_form's docstring for why the match-level override deliberately doesn't touch
+    them). referees_decision_mode itself isn't a parameter at all - v1 ships informal mode only
+    (see docs/ARCHITECTURE.md §9), nothing anywhere lets it be anything else yet."""
+    phases = []
+    for name, duration, obstacles_json in zip(phase_name, phase_duration_seconds, phase_obstacles):
+        try:
+            obstacles = json.loads(obstacles_json)
+        except (TypeError, ValueError):
+            obstacles = {}
+        phases.append({
+            "name": name.strip() or "Phase",
+            "duration_seconds": _clamp_int(duration, 1, DEFAULT_PHASE_DURATION_SECONDS),
+            "obstacles": obstacles if isinstance(obstacles, dict) else {},
+        })
+    if not phases:
+        phases = [{"name": "Main phase", "duration_seconds": DEFAULT_PHASE_DURATION_SECONDS, "obstacles": {}}]
+
+    end_conditions = ["knockout", "double_knockout", "forfeit", "referees_decision"]
+    if tap_out_enabled:
+        end_conditions.append("tap_out")
+
+    return {
+        "phases": phases,
+        "ko_countdown_seconds": _clamp_int(ko_countdown_seconds, 0, reference_config.get("ko_countdown_seconds", DEFAULT_KO_COUNTDOWN_SECONDS)),
+        "release_timer_seconds": _clamp_int(release_timer_seconds, 0, reference_config.get("release_timer_seconds", DEFAULT_RELEASE_TIMER_SECONDS)),
+        "pre_match_countdown_seconds": _clamp_int(pre_match_countdown_seconds, 0, DEFAULT_PRE_MATCH_COUNTDOWN_SECONDS),
+        "end_conditions": end_conditions,
+        "referees_decision_mode": reference_config.get("referees_decision_mode", "informal"),
+        "crowd_vote_authoritative": (
+            reference_config.get("crowd_vote_authoritative", False) if crowd_vote_authoritative is None else crowd_vote_authoritative
+        ),
+    }
+
+
 @router.post("/{event_id}/referee/{arena_id}/match-config")
 async def action_match_config_save(
     event_id: str, arena_id: str,
@@ -812,42 +943,11 @@ async def action_match_config_save(
     if not matches:
         return RedirectResponse(url=f"/events/{event_id}/referee/{arena_id}", status_code=303)
 
-    def clamp_int(raw: str | None, minimum: int, default: int) -> int:
-        if raw is None:
-            return default
-        try:
-            return max(minimum, int(raw))
-        except ValueError:
-            return default
-
-    phases = []
-    for name, duration, obstacles_json in zip(phase_name, phase_duration_seconds, phase_obstacles):
-        try:
-            obstacles = json.loads(obstacles_json)
-        except (TypeError, ValueError):
-            obstacles = {}
-        phases.append({
-            "name": name.strip() or "Phase",
-            "duration_seconds": clamp_int(duration, 1, DEFAULT_PHASE_DURATION_SECONDS),
-            "obstacles": obstacles if isinstance(obstacles, dict) else {},
-        })
-    if not phases:
-        phases = [{"name": "Main phase", "duration_seconds": DEFAULT_PHASE_DURATION_SECONDS, "obstacles": {}}]
-
-    end_conditions = ["knockout", "double_knockout", "forfeit", "referees_decision"]
-    if tap_out_enabled:
-        end_conditions.append("tap_out")
-
-    reference_snapshot = matches[0].ruleset_snapshot
-    config = {
-        "phases": phases,
-        "ko_countdown_seconds": clamp_int(ko_countdown_seconds, 1, reference_snapshot.get("ko_countdown_seconds", DEFAULT_KO_COUNTDOWN_SECONDS)),
-        "release_timer_seconds": clamp_int(release_timer_seconds, 0, reference_snapshot.get("release_timer_seconds", DEFAULT_RELEASE_TIMER_SECONDS)),
-        "pre_match_countdown_seconds": clamp_int(pre_match_countdown_seconds, 0, DEFAULT_PRE_MATCH_COUNTDOWN_SECONDS),
-        "end_conditions": end_conditions,
-        "referees_decision_mode": reference_snapshot.get("referees_decision_mode", "informal"),
-        "crowd_vote_authoritative": reference_snapshot.get("crowd_vote_authoritative", False),
-    }
+    config = build_ruleset_config_from_form(
+        phase_name, phase_duration_seconds, phase_obstacles,
+        ko_countdown_seconds, release_timer_seconds, pre_match_countdown_seconds,
+        tap_out_enabled, reference_config=matches[0].ruleset_snapshot,
+    )
     for m in matches:
         await match_state.update_ruleset_snapshot(db, m, copy.deepcopy(config), user.id)
     return RedirectResponse(url=f"/events/{event_id}/referee/{arena_id}", status_code=303)
@@ -1376,7 +1476,7 @@ async def public_view(request: Request, event_id: str, user: User | None = Depen
 
     event = await db.get(Event, event_id)
     ctx = await _viewer_context(db, user, event)
-    arenas_result = await db.execute(select(Arena).where(Arena.event_id == event_id).order_by(Arena.name))
+    arenas_result = await db.execute(select(Arena).where(Arena.league_id == event.league_id).order_by(Arena.name))
     arenas = arenas_result.scalars().all()
 
     live = {}

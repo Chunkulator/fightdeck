@@ -1,0 +1,45 @@
+{% extends "base.html" %}
+{% block title %}{{ league.name }} · Arenas{% endblock %}
+{% block content %}
+<p><a href="/league/{{ league.id }}" class="muted">&larr; {{ league.name }}</a></p>
+<h1>Arenas</h1>
+<p class="muted" style="font-size:.85rem;">
+  A league-wide resource, not tied to any one event - the same arena is available at every event
+  this league runs. Retire one instead of deleting it once it's ever hosted a match, so past
+  results still make sense.
+</p>
+
+<table>
+  <thead><tr><th>Name</th><th>Partitions</th><th>Status</th><th></th></tr></thead>
+  <tbody>
+    {% for arena in arenas %}
+    <tr>
+      <td>{{ arena.name }}</td>
+      <td class="muted">{{ arena.partitions|length or "—" }}</td>
+      <td><span class="badge badge-{{ 'active' if arena.status == 'active' else 'scheduled' }}">{{ arena.status }}</span></td>
+      <td>
+        <form class="inline" method="post" action="/league/{{ league.id }}/arenas/{{ arena.id }}/status">
+          <input type="hidden" name="status" value="{{ 'retired' if arena.status == 'active' else 'active' }}">
+          <button class="btn-outline">{{ 'Retire' if arena.status == 'active' else 'Reactivate' }}</button>
+        </form>
+      </td>
+    </tr>
+    {% endfor %}
+    {% if not arenas %}<tr><td colspan="4" class="muted">No arenas yet.</td></tr>{% endif %}
+  </tbody>
+</table>
+
+<h2 style="margin-top:2rem">Add an arena</h2>
+<div class="card" style="max-width:24rem;">
+  <form method="post" action="/league/{{ league.id }}/arenas/new">
+    <label class="stage-field-label" for="arena-name">Name</label>
+    <input id="arena-name" name="name" placeholder="e.g. Arena A" required style="width:100%; margin-bottom:.75rem;">
+    <label class="stage-field-label" for="arena-partitions">
+      Partitions
+      <span class="muted" style="font-weight:400;">— physical pens sharing one arena and one match clock. 0 for an ordinary, unsplit arena.</span>
+    </label>
+    <input id="arena-partitions" name="partition_count" type="number" min="0" max="8" value="0" style="width:6rem; margin-bottom:.75rem;">
+    <div><button class="btn-success">Add arena</button></div>
+  </form>
+</div>
+{% endblock %}

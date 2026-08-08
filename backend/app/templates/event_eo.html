@@ -72,6 +72,32 @@
 </div>
 {% endfor %}
 
+{# Only classes not already running at this event - once added, an event's own WeightClass row
+   is independent of the template (see that class's own docstring), so there's no reason to add
+   the same class twice; re-picking "Antweight" here would just create a second, unrelated
+   Antweight competition rather than doing anything to the first. #}
+{% set active_template_ids = weight_classes | map(attribute='template_id') | select('string') | list %}
+{% set available_templates = class_templates | rejectattr('id', 'in', active_template_ids) | list %}
+{% if available_templates %}
+<div class="card">
+  <h3 style="margin-top:0">Add a weight class</h3>
+  <p class="muted" style="font-size:.85rem;">
+    Starts this event's own copy of one of the league's classes (weight limit, subclasses, safety
+    checklist, rules bullets) - see <a href="/league/{{ event.league_id }}/classes">Classes</a> to
+    set one up first if the one you want isn't listed. Editing the class there afterward won't
+    change this event's own copy.
+  </p>
+  <form method="post" action="/events/{{ event.id }}/eo/weight-class/new" style="display:flex; gap:.5rem;">
+    <select name="template_id">
+      {% for t in available_templates %}<option value="{{ t.id }}">{{ t.name }} · {{ t.base_max_weight_g }}g</option>{% endfor %}
+    </select>
+    <button class="btn-success">Add</button>
+  </form>
+</div>
+{% elif not class_templates %}
+<p class="muted">No classes set up for this league yet - <a href="/league/{{ event.league_id }}/classes">set one up</a> first.</p>
+{% endif %}
+
 <script src="{{ static_url('live.js') }}"></script>
 <script>connectLive("event:{{ event.id }}");</script>
 {% endblock %}

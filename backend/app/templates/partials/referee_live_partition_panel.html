@@ -24,7 +24,17 @@
    tap-out, just the shared timer, pause/resume, cancel and phase bar, all rendered outside this
    panel already - so there's nothing left to show here. #}
 {% elif match_is_live %}
-{% set ko_enabled = 'ko_countdown' in match.ruleset_snapshot.get('end_conditions', []) or 'knockout' in match.ruleset_snapshot.get('end_conditions', []) or 'double_knockout' in match.ruleset_snapshot.get('end_conditions', []) %}
+{# 0 disables the KO countdown entirely (see ruleset_config_form.html's own label) - same
+   "just don't render the button" pattern release_timer_seconds already uses below, rather than
+   letting a referee start a countdown that's mathematically already expired the instant it
+   begins (ko_countdown_remaining_seconds treats a 0-or-negative remaining as "not running" -
+   duration 0 would never show a positive count, just an immediate, confusing "Not counting"
+   toggle with no actual countdown ever visible). #}
+{% set ko_enabled = (
+  'ko_countdown' in match.ruleset_snapshot.get('end_conditions', [])
+  or 'knockout' in match.ruleset_snapshot.get('end_conditions', [])
+  or 'double_knockout' in match.ruleset_snapshot.get('end_conditions', [])
+) and match.ruleset_snapshot.get('ko_countdown_seconds', 10) > 0 %}
 {% set controls_disabled = 'disabled' if match.state == 'countdown' else '' %}
 <div class="robot-columns">
   {% for p in match.participants if p.result == 'unknown' %}

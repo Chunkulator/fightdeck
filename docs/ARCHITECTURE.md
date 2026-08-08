@@ -35,10 +35,12 @@ graph TD
     League --> Team
     League -.owns.-> Ruleset[Ruleset library]
     League -.owns.-> Leaderboard[Leaderboard config]
+    League -.owns.-> Arena
+    League -.owns.-> WeightClassTemplate[WeightClass template library]
     Team --> Robot
     Event --> Session
     Event --> WeightClass
-    Event --> Arena
+    WeightClassTemplate -.cloned into.-> WeightClass
     WeightClass --> Stage
     Stage -.source_stage.-> Stage
     Stage --> Match
@@ -50,12 +52,17 @@ graph TD
 - **League** — persistent top-level entity (the actual Clerk Organization). Has multiple
   **EOs** as members. Any EO can create/schedule Events and Sessions within the league, and
   grant/revoke league-wide capabilities to others (see §4). Owns the reusable **Ruleset
-  library** and the league's **Leaderboard** configuration.
-- **Event** — belongs to a League. Multi-day. Has Sessions, Weight Classes, and Arenas.
+  library**, the league's **Leaderboard** configuration, its **Arenas**, and its **WeightClass
+  template library** (see §20 for the last two).
+- **Event** — belongs to a League. Multi-day. Has Sessions and its own WeightClass rows (each
+  usually started from one of the league's templates - see §20); draws on the league's Arenas
+  directly (no per-event copy).
 - **Session** — a real, ticketed time-block (e.g. "Day 1 Morning"). What the public buys
   tickets for (ticketing itself is a future feature — see §9). Has an ordered running list of
   matches, interleaved across weight classes.
-- **WeightClass** — e.g. Antweight, Beetleweight, Featherweight, Sportsman. Belongs to Event.
+- **WeightClass** — e.g. Antweight, Beetleweight, Featherweight, Sportsman. Belongs to Event -
+  the row Entries/Stages/results actually attach to, usually cloned from a league-level
+  WeightClassTemplate at setup time (see §20).
 - **Stage** — a competition phase for one weight class (e.g. "Antweight Round Robin",
   "Antweight Finals"). Carries a **Ruleset**. Not tied to one Session — "Round Robin" might
   span Sessions 1–3. Can **chain**: a Stage may draw its entrants from another Stage's output
@@ -63,10 +70,11 @@ graph TD
 - **Match** — belongs to a Stage (ruleset + tournament semantics). Separately scheduled into a
   **Session** (ticketing block) and an **Arena** (physical location + queue position) — these
   are orthogonal axes and change independently and live.
-- **Arena** — a physical fighting space. Persists across the event, has its own live queue and
-  match state machine, independent of other arenas (multiple arenas run concurrently). Dynamic:
-  can be added or retired mid-event (e.g. damage) — status field, matches on a retired arena get
-  manually reassigned by whoever holds `admin`.
+- **Arena** — a physical fighting space, belongs to a League (see §20) - the same arena is
+  reused, unmodified, across every event that league runs, not redefined per event. Has its own
+  live queue and match state machine, independent of other arenas (multiple arenas run
+  concurrently). Dynamic: can be retired mid-event (e.g. damage) — status field, matches on a
+  retired arena get manually reassigned by whoever holds `admin`.
 - **Team** — League-level. Name + optional logo/photo. Has a roster of members.
 - **Robot** — belongs to a Team. Name, weight class, `locomotion_type`
   (`wheeled`/`shuffler`/`walker`), optional photo, short description.
@@ -114,10 +122,16 @@ Compete, whether any of their teams has a robot entered at that event — see §
 ## 5. Ruleset system
 
 A **Ruleset** is a reusable, named entity (League-level library, e.g. "Standard Round Robin",
-"Finals — No Time Limit"). Assigned at the **Stage** level; Event/WeightClass can set a default
-that new Stages inherit, overridable per Stage. When a **Match** is created it **snapshots**
-the active ruleset config — later edits to the Ruleset template never retroactively change a
-match that already happened.
+"Finals — No Time Limit"), managed from the league page's own **Rulesets** tab
+(`/league/{id}/rulesets` - list + create/edit, no delete: `Stage.ruleset_id` isn't nullable, so
+removing one already in use would either violate that constraint or silently orphan stages).
+Assigned at the **Stage** level; Event/WeightClass can set a default that new Stages inherit,
+overridable per Stage. When a **Match** is created it **snapshots** the active ruleset config —
+later edits to the Ruleset template never retroactively change a match that already happened, and
+a referee can further override that snapshot for one match/arena at a time from the console
+itself (the "Match Rules" button - same `partials/ruleset_config_form.html` editor the league
+page's own Rulesets form uses, see `app.routers.events.build_ruleset_config_from_form`) without
+touching the shared Ruleset row.
 
 **End conditions** (each individually toggleable): `knockout`, `double_knockout` (scored as a
 tie), `forfeit`, `tap_out`, `referees_decision`.
@@ -251,21 +265,29 @@ assuming registration is free. Stripe is the likely eventual processor (webhook-
 consistent with the Clerk integration pattern).
 
 **Weigh-in**:
-- `WeightClass.base_max_weight` — canonical grams internally, display unit (g/kg/lb)
-  configurable per league.
-- Optional locomotion bonus multipliers: `shuffler_multiplier` (default 1.5×),
-  `walker_multiplier` (default 2×) — both configurable, not hardcoded.
-- `Robot.locomotion_type` (`wheeled`/`shuffler`/`walker`) determines which threshold applies.
+- `WeightClass.base_max_weight_g` — canonical grams internally; the class SETUP form (see §20)
+  lets an EO type the limit in whichever unit is convenient (g/kg/lb, defaulting to the league's
+  own `weight_display_unit`), converting to grams on save.
+- Locomotion bonus subclasses — an arbitrary, EO-named list (`WeightClassSubclass`/
+  `WeightClassTemplateSubclass`, see §20), not a fixed pair of multiplier fields. The 3 built-in
+  defaults (Wheeled 0%, Shuffler +50%, Walker +100%) are a starting point, freely renamed/
+  removed/added to per class.
+- `Robot.locomotion_type` (still a fixed `wheeled`/`shuffler`/`walker` string - registration
+  itself isn't generalized yet, only class setup is) is matched by name, case-insensitively,
+  against the entrant's own weight class's subclasses to find the applicable bonus; no match
+  (an EO-defined subclass with a different name, or a class with none at all) falls back to the
+  base weight, no bonus.
 - Compliance auto-computed from a scrutineer-entered `measured_weight`, with manual override
   available for disputed measurements.
 
-**Safety inspection** — configurable checklist per league/weight class
-(`InspectionItemDefinition`): e.g. `weapon_locks`, `battery_safety`, `rc_failsafe`,
-`power_light`, `no_wedges` (class-specific), `max_weapon_rpm` (class-specific, a
-measured-value check like weigh-in, not a boolean). `RobotEventInspectionStatus` tracks each
-item independently per robot per event. A **scrutineer** can reset any single item back to
-"not checked" at any time (e.g. after spotting a repair) — this immediately drops the robot's
-overall eligibility.
+**Safety inspection** — configurable checklist per weight class: an EO sets it up once on the
+class's own league-level template (`WeightClassTemplateInspectionItem`, see §20), e.g.
+`weapon_locks`, `battery_safety`, `rc_failsafe`, `power_light`, `no_wedges` (class-specific),
+`max_weapon_rpm` (class-specific, a measured-value check like weigh-in, not a pass/fail) - cloned
+into `InspectionItemDefinition` rows on the event's own WeightClass when that class is started
+there. `RobotEventInspectionStatus` tracks each item independently per robot per event. A
+**scrutineer** can reset any single item back to "not checked" at any time (e.g. after spotting a
+repair) — this immediately drops the robot's overall eligibility.
 
 **Eligibility** = weigh-in compliant AND all applicable safety items passed. Live-computed,
 surfaced as a **prominent warning** (not a hard block — see §1) on the Scrutineering table and
@@ -588,3 +610,43 @@ resolve between, so `match_state.complete_rumble` (a single "Mark Complete" acti
   real roster to display, before or after the fact.
 - **Demo**: the referee demo seeds one empty rumble at the very end of the queue (see
   `app.services.demo`), landing in the shared Up Next pool like any other unassigned match.
+
+## 20. Arena/WeightClass league-level setup
+
+Arena and WeightClass were originally both Event-scoped - real use made that the wrong default:
+the same physical arena and the same "Antweight" definition get reused event after event by a
+recurring league, not redefined from scratch each time. Two different fixes, because they have
+different needs:
+
+- **Arena has no per-event state of its own** (`Match.arena_id` points straight at it) - moved to
+  belong directly to a **League** (`Arena.league_id`), full stop, no per-event copy. Every event
+  a league runs can use any of its arenas; `referee_arena_picker`/`eo_dashboard`/`public_view`/
+  `direct_console` all query `Arena.league_id == event.league_id` rather than a per-event FK.
+  Managed from the league page's own **Arenas** tab (`/league/{id}/arenas`) - name + partition
+  count (creates `ArenaPartition` rows, see §18) is genuinely all there is to it.
+- **WeightClass has real per-event state** (Entries, Stages, Matches, results all key off it, and
+  `Entry`'s own uniqueness is `(robot_id, weight_class_id)` - two different events both running
+  "Antweight" can't share one row without a robot being blocked from entering it twice). Split in
+  two instead, the same "league owns the definition, Stage/Event references or clones it" shape
+  `Ruleset` already established (see §5):
+  - **`WeightClassTemplate`** (league-level) - name, `base_max_weight_g`, `rules_bullets` (short
+    bullet points shown between matches on the in-venue display and OBS overlay - see §11),
+    `WeightClassTemplateSubclass` rows (locomotion bonus subclasses - see §9's Weigh-in), and
+    `WeightClassTemplateInspectionItem` rows (the safety checklist - see §9's Safety inspection).
+    Also carries a `compatible_arenas` many-to-many to the league's own Arenas - informational for
+    now, nothing yet enforces it when assigning a match to an arena. Managed from the league
+    page's own **Classes** tab (`/league/{id}/classes`); creating one has a shortcut back to
+    Arenas (`+ New arena`, opens in a new tab from the New-class form to avoid losing in-progress
+    typing, or redirects straight back from the Edit form, which already has somewhere durable to
+    return to).
+  - **`WeightClass`** (unchanged table, still Event-scoped) - starting an event's actual
+    competition for a class ("Add a weight class" on the event's own EO dashboard) clones a
+    template's `base_max_weight_g`/`rules_bullets`/subclasses/checklist into a fresh WeightClass +
+    `WeightClassSubclass` + `InspectionItemDefinition` rows, recording `template_id` for
+    provenance only - nothing reads it live, and editing the template afterward never
+    retroactively changes an event already running a class cloned from it.
+
+`League.weight_display_unit` (g/kg/lb) stays the one persisted unit setting (§9) - a
+WeightClassTemplate's own create/edit form lets an EO type the weight limit in whichever unit is
+momentarily convenient, converting to grams on save, but doesn't persist which unit that was;
+re-editing later always shows the value converted into the league's own configured unit.

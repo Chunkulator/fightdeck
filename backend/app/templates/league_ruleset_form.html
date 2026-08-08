@@ -1,0 +1,29 @@
+{% extends "base.html" %}
+{% block title %}{{ league.name }} · {{ 'Edit ruleset' if ruleset else 'New ruleset' }}{% endblock %}
+{% block content %}
+<p><a href="/league/{{ league.id }}/rulesets" class="muted">&larr; Rulesets</a></p>
+<h1>{{ 'Edit ' + ruleset.name if ruleset else 'New ruleset' }}</h1>
+<p class="muted" style="font-size:.85rem;">
+  A reusable rules template a Stage picks by name (Competition design's own Ruleset column) -
+  editing one here changes it for every stage already using it, live, the next time one of its
+  matches loads in (referees can still override the rules for one match/arena at a time from the
+  console itself, without touching the shared ruleset).
+</p>
+
+<div class="card" style="margin-bottom:1rem; max-width:24rem;">
+  <label class="stage-field-label" for="ruleset-name">Name</label>
+  <input id="ruleset-name" name="name" form="ruleset-save-form" value="{{ ruleset.name if ruleset else '' }}" required style="width:100%;" placeholder="e.g. Standard Antweight Ruleset">
+</div>
+
+{% set form_action = ('/league/' + league.id + '/rulesets/' + ruleset.id) if ruleset else ('/league/' + league.id + '/rulesets/new') %}
+{% set cancel_url = '/league/' + league.id + '/rulesets' %}
+{% set is_rumble = false %}
+{% set show_crowd_vote_toggle = true %}
+{# The Name field above lives OUTSIDE the shared form (a plain "form" attribute pointing back
+   into it) purely so it can sit above the Phases/Timers/etc cards in the page's own visual
+   order without the shared partial needing to know Rulesets have a name at all - same "id +
+   form=" pattern the simulation's own match tile used for its Tie button (see
+   weight_class_simulate.html), reused here for the same reason: one field that conceptually
+   belongs to a form it isn't DOM-adjacent to. #}
+{% include "partials/ruleset_config_form.html" with context %}
+{% endblock %}

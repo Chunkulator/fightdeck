@@ -14,6 +14,7 @@ from dataclasses import dataclass, field
 
 from app.models import Stage
 from app.services.matchmaking import _next_power_of_two
+from app.services.skill_rating import SkillRating, compute_plackett_luce_ratings
 from app.services.stage_progression import StageProgress, _distribute_evenly, _rematch_cost, compute_stage_progress
 from app.services.standings import GroupStandings, MatchResult, StandingsRow, TieBreakInfo, derive_advancement
 
@@ -32,6 +33,33 @@ def generate_synthetic_entrants(count: int = 20) -> list[str]:
     if count > len(SYNTHETIC_ENTRANT_NAMES):
         names += [f"Entrant {i + 1}" for i in range(len(SYNTHETIC_ENTRANT_NAMES), count)]
     return names
+
+
+# Paired 1:1 by list position with SYNTHETIC_ENTRANT_NAMES above, purely so the EO's own
+# competition-design simulation's match tiles (weight_class_simulate.html) can show a photo the
+# same way the referee's own match tiles do (see app.core.templating's static_url for the same
+# "expose a python helper as a Jinja global" pattern this follows). These are the real demo
+# league's own seed-robot photos (app.services.demo._slugify's app/static/demo_assets/robots/
+# *.png - a fixed, already-shipped set of 20), reused here purely as decoration - there's no claim
+# the robot in the photo is actually named "Ironclad" etc, and nothing here reads or writes real
+# Robot/Entry rows. Listed alphabetically by filename (arbitrary - the specific pairing doesn't
+# matter, only that it's stable across a simulation run).
+SYNTHETIC_ENTRANT_PHOTO_SLUGS = [
+    "ashfall", "bramblebite", "chromewing", "clawdius", "clockwork_fury", "copperhead",
+    "ferrofluid", "grim_paws", "mudslinger", "nightcrawler", "petrichor", "rickshaw_ruin",
+    "riftblade", "sable_fang", "slagheap", "static_cling", "thresher", "tumbleweed",
+    "voltcatcher", "waspsting",
+]
+
+
+def synthetic_entrant_photo_url(entrant_id: str) -> str | None:
+    """None for an entrant beyond the fixed 20 (the "Entrant N" overflow names
+    generate_synthetic_entrants falls back to for a field bigger than SYNTHETIC_ENTRANT_NAMES)."""
+    try:
+        index = SYNTHETIC_ENTRANT_NAMES.index(entrant_id)
+    except ValueError:
+        return None
+    return f"/static/demo_assets/robots/{SYNTHETIC_ENTRANT_PHOTO_SLUGS[index]}.png"
 
 
 # Groups the 20 fixed synthetic robots into teams (a mix of solo and multi-robot entries, like a
@@ -117,7 +145,11 @@ class SimState:
             return []
         return [MatchResult(participants=tuple(r["participants"]), winner=r["winner"], round_label=r["round_label"]) for r in self.results_by_stage[stage_index]]
 
-    def record_result(self, stage_index: int, participants: tuple[str, ...], winner: str, round_label: str) -> None:
+    def record_result(self, stage_index: int, participants: tuple[str, ...], winner: str | None, round_label: str) -> None:
+        # winner=None records a TIE - round_robin/grouped_round_robin/swiss with
+        # format_config["allow_ties"] only (see MatchResult's own docstring) - never called with
+        # None for any other format, so nothing downstream needs to special-case it beyond what
+        # standings.py/stage_progression._progress_swiss already do.
         while len(self.results_by_stage) <= stage_index:
             self.results_by_stage.append([])
         self.results_by_stage[stage_index].append(
@@ -179,13 +211,22 @@ def _total_collision_severity(seeds: list["Qualifier | None"], matches_since_met
     return total
 
 
-def _avoid_collisions_first_round(qualifiers: list["Qualifier"], matches_since_met: dict[frozenset, int]) -> list["Qualifier"]:
-    """Greedy local-swap pass over the seed order _seed_group_qualifiers just produced: seed i
-    meets seed bracket_size-1-i in the very first round of whatever comes next, so a pairing that
-    collides on team/city/source-group/rematch (see _collision_severity) isn't a useful way to
-    open the stage. Only ever swaps entrants tied on identical (points, wins) - swapping across
-    different pointscores would corrupt the ranking itself, so this can only reorder within the
-    "no correct answer anyway" band the sort already left ambiguous.
+def _avoid_collisions_first_round(
+    qualifiers: list["Qualifier"], matches_since_met: dict[frozenset, int], skill_of: dict[str, float],
+) -> list["Qualifier"]:
+    """Greedy local-swap pass over the seed order _seed_group_qualifiers already produced and
+    fixed - called separately by build_simulation_view, only when turning that seed list into the
+    entrant order actually fed to the next stage, never to alter what's shown as each qualifier's
+    own seed number. Seed i meets seed bracket_size-1-i in the very first round of whatever comes
+    next, so a pairing that collides on team/city/source-group/rematch (see _collision_severity)
+    isn't a useful way to open the stage. Only ever swaps entrants tied on identical (points,
+    wins, skill) - swapping across different pointscores or skill would produce a next-round
+    PAIRING that no longer matches the seed order it's supposed to be pairing, so this can only
+    reorder within whatever "no correct answer anyway" band is left once both have already
+    settled who's ahead of whom - vanishingly rare once skill is in the mix (two entrants need
+    the literal same float, not just the same points/wins), but still checked properly rather
+    than assumed away, since a genuine exact tie (e.g. neither has fought yet) is real and
+    shouldn't lose this pass's own benefit.
 
     Repeatedly looks for any single swap, within one tie block, that strictly lowers the total
     collision severity tuple (lexicographic - see _total_collision_severity), and applies it -
@@ -196,6 +237,9 @@ def _avoid_collisions_first_round(qualifiers: list["Qualifier"], matches_since_m
     n = len(qualifiers)
     bracket_size = _next_power_of_two(n)
     seeds: list[Qualifier | None] = list(qualifiers) + [None] * (bracket_size - n)
+
+    def _tie_key(q: "Qualifier") -> tuple[int, int, float]:
+        return (q.row.points, q.row.wins, skill_of.get(q.row.entrant_id, 0.0))
 
     while _total_collision_severity(seeds, matches_since_met) > (0, 0, 0, 0.0):
         best = _total_collision_severity(seeds, matches_since_met)
@@ -209,7 +253,7 @@ def _avoid_collisions_first_round(qualifiers: list["Qualifier"], matches_since_m
                 candidates = [
                     j
                     for j, other in enumerate(seeds)
-                    if j != side and other is not None and (other.row.points, other.row.wins) == (own.row.points, own.row.wins)
+                    if j != side and other is not None and _tie_key(other) == _tie_key(own)
                 ]
                 for j in candidates:
                     seeds[side], seeds[j] = seeds[j], seeds[side]
@@ -252,20 +296,33 @@ def _matches_since_met(sim_state: SimState, upto_stage_index: int) -> dict[froze
 
 def _seed_group_qualifiers(
     groups: list[GroupStandings], count: int, tie_break_choices: dict[str, list[str]], key_prefix: str,
-    matches_since_met: dict[frozenset, int],
+    skill_ratings: dict[str, SkillRating],
 ) -> tuple[list[Qualifier] | None, TieBreakInfo | None, str | None]:
     """Pulls each group's own top `group_count` finishers (per _distribute_evenly), then re-ranks
-    ALL of them together by overall pointscore (points, then wins, then entrant_id - the same
-    tiebreak order _rank_by_points already uses within one group) rather than leaving them in
-    group-then-rank order. This is what makes the *next* stage's seeding correct: a following
+    ALL of them together by overall pointscore (points, then wins, then EXPERIMENTAL Plackett-Luce
+    skill - see skill_rating.py - then entrant_id as the final fully-deterministic fallback)
+    rather than leaving them in group-then-rank order. This IS the seed - shown to the admin
+    exactly as computed here, on the qualifiers screen, and never perturbed afterward by anything
+    team/city/rematch-collision-related (see _avoid_collisions_first_round, deliberately NOT
+    called from in here - that's a separate, later concern the caller applies only when turning
+    this seed order into an actual next-round PAIRING, not to the seed order/number itself).
+    This is what makes that later pairing correct in the first place, too: a following
     single_elimination stage always pairs its Round 1 positionally (seed 1 vs seed N, seed 2 vs
     seed N-1, ...) via matchmaking.generate_single_elimination_round1 - that pairing is only
-    actually "seed 1 vs seed 8" if the entrant list handed to it is genuinely ordered by overall
-    seed, not by "Group A's picks, then Group B's picks, ...". `groups` may be a single synthetic
+    actually "seed 1 vs seed 8" if the entrant list it's fed is genuinely ordered by overall seed,
+    not by "Group A's picks, then Group B's picks, ...". `groups` may be a single synthetic
     "Field" group wrapping a non-grouped stage's flat standings (see build_simulation_view) - with
     len(groups) == 1, _distribute_evenly just hands that one group the whole count, which is
     exactly "make sure position N is unambiguous" for a stage that was never grouped to begin
     with (a full round robin or Swiss feeding a cut stage).
+
+    Skill is deliberately the SECOND-TO-LAST tiebreak, not the first: points and wins are real
+    results, decided by actual matches this stage played - skill only ever steps in once those
+    are exhausted, to make an otherwise-arbitrary (alphabetical) seed order within a genuine tie
+    into an informed one instead. It still never decides WHO advances (that's `count`/points
+    alone, resolved before this function ever sorts anything) or a group's own tied *cutoff*
+    (advancement.tie_break, above, is still a human's call) - only which of two entrants who are
+    already both through, and already tied on real results, seeds ahead of the other.
 
     Returns (None, tie_break, tie_break_key) if any group's own cutoff is still tied and
     unresolved - the caller decides what to do (block advancement, or just skip showing a
@@ -284,8 +341,8 @@ def _seed_group_qualifiers(
             Qualifier(row=rows_by_id[entrant_id], group_label=group.group_label)
             for entrant_id in advancement.ranked_entrant_ids + (chosen or [])
         ]
-    qualifiers.sort(key=lambda q: (-q.row.points, -q.row.wins, q.row.entrant_id))
-    qualifiers = _avoid_collisions_first_round(qualifiers, matches_since_met)
+    skill_of = {entrant_id: rating.skill for entrant_id, rating in skill_ratings.items()}
+    qualifiers.sort(key=lambda q: (-q.row.points, -q.row.wins, -skill_of.get(q.row.entrant_id, 0.0), q.row.entrant_id))
     return qualifiers, None, None
 
 
@@ -301,6 +358,11 @@ class SimulationView:
     qualifiers_pending: list[Qualifier] | None = None  # grouped_round_robin/group_playoff only: who's advancing into the next stage, re-ranked by OVERALL pointscore across every group (not group-then-rank order) and locally reordered within pointscore ties to avoid a team/city/source-group/rematch collision in the next stage's first round (see _avoid_collisions_first_round) - its own confirmation step after stage_complete and any tie-break, shown until the admin clicks its own "Continue" - see SimState.qualifiers_confirmed_through
     qualify_line_after: str | None = None  # flat standings only (round_robin/swiss/elimination): entrant_id the "N advance" line should render directly below - see _qualify_line_after
     group_qualify_line_after: dict[str, str] | None = None  # grouped standings only (grouped_round_robin/group_playoff): group_label -> entrant_id, same idea as qualify_line_after but per group
+    # No skill_ratings field here (there used to be one) - EXPERIMENTAL Plackett-Luce skill (see
+    # app.services.skill_rating) is computed inside build_simulation_view purely to feed
+    # _reorder_by_skill (standings display order within a tied rank) and _seed_group_qualifiers
+    # (the qualifier SEED order's own tiebreak), never surfaced to a template - nothing outside
+    # build_simulation_view needs it, so it isn't threaded any further than that.
 
 
 def _lookahead_advancement_count(stages: list[Stage], stage_index: int) -> int | None:
@@ -353,6 +415,26 @@ def _qualify_line_info(progress: StageProgress, qualify_count: int | None) -> tu
     return _qualify_line_after(progress.standings, qualify_count), None
 
 
+def _reorder_by_skill(rows: list[StandingsRow], skill_ratings: dict[str, SkillRating]) -> list[StandingsRow]:
+    """Same rows, same `rank` values (never touched here - rank is still decided purely by real
+    results, exactly as before) - just reordered so that within each shared rank (a genuine tie -
+    see StandingsRow.tied_with), whoever has the higher EXPERIMENTAL Plackett-Luce skill (see
+    skill_rating.py) displays first, entrant_id breaking any further tie for full determinism.
+    `rank` stays the PRIMARY sort key (this is a stable re-sort, not a reshuffle), so every
+    downstream reader that assumes a standings list is globally rank-ordered - derive_advancement
+    (re-sorts by rank internally anyway, so is unaffected either way), _qualify_line_after (finds
+    a rank-N boundary and the end of its tied cluster by list position, which this preserves - it
+    may end up anchored to a different entrant WITHIN that cluster, but any of them marks the same
+    boundary equally well), _seed_group_qualifiers (re-sorts by its own points/wins/skill/
+    entrant_id key regardless of input order) - keeps working unchanged. Purely a display
+    convenience: a shared rank (e.g. "4 (tied)") is completely unaffected, only which order the
+    tied rows print in below it."""
+    if not skill_ratings:
+        return rows
+    skill_of = {entrant_id: rating.skill for entrant_id, rating in skill_ratings.items()}
+    return sorted(rows, key=lambda r: (r.rank, -skill_of.get(r.entrant_id, 0.0), r.entrant_id))
+
+
 def build_simulation_view(sim_state: SimState, stages: list[Stage]) -> SimulationView:
     """Walks the stage sequence from the start, threading each stage's advancement into the
     next, and stops at the first stage that still needs something from the admin: match results
@@ -361,8 +443,35 @@ def build_simulation_view(sim_state: SimState, stages: list[Stage]) -> Simulatio
     every call - see module docstring."""
     entrants = list(sim_state.entrant_ids)
     source_groups: list[GroupStandings] | None = None  # set when the previous stage was grouped_round_robin/group_playoff, consumed by a following group_playoff stage
+    results_so_far: list[MatchResult] = []
     for i, stage in enumerate(stages):
         results = sim_state.results_for_stage(i)
+        results_so_far = results_so_far + results
+        # EXPERIMENTAL (see SkillRating's own docstring and skill_rating.py's module docstring) -
+        # refit every loop iteration, from results_so_far (stages 0..i only), NOT once upfront
+        # from sim_state's entire result history regardless of loop position (the original,
+        # buggy version). Feeds _reorder_by_skill (standings display order within a tied rank,
+        # below) and _seed_group_qualifiers/_avoid_collisions_first_round (the qualifier seed
+        # order's own tiebreak, and therefore which bracket position each entrant lands in) -
+        # never surfaced on SimulationView itself, since nothing renders it directly.
+        #
+        # Computing this once upfront from EVERY stage's results meant a stage's own in-progress
+        # results (Round 1 of a single_elimination Finals, say) fed back into the very skill
+        # figure that had ALREADY decided who got seeded into that stage's bracket and against
+        # whom, several loop iterations earlier - and since this whole function recomputes from
+        # scratch on every call (see its own docstring), that feedback loop reshuffled an
+        # already-decided bracket's pairings every time one of ITS OWN matches got recorded.
+        # Confirmed live: playing a Finals-stage match, then reloading, showed a completely
+        # different Round of 8 than the one that very match had just been recorded against, with
+        # an entrant who'd already won a match reappearing in a fresh pairing as if unplayed.
+        # Limiting the fit to results_so_far (only stages the loop has actually walked through by
+        # this point in THIS iteration) breaks that cycle - a stage's own seeding can only ever
+        # depend on skill as of the moment it was entered, never on anything decided within it
+        # afterward, so replaying the same match history from scratch always reconstructs the
+        # identical seeding for a given stage regardless of how much of ITS OWN or any LATER
+        # stage has since been played - matching every other part of this module's own
+        # stateless/pure-function contract (see e.g. generate_next_swiss_round's docstring).
+        skill_ratings = compute_plackett_luce_ratings(sim_state.entrant_ids, results_so_far)
         # How many entrants eventually advance OUT of this stage - group_playoff never has its
         # own meaningful "Entrants" (it passes everyone through unchanged), so the N it resolves
         # ties for, and the N a "qualify" line on ITS OWN standings would show, is always
@@ -379,6 +488,15 @@ def build_simulation_view(sim_state: SimState, stages: list[Stage]) -> Simulatio
             own_advancement_count=qualify_count if stage.format == "group_playoff" else None,
             rumble_played=sim_state.is_rumble_played(i),
         )
+        # Display-order-only skill tiebreak (see _reorder_by_skill's own docstring for why this
+        # is safe to do unconditionally, before anything else here reads progress.standings/
+        # .groups) - applied right at the source so every consumer below (advancement, qualifier
+        # seeding, the qualify-line marker, and whatever eventually renders) sees the same order.
+        if progress.standings:
+            progress.standings = _reorder_by_skill(progress.standings, skill_ratings)
+        if progress.groups:
+            for group in progress.groups:
+                group.standings = _reorder_by_skill(group.standings, skill_ratings)
         if not progress.is_complete:
             qualify_line_after, group_qualify_line_after = _qualify_line_info(progress, qualify_count)
             return SimulationView(
@@ -387,7 +505,9 @@ def build_simulation_view(sim_state: SimState, stages: list[Stage]) -> Simulatio
             )
 
         if i + 1 >= len(stages):
-            return SimulationView(stage_index=i + 1, entrant_ids=None, progress=None, tie_break=None, final_standings=progress)
+            return SimulationView(
+                stage_index=i + 1, entrant_ids=None, progress=None, tie_break=None, final_standings=progress,
+            )
 
         next_stage = stages[i + 1]
         count = next_stage.advancement_count or len(entrants)
@@ -421,10 +541,12 @@ def build_simulation_view(sim_state: SimState, stages: list[Stage]) -> Simulatio
             source_groups = None
             matches_since_met = _matches_since_met(sim_state, i)
             qualifiers, tie_break, tie_break_key = _seed_group_qualifiers(
-                progress.groups, count, sim_state.tie_break_choices, str(i), matches_since_met
+                progress.groups, count, sim_state.tie_break_choices, str(i), skill_ratings,
             )
             if tie_break:
-                return SimulationView(stage_index=i, entrant_ids=entrants, progress=None, tie_break=tie_break, tie_break_key=tie_break_key)
+                return SimulationView(
+                    stage_index=i, entrant_ids=entrants, progress=None, tie_break=tie_break, tie_break_key=tie_break_key,
+                )
             if i > sim_state.qualifiers_confirmed_through:
                 # every group's cutoff is resolved (no tie left) - show who's actually advancing,
                 # re-ranked by overall pointscore across every group, and wait for its own
@@ -433,15 +555,26 @@ def build_simulation_view(sim_state: SimState, stages: list[Stage]) -> Simulatio
                 # is only reached on a LATER call after "Resolve tie" - without its own gate here,
                 # that same call would recompute straight through into the next stage's own
                 # progress and this list would never actually get shown.
-                return SimulationView(stage_index=i, entrant_ids=entrants, progress=None, tie_break=None, qualifiers_pending=qualifiers)
-            entrants = [q.row.entrant_id for q in qualifiers]
+                return SimulationView(
+                    stage_index=i, entrant_ids=entrants, progress=None, tie_break=None, qualifiers_pending=qualifiers,
+                )
+            # `qualifiers` itself (shown verbatim on the qualifiers screen - see the
+            # qualifiers_pending return above) is the real seed: points, then skill, then
+            # entrant_id, nothing else. Collision-avoidance is a SEPARATE, later step that only
+            # decides how those already-fixed seeds get paired into the next stage's actual Round
+            # 1 - it reorders who occupies which POSITION in `entrants` (and therefore who plays
+            # whom), but never changes a qualifier's own seed number as displayed above.
+            skill_of = {entrant_id: rating.skill for entrant_id, rating in skill_ratings.items()}
+            entrants = [q.row.entrant_id for q in _avoid_collisions_first_round(qualifiers, matches_since_met, skill_of)]
         elif stage.format in ("round_robin", "swiss"):
             source_groups = None
             key = str(i)
             chosen = sim_state.tie_break_choices.get(key)
             advancement = derive_advancement(progress.standings, count)
             if advancement.tie_break and not chosen:
-                return SimulationView(stage_index=i, entrant_ids=entrants, progress=None, tie_break=advancement.tie_break, tie_break_key=key)
+                return SimulationView(
+                    stage_index=i, entrant_ids=entrants, progress=None, tie_break=advancement.tie_break, tie_break_key=key,
+                )
             entrants = advancement.ranked_entrant_ids + (chosen or [])
         elif stage.format == "rumble":
             # no winner, nothing eliminated - whoever was already in the running before the
@@ -473,8 +606,13 @@ def auto_play_current_round(sim_state: SimState, stages: list[Stage]) -> None:
     view = build_simulation_view(sim_state, stages)
     if view.progress is None:
         return
+    # format_config["allow_ties"] (round_robin/grouped_round_robin/swiss only - see MatchResult's
+    # own docstring) - auto-play should exercise the same tie outcome a manual admin could pick,
+    # not just quietly skip it, or this button would never actually demonstrate the feature.
+    allow_ties = bool(stages[view.stage_index].format_config.get("allow_ties"))
     for entrant_a, entrant_b, round_label, _rest_a, _rest_b in view.progress.next_matches:
-        winner = random.choice([entrant_a, entrant_b])
+        choices = [entrant_a, entrant_b, None] if allow_ties else [entrant_a, entrant_b]
+        winner = random.choice(choices)
         sim_state.record_result(view.stage_index, (entrant_a, entrant_b), winner, round_label)
     for entrant_a, entrant_b, entrant_c, round_label in view.progress.three_way_matches or []:
         winner = random.choice([entrant_a, entrant_b, entrant_c])

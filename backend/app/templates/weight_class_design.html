@@ -39,18 +39,31 @@
   align-items: end;
   gap: .75rem;
   flex-wrap: wrap;
+  position: relative;  /* .stage-checkboxes-row hangs off this, see below */
 }
+/* Two different rules depending on whether this format has real param inputs (Entrants,
+   Matches-per-entrant, Rounds) alongside its checkbox, or just the checkbox alone:
+   - WITH param inputs (the default case below): the checkbox row is pulled OUT of normal flow
+     (position:absolute, top:100%) so it renders on its own line directly under the params,
+     without contributing to .stage-col-extras's own height - that height is what CSS Grid's
+     shared align-items:end on .stage-row-grid uses to bottom-align every column in the row, so
+     keeping it exactly what the param inputs alone need is what actually lines their input BOXES
+     up with Format/Stage name/Ruleset's, instead of being pushed up by the checkbox line's height
+     the way it would be if the checkbox just sat in normal flow above them.
+   - CHECKBOX ONLY, no params (.extras-checkbox-only - group_playoff today): there's no param row
+     for the checkbox to hang below, so it stays in normal flow instead - and the whole column
+     gets align-self:center (overriding the grid's shared end-alignment just for this one cell),
+     which centers the checkbox against the OTHER columns' full label+input height, reading as
+     "vertically centered on this row" the way a lone control with nothing above it should. */
+.stage-checkboxes-row {
+  position: absolute; top: 100%; left: 0;
+  display: flex; gap: .75rem; padding-top: .5rem;
+  white-space: nowrap;
+}
+.stage-col-extras.extras-checkbox-only { align-self: center; }
+.stage-col-extras.extras-checkbox-only .stage-checkboxes-row { position: static; padding-top: 0; }
 .stage-checkbox-label {
   display: flex; align-items: center; gap: .5rem; cursor: pointer; font-size: .95rem;
-  /* A checkbox+text line is naturally shorter than a label-above/input-below field like Entrants,
-     so plain end-alignment (matching every other column) sits its own bottom edge flush with the
-     input's bottom edge - correct for the FIELD, but the checkbox line itself then reads as
-     bottom-heavy rather than centered against the input box. Centering it against the whole
-     field's height (label + gap + input) overcorrects the other way, landing it up near the
-     label text instead. Giving the label the same vertical padding/border an <input> gets (see
-     style.css's shared `input, select` rule) inflates its own box to (about) the same height as
-     the input beside it, so the same end-alignment now lands both boxes' centers on each other
-     directly, instead of needing a separate alignment rule to approximate it. */
   padding: .4rem 0;
   border: 1px solid transparent;
 }
@@ -94,14 +107,14 @@
          only the controls THIS stage's format needs are ever visible at once (see
          updateFormatExtras), but the column itself stays the same width and position regardless,
          so Format/Stage name/Ruleset always line up underneath each other across every stage row. -->
-    <div class="stage-col-extras">
+    <!-- extras-checkbox-only (set/cleared by updateFormatExtras, and mirrored here for the
+         server-rendered initial state - see that function's own comment) means this format's
+         ONLY extra control is a checkbox, no Entrants/Matches-per-entrant/Rounds alongside it
+         (group_playoff today) - see the CSS rule below for what that class actually changes. -->
+    <div class="stage-col-extras{{ ' extras-checkbox-only' if stage and stage.format == 'group_playoff' }}">
       <label class="advances-in-wrap" style="display:{{ 'none' if stage and stage.format in ('group_playoff', 'rumble') else 'inline-block' }};">
         <span class="stage-field-label muted">Entrants</span>
         <input type="number" name="stage_advancement_count" autocomplete="off" min="1" value="{{ stage.advancement_count if stage and stage.advancement_count else '' }}" placeholder="all" style="width:5rem;" oninput="recalcMatchCounts()">
-      </label>
-      <label class="bronze-match-wrap stage-checkbox-label" style="display:{{ 'flex' if stage and stage.format == 'single_elimination' else 'none' }};">
-        <input type="checkbox" class="bronze-match-checkbox" onchange="syncFormatConfig(this.closest('.stage-row')); recalcMatchCounts()" {{ 'checked' if stage and stage.format_config.get('bronze_match') }}>
-        3rd/4th playoff
       </label>
       <label class="matches-per-entrant-wrap" style="display:{{ 'inline-block' if stage and stage.format == 'grouped_round_robin' else 'none' }};">
         <span class="stage-field-label muted">Matches per entrant</span>
@@ -115,10 +128,27 @@
                value="{{ stage.format_config.get('rounds', 5) if stage and stage.format == 'swiss' else 5 }}"
                oninput="syncFormatConfig(this.closest('.stage-row')); recalcMatchCounts()">
       </label>
-      <label class="three-way-wrap stage-checkbox-label" style="display:{{ 'flex' if stage and stage.format == 'group_playoff' else 'none' }};">
-        <input type="checkbox" class="three-way-checkbox" onchange="syncFormatConfig(this.closest('.stage-row'))" {{ 'checked' if stage and stage.format_config.get('allow_three_way_matches') }}>
-        Allow 3-way matches
-      </label>
+      <!-- Every checkbox lives together in this one sub-row, positioned BELOW the param inputs
+           above (see .stage-checkboxes-row's own CSS) rather than sharing their end-aligned
+           baseline - a plain checkbox+label line is shorter than a label-above-input field, so
+           end-aligning it alongside one landed it looking bottom-heavy/offset rather than lined
+           up with the actual input BOX (the field-per-field height mismatch this whole comment
+           block is here to explain). Only ever one of these three visible at once (mutually
+           exclusive by format, same as before) - grouping them doesn't change that. -->
+      <div class="stage-checkboxes-row">
+        <label class="bronze-match-wrap stage-checkbox-label" style="display:{{ 'flex' if stage and stage.format == 'single_elimination' else 'none' }};">
+          <input type="checkbox" class="bronze-match-checkbox" onchange="syncFormatConfig(this.closest('.stage-row')); recalcMatchCounts()" {{ 'checked' if stage and stage.format_config.get('bronze_match') }}>
+          3rd/4th playoff
+        </label>
+        <label class="three-way-wrap stage-checkbox-label" style="display:{{ 'flex' if stage and stage.format == 'group_playoff' else 'none' }};">
+          <input type="checkbox" class="three-way-checkbox" onchange="syncFormatConfig(this.closest('.stage-row'))" {{ 'checked' if stage and stage.format_config.get('allow_three_way_matches') }}>
+          Allow 3-way matches
+        </label>
+        <label class="allow-ties-wrap stage-checkbox-label" style="display:{{ 'flex' if stage and stage.format in ('round_robin', 'grouped_round_robin', 'swiss') else 'none' }};" title="When on, a match that's still tied when time runs out (not decided by KO, tap out, forfeit, or disqualification) stands as a draw - no judge's decision is forced. When off (default), a judge's decision is always required to settle it.">
+          <input type="checkbox" class="allow-ties-checkbox" onchange="syncFormatConfig(this.closest('.stage-row'))" {{ 'checked' if stage and stage.format_config.get('allow_ties') }}>
+          Allow ties
+        </label>
+      </div>
     </div>
     <input type="hidden" name="stage_format_config" class="stage-format-config" value='{{ stage.format_config | tojson if stage else "{}" }}'>
     <div class="stage-col-actions">
@@ -155,8 +185,15 @@ function updateStageRowControls() {
 }
 function addStageRow() {
   const template = document.getElementById("stage-row-template");
-  document.getElementById("stage-rows").appendChild(template.content.cloneNode(true));
-  recalcMatchCounts();
+  const rowsEl = document.getElementById("stage-rows");
+  rowsEl.appendChild(template.content.cloneNode(true));
+  // The template's own extras visibility was rendered server-side for stage=None (see
+  // stage_row's own per-field display conditionals, keyed on `stage and stage.format == ...` -
+  // always false with no stage, regardless of which option the browser defaults the new row's
+  // format select to), so a fresh row's format-specific extras (Allow ties for round_robin's own
+  // default selection, notably) stay hidden until this runs them through the same sync every
+  // real onchange does.
+  updateFormatExtras(rowsEl.lastElementChild.querySelector(".stage-format-select"));  // also calls recalcMatchCounts()
 }
 function removeStageRow(btn) {
   btn.closest(".stage-row").remove();
@@ -209,6 +246,8 @@ function updateFormatExtras(select) {
   const roundsWrap = row.querySelector(".swiss-rounds-wrap");
   const threeWayWrap = row.querySelector(".three-way-wrap");
   const threeWayCheckbox = row.querySelector(".three-way-checkbox");
+  const allowTiesWrap = row.querySelector(".allow-ties-wrap");
+  const allowTiesCheckbox = row.querySelector(".allow-ties-checkbox");
   const advancesInWrap = row.querySelector(".advances-in-wrap");
   const nameInput = row.querySelector("[name=stage_name]");
   const knownDefaultNames = Object.values(DEFAULT_STAGE_NAMES);
@@ -222,6 +261,9 @@ function updateFormatExtras(select) {
   roundsWrap.style.display = select.value === "swiss" ? "inline-block" : "none";
   threeWayWrap.style.display = select.value === "group_playoff" ? "flex" : "none";
   if (select.value !== "group_playoff") threeWayCheckbox.checked = false;
+  const tieProneFormat = ["round_robin", "grouped_round_robin", "swiss"].includes(select.value);
+  allowTiesWrap.style.display = tieProneFormat ? "flex" : "none";
+  if (!tieProneFormat) allowTiesCheckbox.checked = false;
   // group_playoff has no meaningful "Entrants" of its own - it always uses whatever the
   // next real stage needs (see app.services.simulation.build_simulation_view). rumble is
   // typically a terminal stage nothing advances from. Either way, hide the field entirely
@@ -231,6 +273,9 @@ function updateFormatExtras(select) {
   const advancesInInput = row.querySelector("[name=stage_advancement_count]");
   const defaultAdvancesIn = DEFAULT_ADVANCES_IN[select.value];
   advancesInInput.value = hideAdvancesIn || defaultAdvancesIn === null ? "" : defaultAdvancesIn;
+  // See .stage-col-extras/.extras-checkbox-only's own CSS comment: group_playoff is the only
+  // format today whose sole extra control is a checkbox with no param inputs alongside it.
+  row.querySelector(".stage-col-extras").classList.toggle("extras-checkbox-only", select.value === "group_playoff");
 
   syncFormatConfig(row);
   recalcMatchCounts();
@@ -238,21 +283,24 @@ function updateFormatExtras(select) {
 function syncFormatConfig(row) {
   const format = row.querySelector(".stage-format-select").value;
   const hidden = row.querySelector(".stage-format-config");
+  // Built up key-by-key rather than one hardcoded object per format, since "allow_ties" now
+  // needs to coexist with round_robin/swiss (which otherwise carry no format_config of their
+  // own) AND grouped_round_robin's own matches_per_entrant - a single object literal per format
+  // (the old shape here) can't express "this format's own key, PLUS allow_ties too".
+  const config = {};
   if (format === "single_elimination") {
-    const checked = row.querySelector(".bronze-match-checkbox").checked;
-    hidden.value = checked ? JSON.stringify({bronze_match: true}) : JSON.stringify({});
+    if (row.querySelector(".bronze-match-checkbox").checked) config.bronze_match = true;
   } else if (format === "grouped_round_robin") {
-    const matches = parseInt(row.querySelector(".matches-per-entrant-input").value) || 3;
-    hidden.value = JSON.stringify({matches_per_entrant: matches});
+    config.matches_per_entrant = parseInt(row.querySelector(".matches-per-entrant-input").value) || 3;
   } else if (format === "swiss") {
-    const rounds = parseInt(row.querySelector(".swiss-rounds-input").value) || 5;
-    hidden.value = JSON.stringify({rounds: rounds});
+    config.rounds = parseInt(row.querySelector(".swiss-rounds-input").value) || 5;
   } else if (format === "group_playoff") {
-    const checked = row.querySelector(".three-way-checkbox").checked;
-    hidden.value = checked ? JSON.stringify({allow_three_way_matches: true}) : JSON.stringify({});
-  } else {
-    hidden.value = JSON.stringify({});
+    if (row.querySelector(".three-way-checkbox").checked) config.allow_three_way_matches = true;
   }
+  if (["round_robin", "grouped_round_robin", "swiss"].includes(format)) {
+    if (row.querySelector(".allow-ties-checkbox").checked) config.allow_ties = true;
+  }
+  hidden.value = JSON.stringify(config);
 }
 
 // Estimated match count per stage/overall - mirrors the exact formulas app.services.matchmaking

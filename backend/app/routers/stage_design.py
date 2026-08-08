@@ -209,7 +209,7 @@ async def advance_simulation(
     # input element instead of the URL) - real browser submission of the rendered HTML wasn't
     # affected (that always uses the action *attribute*, not the JS property), but it's a latent
     # footgun for any future client-side JS, so named around it instead.
-    sim_action: str = Form(...),  # "pick_winner" | "pick_three_way_winner" | "confirm_rumble" | "auto_play" | "resolve_tie" | "continue" | "continue_qualifiers" | "restart"
+    sim_action: str = Form(...),  # "pick_winner" | "pick_three_way_winner" | "pick_tie" | "confirm_rumble" | "auto_play" | "resolve_tie" | "continue" | "continue_qualifiers" | "restart"
     entrant_a: str | None = Form(None),
     entrant_b: str | None = Form(None),
     entrant_c: str | None = Form(None),  # group_playoff 3-way tiebreak matches only
@@ -238,6 +238,14 @@ async def advance_simulation(
         if view.progress is not None:
             participants = tuple(e for e in (entrant_a, entrant_b, entrant_c) if e)
             state.record_result(view.stage_index, participants, winner, round_label)
+    elif sim_action == "pick_tie" and entrant_a and entrant_b and round_label:
+        # format_config["allow_ties"] (round_robin/grouped_round_robin/swiss only - see
+        # MatchResult's own docstring) - gated here too, not just by whether the template ever
+        # renders a Tie button, so a stray/replayed request can't record a tie against a stage
+        # that doesn't actually allow one.
+        view = build_simulation_view(state, stages)
+        if view.progress is not None and stages[view.stage_index].format_config.get("allow_ties"):
+            state.record_result(view.stage_index, (entrant_a, entrant_b), None, round_label)
     elif sim_action == "confirm_rumble":
         # a rumble has no winner to pick - just a single "this happened" confirmation
         view = build_simulation_view(state, stages)

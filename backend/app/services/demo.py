@@ -37,6 +37,11 @@ from app.models import (
     TeamMember,
     User,
     WeightClass,
+    WeightClassSubclass,
+    WeightClassTemplate,
+    WeightClassTemplateInspectionItem,
+    WeightClassTemplateSubclass,
+    weight_class_template_arenas,
 )
 
 DEMO_TTL = timedelta(hours=2)
@@ -66,9 +71,16 @@ DEMO_RULESET_CONFIG = {
 # The demo weight class's Rumble stage (see _seed_referee_fixture's 4-stage default design) runs
 # under its own ruleset rather than DEMO_RULESET_CONFIG: 5 minutes total (phases sum to 300s, per
 # ruleset_config_form.html's "total match length is the sum of every phase's duration"), pit drop
-# at the 4-minute mark, no release/pin timer (0 disables it), and no KO/DKO end conditions - a
-# rumble is an open-call free-for-all, not a 1v1 knockout decision.
+# at the 4-minute mark, no release/pin timer or KO countdown (both explicitly 0 - see
+# ruleset_config_form.html's own "0 disables it" labels), and no KO/DKO end conditions either - a
+# rumble is an open-call free-for-all, not a 1v1 knockout decision, and Match.match_type ==
+# 'rumble' tracks no per-robot KO/release/tap-out state at all (see
+# referee_live_partition_panel.html's own comment) regardless of what this config says, but
+# leaving ko_countdown_seconds implicit here would still show the wrong thing (10, the global
+# default) if anyone opens "Demo Rumble Ruleset" on the league's own Rulesets page - explicit is
+# clearer than relying on that behavioral irrelevance to hide a misleading displayed value.
 DEMO_RUMBLE_RULESET_CONFIG = {
+    "ko_countdown_seconds": 0,
     "release_timer_seconds": 0,
     "end_conditions": ["forfeit", "tap_out", "referees_decision"],
     "referees_decision_mode": "informal",
@@ -223,12 +235,13 @@ async def get_arena_for_session(db: AsyncSession, session: DemoSession) -> tuple
     """(event_id, arena_id) for this session's demo league, or None if it's somehow missing
     (shouldn't normally happen - every session gets one at creation)."""
     result = await db.execute(
-        select(Arena.event_id, Arena.id).join(Event, Event.id == Arena.event_id).join(League, League.id == Event.league_id).where(
-            League.demo_session_id == session.id
-        )
+        select(Event.id, Arena.id)
+        .join(League, League.id == Event.league_id)
+        .join(Arena, Arena.league_id == League.id)
+        .where(League.demo_session_id == session.id)
     )
     row = result.first()
-    return (row.event_id, row.id) if row else None
+    return (row[0], row[1]) if row else None
 
 
 async def _seed_referee_fixture(db: AsyncSession, session: DemoSession, acting_user_id: str) -> None:
@@ -261,7 +274,7 @@ async def _seed_referee_fixture(db: AsyncSession, session: DemoSession, acting_u
     db.add(event)
     await db.flush()
 
-    arena = Arena(id=await generate_unique_short_id(db, Arena), event_id=event.id, name="Demo Arena", status="active")
+    arena = Arena(id=await generate_unique_short_id(db, Arena), league_id=league.id, name="Demo Arena", status="active")
     db.add(arena)
     await db.flush()
 
@@ -274,11 +287,51 @@ async def _seed_referee_fixture(db: AsyncSession, session: DemoSession, acting_u
     await db.flush()
     partition_slots = [partition_a.id, partition_b.id]
 
+    # League-level reusable definition (see WeightClassTemplate's own docstring) - the demo's own
+    # per-event WeightClass below is cloned from this, same as a real EO's would be, so the
+    # league's own Classes page (/league/{id}/classes) has something to show rather than reading
+    # "No classes yet" for a demo league that's otherwise entirely about running Antweight fights.
+    antweight_template = WeightClassTemplate(
+        id=await generate_unique_short_id(db, WeightClassTemplate),
+        league_id=league.id,
+        name="Antweight",
+        base_max_weight_g=150,
+        rules_bullets=["150g max (+ subclass bonus)", "No liquid propellant", "3 minute matches"],
+    )
+    db.add(antweight_template)
+    await db.flush()
+    # The 3 built-in defaults (see WeightClassTemplateSubclass's own docstring).
+    for position, (sub_name, bonus) in enumerate([("Wheeled", 0.0), ("Shuffler", 50.0), ("Walker", 100.0)]):
+        db.add(WeightClassTemplateSubclass(
+            id=await generate_unique_short_id(db, WeightClassTemplateSubclass),
+            template_id=antweight_template.id, name=sub_name, bonus_percent=bonus, position=position,
+        ))
+    for position, (key, label, needs_measure, max_value) in enumerate([
+        ("weapon_locks", "Weapon locks fitted & effective", False, None),
+        ("battery_safety", "Battery securely mounted, no exposed terminals", False, None),
+        ("rc_failsafe", "RC failsafe cuts weapon + drive on signal loss", False, None),
+    ]):
+        db.add(WeightClassTemplateInspectionItem(
+            id=await generate_unique_short_id(db, WeightClassTemplateInspectionItem),
+            template_id=antweight_template.id, key=key, label=label, requires_measurement=needs_measure,
+            max_value=max_value, position=position,
+        ))
+    # Raw Core-level insert against the association table, not `template.compatible_arenas =
+    # [arena]` - that ORM relationship-assignment form fires a lazy-load for the CURRENT value
+    # first (to diff against the new one), which needs sync IO async SQLAlchemy doesn't allow
+    # outside an explicit await, even on a brand-new object with nothing to load (MissingGreenlet
+    # - see league.py's own _save_class_form, which hit exactly this live before being fixed the
+    # same way).
+    await db.execute(weight_class_template_arenas.insert(), [{"template_id": antweight_template.id, "arena_id": arena.id}])
+    await db.flush()
+
     weight_class = WeightClass(
         id=await generate_unique_short_id(db, WeightClass),
         event_id=event.id,
-        name="Antweight",
-        base_max_weight_g=150,
+        template_id=antweight_template.id,
+        name=antweight_template.name,
+        base_max_weight_g=antweight_template.base_max_weight_g,
+        rules_bullets=list(antweight_template.rules_bullets),
         max_entrants=len(DEMO_ROBOTS) + 4,
         admission_mode="auto_confirm",
         waitlist_auto_promote=True,
@@ -286,15 +339,22 @@ async def _seed_referee_fixture(db: AsyncSession, session: DemoSession, acting_u
     db.add(weight_class)
     await db.flush()
 
-    for key, label, needs_measure, max_value in [
+    for position, (sub_name, bonus) in enumerate([("Wheeled", 0.0), ("Shuffler", 50.0), ("Walker", 100.0)]):
+        db.add(WeightClassSubclass(
+            id=await generate_unique_short_id(db, WeightClassSubclass),
+            weight_class_id=weight_class.id, name=sub_name, bonus_percent=bonus, position=position,
+        ))
+
+    for position, (key, label, needs_measure, max_value) in enumerate([
         ("weapon_locks", "Weapon locks fitted & effective", False, None),
         ("battery_safety", "Battery securely mounted, no exposed terminals", False, None),
         ("rc_failsafe", "RC failsafe cuts weapon + drive on signal loss", False, None),
-    ]:
+    ]):
         db.add(
             InspectionItemDefinition(
                 id=await generate_unique_short_id(db, InspectionItemDefinition),
-                weight_class_id=weight_class.id, key=key, label=label, requires_measurement=needs_measure, max_value=max_value,
+                weight_class_id=weight_class.id, key=key, label=label, requires_measurement=needs_measure,
+                max_value=max_value, position=position,
             )
         )
 
@@ -475,9 +535,12 @@ async def _delete_league_tree(db: AsyncSession, league_id: str) -> None:
     robot_ids = (await db.execute(select(Robot.id).where(Robot.team_id.in_(
         select(Team.id).where(Team.league_id == league_id)
     )))).scalars().all()
-    arena_ids = (await db.execute(select(Arena.id).where(Arena.event_id.in_(
-        select(Event.id).where(Event.league_id == league_id)
-    )))).scalars().all()
+    # Arena is a league-owned resource now (see Arena's own docstring - no event_id anymore), so
+    # this is a direct league_id filter rather than going via the league's event(s).
+    arena_ids = (await db.execute(select(Arena.id).where(Arena.league_id == league_id))).scalars().all()
+    weight_class_template_ids = (await db.execute(
+        select(WeightClassTemplate.id).where(WeightClassTemplate.league_id == league_id)
+    )).scalars().all()
 
     await db.execute(delete(MatchEvent).where(MatchEvent.match_id.in_(match_ids)))
     await db.execute(delete(MatchParticipant).where(MatchParticipant.match_id.in_(match_ids)))
@@ -490,9 +553,14 @@ async def _delete_league_tree(db: AsyncSession, league_id: str) -> None:
     await db.execute(delete(Robot).where(Robot.id.in_(robot_ids)))
     await db.execute(delete(TeamMember).where(TeamMember.team_id.in_(select(Team.id).where(Team.league_id == league_id))))
     await db.execute(delete(Team).where(Team.league_id == league_id))
+    await db.execute(delete(WeightClassSubclass).where(WeightClassSubclass.weight_class_id.in_(weight_class_ids)))
     await db.execute(delete(WeightClass).where(WeightClass.id.in_(weight_class_ids)))
+    await db.execute(delete(WeightClassTemplateSubclass).where(WeightClassTemplateSubclass.template_id.in_(weight_class_template_ids)))
+    await db.execute(delete(WeightClassTemplateInspectionItem).where(WeightClassTemplateInspectionItem.template_id.in_(weight_class_template_ids)))
+    await db.execute(delete(weight_class_template_arenas).where(weight_class_template_arenas.c.template_id.in_(weight_class_template_ids)))
+    await db.execute(delete(WeightClassTemplate).where(WeightClassTemplate.id.in_(weight_class_template_ids)))
     await db.execute(delete(ArenaPartition).where(ArenaPartition.arena_id.in_(arena_ids)))
-    await db.execute(delete(Arena).where(Arena.event_id.in_(select(Event.id).where(Event.league_id == league_id))))
+    await db.execute(delete(Arena).where(Arena.league_id == league_id))
     await db.execute(delete(Event).where(Event.league_id == league_id))
     await db.execute(delete(Ruleset).where(Ruleset.league_id == league_id))
     await db.execute(delete(LeagueStaff).where(LeagueStaff.league_id == league_id))

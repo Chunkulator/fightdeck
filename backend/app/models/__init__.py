@@ -20,6 +20,11 @@ from app.models.models import (
     TeamMember,
     User,
     WeightClass,
+    WeightClassSubclass,
+    WeightClassTemplate,
+    WeightClassTemplateInspectionItem,
+    WeightClassTemplateSubclass,
+    weight_class_template_arenas,
 )
 
 __all__ = [
@@ -44,4 +49,9 @@ __all__ = [
     "TeamMember",
     "User",
     "WeightClass",
+    "WeightClassSubclass",
+    "WeightClassTemplate",
+    "WeightClassTemplateInspectionItem",
+    "WeightClassTemplateSubclass",
+    "weight_class_template_arenas",
 ]

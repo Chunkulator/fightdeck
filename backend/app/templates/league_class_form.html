@@ -1,0 +1,166 @@
+{% extends "base.html" %}
+{% block title %}{{ league.name }} · {{ 'Edit class' if template else 'New class' }}{% endblock %}
+{% block content %}
+<p><a href="/league/{{ league.id }}/classes" class="muted">&larr; Classes</a></p>
+<h1>{{ 'Edit ' + template.name if template else 'New class' }}</h1>
+
+<style>
+.cls-row { display:flex; gap:.5rem; align-items:center; margin-bottom:.5rem; }
+.cls-row input[type=text], .cls-row input[type=number] { flex: 1; min-width: 0; }
+.cls-row-narrow { flex: 0 0 5rem !important; }
+</style>
+
+{% macro subclass_row(sub) %}
+<div class="cls-row">
+  <input type="text" name="subclass_name" placeholder="e.g. Wheeled" value="{{ sub.name if sub else '' }}">
+  <input type="number" step="any" name="subclass_bonus" placeholder="0" value="{{ sub.bonus_percent if sub is not none else '' }}" class="cls-row-narrow">
+  <span class="muted">%</span>
+  <button type="button" class="btn-outline" onclick="removeRow(this)">✕</button>
+</div>
+{% endmacro %}
+
+{# Kind is a <select>, not a checkbox - a checkbox that's left unchecked submits nothing at all,
+   which can't be reliably correlated back to which row it belonged to once there's more than one
+   (see league.py's own _save_class_form comment); a <select> always submits exactly one value per
+   row regardless, so getlist()'s positions line up with every other field's. #}
+{% macro check_row(item) %}
+<div class="cls-row">
+  <input type="text" name="check_label" placeholder="e.g. Weapon locks fitted" value="{{ item.label if item else '' }}">
+  <select name="check_kind" class="cls-row-narrow" onchange="toggleCheckMaxValue(this)">
+    <option value="pass_fail" {{ 'selected' if item and not item.requires_measurement }}>Pass/fail</option>
+    <option value="measured" {{ 'selected' if item and item.requires_measurement }}>Measured value</option>
+  </select>
+  <input
+    type="number" step="any" name="check_max_value" placeholder="max" class="cls-row-narrow"
+    value="{{ item.max_value if item and item.max_value is not none else '' }}"
+    style="{{ '' if item and item.requires_measurement else 'display:none;' }}"
+  >
+  <input type="hidden" name="check_key" value="{{ item.key if item else '' }}">
+  <button type="button" class="btn-outline" onclick="removeRow(this)">✕</button>
+</div>
+{% endmacro %}
+
+<form method="post" action="{{ '/league/' + league.id + '/classes/' + template.id if template else '/league/' + league.id + '/classes/new' }}">
+  <div class="card">
+    <label class="stage-field-label" for="cls-name">Name</label>
+    <input id="cls-name" name="name" value="{{ template.name if template else '' }}" required style="width:100%; margin-bottom:.75rem;">
+
+    <label class="stage-field-label">Base weight limit</label>
+    <div class="cls-row" style="max-width:16rem;">
+      <input name="base_weight" type="number" step="any" min="0" value="{{ base_weight_display }}" required>
+      <select name="weight_unit" class="cls-row-narrow">
+        <option value="g" {{ 'selected' if weight_unit == 'g' }}>g</option>
+        <option value="kg" {{ 'selected' if weight_unit == 'kg' }}>kg</option>
+        <option value="lb" {{ 'selected' if weight_unit == 'lb' }}>lb</option>
+      </select>
+    </div>
+    <p class="muted" style="font-size:.8rem; margin-top:-.25rem;">
+      Stored internally in grams either way - this just controls what unit you're typing the number in right now.
+    </p>
+  </div>
+
+  <div class="card">
+    <h3 style="margin-top:0">Subclasses</h3>
+    <p class="muted" style="font-size:.85rem;">
+      Weight bonus by locomotion type. The 3 defaults below (Wheeled/Shuffler/Walker, 0/+50/+100%)
+      are a starting point, not fixed - rename, remove, or add your own.
+    </p>
+    <div id="subclass-rows">
+      {% if template %}
+        {% for sub in template.subclasses %}{{ subclass_row(sub) }}{% endfor %}
+      {% else %}
+        {{ subclass_row({"name": "Wheeled", "bonus_percent": 0}) }}
+        {{ subclass_row({"name": "Shuffler", "bonus_percent": 50}) }}
+        {{ subclass_row({"name": "Walker", "bonus_percent": 100}) }}
+      {% endif %}
+    </div>
+    <button type="button" class="btn-outline" onclick="addSubclassRow()">Add subclass</button>
+  </div>
+
+  <div class="card">
+    <h3 style="margin-top:0">Safety checklist</h3>
+    <p class="muted" style="font-size:.85rem;">
+      What a scrutineer must check before a robot in this class is eligible to fight (see the
+      Scrutineering tab). "Measured value" checks (e.g. max weapon RPM) take a number instead of
+      a pass/fail.
+    </p>
+    <div id="check-rows">
+      {% for item in (template.inspection_items if template else []) %}{{ check_row(item) }}{% endfor %}
+    </div>
+    <button type="button" class="btn-outline" onclick="addCheckRow()">Add check</button>
+  </div>
+
+  <div class="card">
+    <h3 style="margin-top:0">Compatible arenas</h3>
+    <p class="muted" style="font-size:.85rem;">
+      Which of the league's arenas this class can run in - informational for now, doesn't restrict
+      match scheduling yet.
+    </p>
+    {% for arena in arenas %}
+    <label class="stage-checkbox-label" style="display:inline-flex; margin-right:1rem;">
+      <input type="checkbox" name="compatible_arena_ids" value="{{ arena.id }}" {{ 'checked' if arena.id in compatible_arena_ids }}>
+      {{ arena.name }}
+    </label>
+    {% endfor %}
+    {% if not arenas %}<p class="muted">No arenas yet.</p>{% endif %}
+
+    {% if template %}
+    {# Safe to redirect straight back here (see league.py's _safe_redirect) - this class already
+       has a saved row in the DB, so a fresh GET of this same edit page re-renders it faithfully;
+       nothing typed into the form above is at risk the way it would be on the New class form
+       below, which has nowhere durable to redirect back to yet. #}
+    <div class="upload-row" style="margin-top:1rem; padding-top:1rem; border-top:1px solid var(--border);">
+      <form method="post" action="/league/{{ league.id }}/arenas/new" style="display:flex; gap:.5rem; align-items:center;">
+        <input type="hidden" name="redirect_to" value="/league/{{ league.id }}/classes/{{ template.id }}/edit">
+        <input name="name" placeholder="New arena name" required style="width:10rem;">
+        <input name="partition_count" type="number" min="0" max="8" value="0" title="Partitions" style="width:5rem;">
+        <button class="btn-outline" style="font-size:.85rem;">+ Add arena</button>
+      </form>
+    </div>
+    {% else %}
+    <p class="muted" style="font-size:.8rem; margin-top:1rem;">
+      <a href="/league/{{ league.id }}/arenas" target="_blank" rel="noopener">Add a new arena</a>
+      in a new tab (this form's own in-progress fields would be lost by navigating away directly),
+      then reload this page to pick it.
+    </p>
+    {% endif %}
+  </div>
+
+  <div class="card">
+    <h3 style="margin-top:0">Rules summary</h3>
+    <p class="muted" style="font-size:.85rem;">
+      Short bullet points shown between matches on the in-venue display and OBS overlay - one per
+      line.
+    </p>
+    <textarea name="rules_bullets" rows="4" style="width:100%;" placeholder="150g max (+ subclass bonus)&#10;No liquid propellant&#10;3 minute matches">{{ template.rules_bullets|join('\n') if template else '' }}</textarea>
+  </div>
+
+  <button class="btn-success">{{ 'Save changes' if template else 'Create class' }}</button>
+</form>
+
+<template id="subclass-row-template">{{ subclass_row(none) }}</template>
+<template id="check-row-template">{{ check_row(none) }}</template>
+
+<script>
+function addSubclassRow() {
+  const t = document.getElementById("subclass-row-template");
+  document.getElementById("subclass-rows").appendChild(t.content.cloneNode(true));
+}
+function addCheckRow() {
+  const t = document.getElementById("check-row-template");
+  document.getElementById("check-rows").appendChild(t.content.cloneNode(true));
+}
+function removeRow(btn) {
+  btn.closest(".cls-row").remove();
+}
+// Only the just-added row's own select ever fires this (a freshly cloned row always starts on
+// "Pass/fail" - see check_row(none) above), so there's no need to sync existing rows' visibility
+// on page load the way updateFormatExtras does elsewhere - each row's own initial display style
+// is already rendered correctly server-side (see check_row's style attribute).
+function toggleCheckMaxValue(select) {
+  const row = select.closest(".cls-row");
+  const maxValueInput = row.querySelector('input[name="check_max_value"]');
+  maxValueInput.style.display = select.value === "measured" ? "" : "none";
+}
+</script>
+{% endblock %}

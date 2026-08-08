@@ -38,13 +38,21 @@
 <div class="nav-grid">
   <a class="nav-card" href="/league/{{ league.id }}/roles">🔑 Roles</a>
   <a class="nav-card" href="/league/{{ league.id }}/events">🗓️ Events</a>
+  <a class="nav-card" href="/league/{{ league.id }}/arenas">🥊 Arenas</a>
+  <a class="nav-card" href="/league/{{ league.id }}/classes">⚖️ Classes</a>
+  <a class="nav-card" href="/league/{{ league.id }}/rulesets">📋 Rulesets</a>
 </div>
-{% endif %}
-
+{% else %}
+{# The dedicated Events page (its own nav-card above) is EO-only (see league_events in
+   app.routers.league) - a non-EO visitor (team member, or anonymous public) has no other way to
+   browse this league's events, so this stays here for them specifically rather than being
+   removed outright. An EO already has the nav-card above; showing both would just be the same
+   list twice on one page. #}
 <h2 style="margin-top:2rem">Upcoming &amp; historical events</h2>
 <div class="nav-grid">
   {% for e in events %}
   <a class="nav-card" href="/events/{{ e.id }}">{{ e.name }}</a>
   {% endfor %}
 </div>
+{% endif %}
 {% endblock %}

@@ -13,6 +13,24 @@
 }
 * { box-sizing: border-box; }
 body { background: var(--bg); color: var(--text); margin: 0; }
+/* This app is dark-only (no light theme at all - see :root above), but a plain scrollable
+   container (overflow-x/y:auto - #up-next-list, the bracket view's own horizontal scroll, any
+   wide table) still gets the BROWSER's own light-mode scrollbar by default, since scrollbar
+   color doesn't inherit from the page's own palette automatically - applied globally, once, here
+   rather than per scrollable element, so every current AND future one picks it up for free.
+   Firefox (scrollbar-color/-width) and Chromium/Safari (::-webkit-scrollbar) need separate rules -
+   neither engine understands the other's. */
+html { scrollbar-color: var(--border) var(--panel); scrollbar-width: thin; }
+::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar-track { background: var(--panel); }
+::-webkit-scrollbar-corner { background: var(--panel); }
+::-webkit-scrollbar-thumb {
+  background: var(--border); border-radius: 6px;
+  /* A padding-box-clipped border (not a margin, which ::-webkit-scrollbar-thumb doesn't support)
+     is what gives the thumb its inset "not touching the track's edges" look. */
+  border: 2px solid var(--panel); background-clip: padding-box;
+}
+::-webkit-scrollbar-thumb:hover { background: var(--muted); }
 .topbar {
   display: flex; align-items: center; gap: 1rem; padding: .75rem 1.25rem;
   background: var(--panel); border-bottom: 1px solid var(--border); flex-wrap: wrap;
@@ -136,35 +154,60 @@ th { color: var(--muted); font-weight: 600; font-size: .85rem; text-transform: u
 .readiness-grid label:has(input:checked) { border-color: var(--blue); background: var(--panel2); color: var(--blue); }
 .readiness-grid input[type="radio"] { position: absolute; opacity: 0; pointer-events: none; }
 
+/* .match-tile-row: shared match-tile row layout - used by the referee's Up Next/Recent Matches
+   list (.up-next-item/.recent-match-row below, both wrapping matchup_row in referee_queue.html)
+   AND the EO's competition-design simulation match picker (.match-tile-item in
+   weight_class_simulate.html), so both read as the same component even though each supplies its
+   own content (drag handle + robot thumbnails for the referee; win/tie buttons for simulation).
+
+   .match-tile-desc: a match's own round_label ("Grand Final", "Group A - Round 3") as a small
+   caption UNDER the row. Simulation-only - the referee's own 2-way matchup_row instead tucks its
+   round_label as an absolutely-positioned overlay under .up-next-center's own name/vs line (see
+   that class's own comment) rather than growing the tile a whole extra line taller, which would
+   shrink how tall the 64px robot photos there read relative to the tile around them; the EO's
+   simulation tiles have no photos to protect that way, so a plain caption line below is fine
+   there. */
+.match-tile-desc { color: var(--muted); font-size: .68rem; line-height: 1.1; text-align: center; margin-top: .1rem; }
+.match-tile-row { display: flex; align-items: center; gap: .4rem; min-height: 64px; }
+
 /* flex-shrink:0 matters here - #up-next-list is itself a flex column with max-height+overflow-y
    (see referee_queue.html), and without this a row taller than the others (a 3+-way match
    wrapping to two lines - see .up-next-body-multi) can get compressed below its own content's
    height instead of the column just scrolling, overlapping the row after it. */
-.up-next-item { border-top: 1px solid var(--border); padding: .4rem 0; cursor: grab; user-select: none; display: flex; align-items: center; gap: .4rem; min-height: 64px; flex-shrink: 0; }
+.up-next-item { border-top: 1px solid var(--border); padding: .4rem 0; cursor: grab; user-select: none; flex-shrink: 0; }
 .up-next-item:hover { background: var(--panel2); border-radius: 8px; }
 .up-next-item.dragging { opacity: .35; }
 .up-next-thumb { height: 64px; width: 64px; object-fit: cover; border-radius: 8px; flex-shrink: 0; }
-/* Each robot gets half the row, icon on its own outer edge and name pushed up against "vs" in
-   the middle (space-between, with each side's DOM order - icon-then-name on the left,
-   name-then-icon on the right - doing the mirroring) - symmetric around "vs" except for the
-   grab handle. A name that doesn't fit wraps onto a second line within its own half, still
-   hugging "vs", instead of the whole row wrapping (the old single-line layout) or getting
-   truncated (worse - the name becomes unreadable, not just two lines tall). */
-.up-next-side { flex: 1; min-width: 0; display: flex; align-items: center; justify-content: space-between; gap: .5rem; }
+/* The flexible middle section between the two 64px photos (which are the row's own direct flex
+   children, not nested in here - see matchup_row in referee_queue.html). position:relative is
+   for .up-next-round-label below, which overlays this box without adding to its height, so a
+   round_label never grows the tile taller than the photos beside it. */
+.up-next-center { flex: 1; min-width: 0; position: relative; }
+/* Name (left) - "vs" - name (right), each name-stack taking equal space so it's pushed up
+   against "vs" in the middle (flex:1 on both, "vs" itself flex-shrink:0) - symmetric around
+   "vs". A name that doesn't fit wraps onto a second line within its own half, still hugging
+   "vs", instead of the whole row wrapping (the old single-line layout) or getting truncated
+   (worse - the name becomes unreadable, not just two lines tall). align-items:center is what
+   keeps "vs" level with a name-stack that's taller than it (name + reserved badge line below). */
+.up-next-center-row { display: flex; align-items: center; justify-content: center; gap: .5rem; }
 /* The name+result-badge stack (badge only ever renders for a decided match - see result_badge
    in referee_queue.html - so this is empty space for Up Next's still-unfought matches). Alignment
    matches the side it's on so a wrapped second name line, and the badge under it, both still
    hug "vs" in the middle rather than the row's own outer edge. */
-.up-next-name-stack { display: flex; flex-direction: column; gap: .2rem; }
-.up-next-side-left .up-next-name-stack { align-items: flex-end; text-align: right; }
-.up-next-side-right .up-next-name-stack { align-items: flex-start; text-align: left; }
+.up-next-name-stack { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: .2rem; }
+.up-next-name-stack-left { align-items: flex-end; text-align: right; }
+.up-next-name-stack-right { align-items: flex-start; text-align: left; }
 .up-next-name { font-size: 1rem; font-weight: 700; line-height: 1.2; }
-/* "vs" gets the same two-row shape (text, then a same-height invisible spacer) as each name's
-   own stack above it - without this, "vs" centers against the row's full height (name line +
-   reserved badge line) and visibly sits below the names instead of level with them whenever
-   neither name wraps. */
-.up-next-vs-stack { display: flex; flex-direction: column; align-items: center; gap: .2rem; flex-shrink: 0; }
-.up-next-vs { font-size: .8rem; }
+.up-next-vs { font-size: .8rem; flex-shrink: 0; }
+/* A match's round_label ("Grand Final", "Round 2" - see matchup_row in referee_queue.html),
+   centered under the whole "name1 vs name2" line and, since .up-next-center sits between the two
+   robot photos, effectively centered between them too. Absolutely positioned against
+   .up-next-center (top:100% of its in-flow content, i.e. right under .up-next-center-row) so it
+   adds zero height to .up-next-center itself - the row's own height still comes only from the
+   64px photos and .up-next-center-row, never from this label, so the photos always read at their
+   full 64px regardless of whether a label is present. pointer-events:none so it never intercepts
+   clicks meant for the row (drag, decision buttons) around/beneath it. */
+.up-next-round-label { position: absolute; top: 100%; left: 0; right: 0; margin-top: .15rem; font-size: .68rem; line-height: 1.2; color: var(--muted); text-align: center; pointer-events: none; }
 /* All participants side by side in one row, wrapping onto more lines only when they don't fit
    a narrow screen. Each "vs" is packaged into the same wrapping unit as the participant before
    it (.up-next-multi-item) rather than being its own item in the row - a flex-wrap row can't
@@ -179,8 +222,22 @@ th { color: var(--muted); font-weight: 600; font-size: .85rem; text-transform: u
    referee_queue.html) as Up Next, just without the drag/click affordances - it's read-only, each
    row is immediately followed by either decision buttons or (once each robot has its own result
    badge) nothing else, so a bit of margin keeps back-to-back decided matches from crowding. */
-.recent-match-row { border-top: 1px solid var(--border); padding: .4rem 0; margin-bottom: .3rem; display: flex; align-items: center; gap: .4rem; min-height: 64px; }
+.recent-match-row { border-top: 1px solid var(--border); padding: .4rem 0; margin-bottom: .3rem; }
 .recent-match-body { flex: 1; min-width: 0; display: flex; align-items: center; gap: .4rem; }
+/* The EO competition-design simulation's own match picker (weight_class_simulate.html) - same
+   .match-tile-desc/.match-tile-row chrome as the referee's tiles above, border-bottom rather
+   than -top since these stack downward in a plain list with no drag affordance of their own. */
+.match-tile-item { border-bottom: 1px solid var(--border); padding: .5rem 0; }
+/* The "vs" + Tie button column in the simulation's own 2-way match tile, sitting between its two
+   .up-next-name-stack columns (flex:1 each) the same way .up-next-vs sits between the referee's -
+   flex-shrink:0 so the name columns are what absorb the row's width. Unlike the referee's own
+   tile, a Tie button can just be a second in-flow line under "vs" here rather than needing
+   .up-next-round-label's absolute-positioning trick to avoid growing the row past its two
+   .up-next-thumb photos - a name-stack column (name + rest-info pill + Winner button) is already
+   taller than a bare 64px photo on its own, so there's no height left to protect either way; the
+   row's height already comes from whichever column (this one or a name-stack) is tallest via
+   .match-tile-row's own align-items:center. */
+.match-tile-vs-stack { display: flex; flex-direction: column; align-items: center; gap: .3rem; flex-shrink: 0; }
 /* Mirrors .drag-handle's slot at the end of an .up-next-item row - same size, same position,
    but an actual button (editing a past result) rather than a drag affordance. */
 .result-edit-toggle {
@@ -193,11 +250,11 @@ th { color: var(--muted); font-weight: 600; font-size: .85rem; text-transform: u
    toggleResultEdit in live.js). Row layout + wrap so the pair still fits a narrow name-stack
    column on mobile instead of overflowing. */
 .result-edit-slot { display: none; gap: .3rem; flex-wrap: wrap; }
-/* Left-side robots have their name/badge right-aligned (see .up-next-side-left .up-next-name-stack
-   above) - the edit slot's own row of buttons needs the same treatment, or it hugs the left edge
-   of whatever extra width the buttons add beyond the name instead of hugging "vs" like everything
+/* Left-side robots have their name/badge right-aligned (see .up-next-name-stack-left above) -
+   the edit slot's own row of buttons needs the same treatment, or it hugs the left edge of
+   whatever extra width the buttons add beyond the name instead of hugging "vs" like everything
    else in that column does. */
-.up-next-side-left .result-edit-slot { justify-content: flex-end; }
+.up-next-name-stack-left .result-edit-slot { justify-content: flex-end; }
 /* Bigger than a plain badge (this is a real decision, not just a label) and, since "Winner" and
    "DSQ" are different lengths, a shared min-width so the pair lines up evenly instead of DSQ
    looking small next to Winner. */
@@ -223,4 +280,10 @@ th { color: var(--muted); font-weight: 600; font-size: .85rem; text-transform: u
 
 .robot-photo { width: 40px; height: 40px; border-radius: 8px; background: var(--panel2); display: inline-flex; align-items: center; justify-content: center; font-size: 1.2rem; }
 form.inline { display: inline; }
-input, select { background: var(--panel2); border: 1px solid var(--border); color: var(--text); padding: .4rem .5rem; border-radius: 6px; }
+input, select, textarea { background: var(--panel2); border: 1px solid var(--border); color: var(--text); padding: .4rem .5rem; border-radius: 6px; }
+/* font-family:inherit - textarea's own UA default is a monospace font, unlike input/select
+   which already inherit the page's font without needing this (this app is dark-only - see
+   input/select above - so an unstyled textarea reads as a stray light-mode monospace box
+   otherwise, exactly what team_landing.html's two existing ones looked like before this rule
+   covered them too). */
+textarea { font-family: inherit; }

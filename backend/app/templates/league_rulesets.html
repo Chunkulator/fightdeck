@@ -1,0 +1,29 @@
+{% extends "base.html" %}
+{% block title %}{{ league.name }} · Rulesets{% endblock %}
+{% block content %}
+<p><a href="/league/{{ league.id }}" class="muted">&larr; {{ league.name }}</a></p>
+<h1>Rulesets</h1>
+<p class="muted" style="font-size:.85rem;">
+  Reusable rules templates (end-conditions, timers, crowd vote) - a Stage picks one by name when
+  you design a class's competition. Editing one here changes it for every stage already using it.
+  A referee can still override the rules for one match/arena at a time from the console itself,
+  without touching the shared ruleset.
+</p>
+
+<table>
+  <thead><tr><th>Name</th><th>Phases</th><th>KO countdown</th><th></th></tr></thead>
+  <tbody>
+    {% for rs in rulesets %}
+    <tr>
+      <td>{{ rs.name }}</td>
+      <td class="muted">{{ (rs.config.phases or [])|map(attribute='name')|join(', ') or "—" }}</td>
+      <td class="muted">{{ rs.config.ko_countdown_seconds if rs.config.ko_countdown_seconds is not none else "—" }}s</td>
+      <td><a class="btn-outline" style="text-decoration:none; font-size:.85rem; padding:.3rem .6rem;" href="/league/{{ league.id }}/rulesets/{{ rs.id }}/edit">Edit</a></td>
+    </tr>
+    {% endfor %}
+    {% if not rulesets %}<tr><td colspan="4" class="muted">No rulesets yet.</td></tr>{% endif %}
+  </tbody>
+</table>
+
+<p style="margin-top:1.5rem"><a class="btn btn-success" style="text-decoration:none; display:inline-block; padding:.6rem 1.2rem; border-radius:8px;" href="/league/{{ league.id }}/rulesets/new">Add a ruleset</a></p>
+{% endblock %}

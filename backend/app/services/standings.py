@@ -18,10 +18,19 @@ class MatchResult:
     group_playoff 3-way one (format_config["allow_three_way_matches"]) - one type covers both
     rather than a parallel N-way-only type, since nothing here actually depends on a fixed count.
     Byes (a pairing with a missing side) never produce a MatchResult at all - there's no winner to
-    record for a bye, so callers should just skip recording one for a bye pairing entirely."""
+    record for a bye, so callers should just skip recording one for a bye pairing entirely.
+
+    `winner` is None for a TIE - round_robin/grouped_round_robin/swiss only
+    (format_config["allow_ties"]; see compute_round_robin_standings and
+    stage_progression._progress_swiss), where an unresolved-at-the-end match is allowed to stand
+    as a draw instead of forcing a judge's decision. Never produced by single_elimination,
+    double_elimination, or group_playoff's own decisive matches - those always need an outright
+    winner to advance, so nothing downstream of them (bracket flow, standings.
+    compute_elimination_standings, skill_rating's Plackett-Luce fit) needs to handle it, and
+    doesn't."""
 
     participants: tuple[str, ...]
-    winner: str
+    winner: str | None
     round_label: str
 
     @property
@@ -29,7 +38,11 @@ class MatchResult:
         """Everyone in this match other than the winner - a single entry for the common 2-way
         case, more for a 3-way match. There's no meaningful order among them for a 3-way match -
         it only ever tells us who's BEST of the group, never how the other two compare (see
-        stage_progression._resolve_cluster, which only ever asks "who won", never "who was 2nd")."""
+        stage_progression._resolve_cluster, which only ever asks "who won", never "who was 2nd").
+        Empty for a tie (winner is None) - nobody "lost" a draw, so this is deliberately NOT
+        "everyone", which a naive `!= self.winner` comparison would otherwise give."""
+        if self.winner is None:
+            return []
         return [p for p in self.participants if p != self.winner]
 
 
@@ -38,6 +51,7 @@ class StandingsRow:
     entrant_id: str
     wins: int = 0
     losses: int = 0
+    draws: int = 0  # round_robin/grouped_round_robin/swiss with format_config["allow_ties"] only - always 0 elsewhere
     points: int = 0
     rank: int = 0
     tied_with: list[str] = field(default_factory=list)
@@ -46,14 +60,23 @@ class StandingsRow:
 def compute_round_robin_standings(
     entrant_ids: list[str], results: list[MatchResult], scoring_method: str = "simple_points"
 ) -> list[StandingsRow]:
-    """Tally wins/losses/points and rank. simple_points (the only scoring_method implemented so
-    far - see Stage.format_config precedent in seed.py): 2 points per win, 0 per loss - there's no
-    separate tie-scoring case, since every simulated/refereed match names a winner. Entrants tied
-    on points share the same rank and list each other in tied_with, so a downstream advancement
-    cutoff (see derive_advancement) can tell when it's cutting through a genuine tie rather than
-    a clean line."""
+    """Tally wins/draws/losses/points and rank. simple_points (the only scoring_method implemented
+    so far - see Stage.format_config precedent in seed.py): 2 points per win, 1 per draw, 0 per
+    loss - the standard "half a win" convention (chess, most combat-sports round-robin ladders).
+    A tie (result.winner is None - see MatchResult's own docstring on format_config["allow_ties"])
+    credits every participant a draw, nobody a win or loss. Entrants tied on points share the same
+    rank and list each other in tied_with, so a downstream advancement cutoff (see
+    derive_advancement) can tell when it's cutting through a genuine tie rather than a clean line -
+    note this is a tie in the STANDINGS (equal points), an entirely different thing from a drawn
+    MATCH; an entrant can easily finish tied in the standings having never actually drawn a match."""
     rows = {entrant_id: StandingsRow(entrant_id=entrant_id) for entrant_id in entrant_ids}
     for result in results:
+        if result.winner is None:
+            for entrant_id in result.participants:
+                if entrant_id in rows:
+                    rows[entrant_id].draws += 1
+                    rows[entrant_id].points += 1
+            continue
         if result.winner not in rows:
             continue
         rows[result.winner].wins += 1

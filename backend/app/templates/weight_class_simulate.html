@@ -19,8 +19,10 @@
    - showing "BYE" there would wrongly imply automatic advancement with no real opponent coming. #}
 {% if m.entrant_a is not none or m.entrant_b is not none %}
 <div class="bracket-match {{ extra_class }}"{% if col %} style="grid-column:{{ col }}; grid-row:{{ row_start }} / span {{ row_span }};"{% endif %}>
-  <div class="bracket-slot{{ ' bracket-winner' if m.winner and m.winner == m.entrant_a }}">{{ m.entrant_a or ('BYE' if m.bye else 'TBD') }}</div>
-  <div class="bracket-slot{{ ' bracket-winner' if m.winner and m.winner == m.entrant_b }}">{{ m.entrant_b or ('BYE' if m.bye else 'TBD') }}</div>
+  {% set photo_a = synthetic_entrant_photo_url(m.entrant_a) if m.entrant_a else none %}
+  <div class="bracket-slot{{ ' bracket-winner' if m.winner and m.winner == m.entrant_a }}">{% if photo_a %}<img class="bracket-slot-thumb" src="{{ photo_a }}" alt="">{% endif %}{{ m.entrant_a or ('BYE' if m.bye else 'TBD') }}</div>
+  {% set photo_b = synthetic_entrant_photo_url(m.entrant_b) if m.entrant_b else none %}
+  <div class="bracket-slot{{ ' bracket-winner' if m.winner and m.winner == m.entrant_b }}">{% if photo_b %}<img class="bracket-slot-thumb" src="{{ photo_b }}" alt="">{% endif %}{{ m.entrant_b or ('BYE' if m.bye else 'TBD') }}</div>
 </div>
 {% endif %}
 {% endmacro %}
@@ -153,16 +155,18 @@
 {% endif %}
 {% endmacro %}
 
-{% macro rest_label(rest) %}{% if rest is not none %}{{ rest }} match{{ "es" if rest != 1 }} since last fight{% else %}first match{% endif %}{% endmacro %}
-
 {# stage_format decides whether the standings table's Pts column is worth showing -
    single_elimination/double_elimination never allocate points at all (see
    standings.compute_elimination_standings, which ranks purely by elimination round and never
    touches StandingsRow.points - it'd just be a column of zeroes), so it's only shown for formats
    that actually score points (round_robin, swiss, and grouped_round_robin/group_playoff's
-   per-group tables, which are computed the round-robin way). #}
-{% macro stage_results(progress, stage_format, qualify_line_after=none, group_qualify_line_after=none) %}
+   per-group tables, which are computed the round-robin way). format_config decides the Draws
+   column the same way - only round_robin/grouped_round_robin/swiss can ever produce one
+   (format_config["allow_ties"] - see MatchResult's own docstring), and only when that stage
+   actually has it turned on. #}
+{% macro stage_results(progress, stage_format, qualify_line_after=none, group_qualify_line_after=none, format_config=none) %}
 {% set show_points = stage_format not in ("single_elimination", "double_elimination") %}
+{% set show_draws = format_config.get('allow_ties') if format_config else false %}
 {% if progress.bracket %}
 {{ bracket_tree(progress.bracket) }}
 {% endif %}
@@ -171,37 +175,54 @@
   {% for group in progress.groups %}
   <div style="min-width:24rem; flex:1;">
     <h4 style="margin-bottom:.4rem;">{{ group.group_label }}</h4>
-    {{ standings_table(group.standings, show_points, group_qualify_line_after.get(group.group_label) if group_qualify_line_after else none) }}
+    {{ standings_table(group.standings, show_points, group_qualify_line_after.get(group.group_label) if group_qualify_line_after else none, show_draws) }}
   </div>
   {% endfor %}
 </div>
 {% elif progress.standings %}
-{{ standings_table(progress.standings, show_points, qualify_line_after) }}
+{{ standings_table(progress.standings, show_points, qualify_line_after, show_draws) }}
 {% endif %}
 {# else: nothing to show - a rumble has no bracket/groups/standings at all, no winner or ranking #}
 {% endmacro %}
 
-{# `qualify_line_after` (an entrant_id, or none) draws a dashed yellow divider directly below
+{# `qualify_line_after` (an entrant_id, or none) draws a solid yellow divider directly below
    that row - everyone above it still has a route through to the next stage, everyone below
    doesn't. It's the entrant at the cutoff position UNLESS that position falls inside a tied
    cluster, in which case it's already been moved to the last member of that cluster (see
    simulation._qualify_line_after) - a tie AT the cutoff means the boundary itself isn't resolved
    yet, so the line covers the whole cluster rather than picking an arbitrary tied entrant to draw
-   it under. #}
-{% macro standings_table(rows, show_points=True, qualify_line_after=none) %}
+   it under. Rows arrive here already in final display order (simulation._reorder_by_skill has
+   already broken any points/wins tie by EXPERIMENTAL Plackett-Luce skill before this macro ever
+   sees them) - nothing here needs to know that happened, since it never touches `rank` itself,
+   only which order same-rank rows print in; skill is otherwise not surfaced on this page at
+   all. Solid, not dashed - dashed was tried first (twice: once as a border repeated on every
+   `td`, once as a single border on the `tr` itself) and looked broken both ways, since a dashed/
+   dotted pattern gets PAINTED per cell edge in the table border-collapse model regardless of how
+   few places the border is actually declared, so its dash cycle still visibly restarts at every
+   column boundary. A solid line has no cycle to fall out of phase, so it doesn't have this
+   problem - back to the simplest form, one border declaration per cell, no dedicated divider row
+   needed. Each row's Entrant cell gets a synthetic_entrant_photo_url thumb (.matchup-thumb - same
+   28px inline class the referee's own 3+-way tile uses, see style.css) the same way match tiles
+   do, purely decorative (see that function's own docstring in simulation.py). This one macro
+   covers every standings display on the page (via stage_results below) - in-progress group/flat
+   standings AND the final results table after the whole sequence completes both funnel through
+   here, so there's nowhere else that needs its own photo wiring. #}
+{% macro standings_table(rows, show_points=True, qualify_line_after=none, show_draws=False) %}
 <table style="width:100%; table-layout:fixed;">
   <colgroup>
-    <col style="width:5.5rem;"><col><col style="width:1.8rem;"><col style="width:1.8rem;">{% if show_points %}<col style="width:2.4rem;">{% endif %}
+    <col style="width:5.5rem;"><col><col style="width:1.8rem;"><col style="width:1.8rem;">{% if show_draws %}<col style="width:1.8rem;">{% endif %}{% if show_points %}<col style="width:2.4rem;">{% endif %}
   </colgroup>
-  <thead><tr><th>Rank</th><th>Entrant</th><th style="text-align:center">W</th><th style="text-align:center">L</th>{% if show_points %}<th style="text-align:center">Pts</th>{% endif %}</tr></thead>
+  <thead><tr><th>Rank</th><th>Entrant</th><th style="text-align:center">W</th><th style="text-align:center">L</th>{% if show_draws %}<th style="text-align:center" title="Draw - not resolved by KO, tap out, forfeit, or disqualification, and format_config.allow_ties is on for this stage.">D</th>{% endif %}{% if show_points %}<th style="text-align:center">Pts</th>{% endif %}</tr></thead>
   <tbody>
     {% for row in rows %}
-    {% set qualify_border = "border-bottom: 2px dashed var(--warn);" if row.entrant_id == qualify_line_after else "" %}
+    {% set qualify_border = "border-bottom: 2px solid var(--warn);" if row.entrant_id == qualify_line_after else "" %}
     <tr>
       <td style="{{ qualify_border }}">{{ row.rank }}{% if row.tied_with %} <span class="muted">(tied)</span>{% endif %}</td>
-      <td style="overflow-wrap:break-word; {{ qualify_border }}">{{ row.entrant_id }}</td>
+      {% set photo = synthetic_entrant_photo_url(row.entrant_id) %}
+      <td style="overflow-wrap:break-word; {{ qualify_border }}">{% if photo %}<img class="matchup-thumb" src="{{ photo }}" alt="">{% endif %}{{ row.entrant_id }}</td>
       <td style="text-align:center; {{ qualify_border }}">{{ row.wins }}</td>
       <td style="text-align:center; {{ qualify_border }}">{{ row.losses }}</td>
+      {% if show_draws %}<td style="text-align:center; {{ qualify_border }}">{{ row.draws }}</td>{% endif %}
       {% if show_points %}<td style="text-align:center; {{ qualify_border }}">{{ row.points }}</td>{% endif %}
     </tr>
     {% endfor %}
@@ -214,8 +235,12 @@
    read "1" here), not their seed across every group combined, which is what this table exists to
    show. `qualifiers` is a list of Qualifier(row, group_label) - group_label is shown so it's
    visually obvious the seeding already avoided pairing two same-group qualifiers in round 1
-   (see simulation._avoid_collisions_first_round) wherever that was possible. #}
-{% macro qualifiers_table(qualifiers) %}
+   (see simulation._avoid_collisions_first_round) wherever that was possible. The SEED order
+   itself (simulation._seed_group_qualifiers) already breaks a points/wins tie by EXPERIMENTAL
+   Plackett-Luce skill before this macro ever sees `qualifiers` - not surfaced here, only used
+   upstream to decide the order these rows print in. Same synthetic_entrant_photo_url thumb as
+   standings_table above, same reasoning. #}
+{% macro qualifiers_table(qualifiers, show_draws=False) %}
 {# No real grouping to show when every qualifier shares the same group_label - either a stage
    that was never grouped to begin with (wrapped as one synthetic "Field" group - see
    simulation.build_simulation_view) or, in principle, a single-group grouped stage. #}
@@ -223,20 +248,23 @@
 <table style="width:100%; table-layout:fixed;">
   <colgroup>
     {% if show_group %}
-    <col style="width:5.5rem;"><col><col style="width:4rem;"><col style="width:1.8rem;"><col style="width:1.8rem;"><col style="width:2.4rem;">
+    <col style="width:5.5rem;"><col><col style="width:4rem;"><col style="width:1.8rem;"><col style="width:1.8rem;">
     {% else %}
-    <col style="width:5.5rem;"><col><col style="width:1.8rem;"><col style="width:1.8rem;"><col style="width:2.4rem;">
+    <col style="width:5.5rem;"><col><col style="width:1.8rem;"><col style="width:1.8rem;">
     {% endif %}
+    {% if show_draws %}<col style="width:1.8rem;">{% endif %}<col style="width:2.4rem;">
   </colgroup>
-  <thead><tr><th>Seed</th><th>Entrant</th>{% if show_group %}<th>Group</th>{% endif %}<th style="text-align:center">W</th><th style="text-align:center">L</th><th style="text-align:center">Pts</th></tr></thead>
+  <thead><tr><th>Seed</th><th>Entrant</th>{% if show_group %}<th>Group</th>{% endif %}<th style="text-align:center">W</th><th style="text-align:center">L</th>{% if show_draws %}<th style="text-align:center" title="Draw - not resolved by KO, tap out, forfeit, or disqualification, and format_config.allow_ties was on for this stage.">D</th>{% endif %}<th style="text-align:center">Pts</th></tr></thead>
   <tbody>
     {% for q in qualifiers %}
     <tr>
       <td>{{ loop.index }}</td>
-      <td style="overflow-wrap:break-word;">{{ q.row.entrant_id }}</td>
+      {% set photo = synthetic_entrant_photo_url(q.row.entrant_id) %}
+      <td style="overflow-wrap:break-word;">{% if photo %}<img class="matchup-thumb" src="{{ photo }}" alt="">{% endif %}{{ q.row.entrant_id }}</td>
       {% if show_group %}<td class="muted">{{ q.group_label | replace("Group ", "") }}</td>{% endif %}
       <td style="text-align:center">{{ q.row.wins }}</td>
       <td style="text-align:center">{{ q.row.losses }}</td>
+      {% if show_draws %}<td style="text-align:center">{{ q.row.draws }}</td>{% endif %}
       <td style="text-align:center">{{ q.row.points }}</td>
     </tr>
     {% endfor %}
@@ -276,7 +304,7 @@
 {% set completed_stage = stages[view.stage_index] %}
 <div class="card">
   <h3 style="margin-top:0">{{ completed_stage.name }} <span class="muted">· {{ completed_stage.format.replace('_',' ') }} · complete</span></h3>
-  {{ stage_results(view.stage_complete, completed_stage.format, view.qualify_line_after, view.group_qualify_line_after) }}
+  {{ stage_results(view.stage_complete, completed_stage.format, view.qualify_line_after, view.group_qualify_line_after, completed_stage.format_config) }}
   <form method="post" action="{{ action_url }}" style="margin-top:1rem;">
     <input type="hidden" name="sim_state" value='{{ sim_state_json }}'>
     <input type="hidden" name="sim_action" value="continue">
@@ -287,7 +315,7 @@
 <div class="card">
   <h3 style="margin-top:0">Qualifiers - overall pointscore</h3>
   <p class="muted" style="font-size:.85rem;">Ranked by pointscore across every group, not group-then-rank order - this is the seed order the next stage's first round pairs from (seed 1 plays the last seed, seed 2 the second-last, and so on).</p>
-  {{ qualifiers_table(view.qualifiers_pending) }}
+  {{ qualifiers_table(view.qualifiers_pending, stages[view.stage_index].format_config.get('allow_ties')) }}
   <form method="post" action="{{ action_url }}" style="margin-top:1rem;">
     <input type="hidden" name="sim_state" value='{{ sim_state_json }}'>
     <input type="hidden" name="sim_action" value="continue_qualifiers">
@@ -298,7 +326,7 @@
 {% set current_stage = stages[view.stage_index] %}
 <div class="card">
   <h3 style="margin-top:0">{{ current_stage.name }} <span class="muted">· {{ current_stage.format.replace('_',' ') }}</span></h3>
-  {{ stage_results(view.progress, current_stage.format, view.qualify_line_after, view.group_qualify_line_after) }}
+  {{ stage_results(view.progress, current_stage.format, view.qualify_line_after, view.group_qualify_line_after, current_stage.format_config) }}
 </div>
 
 {% if view.progress.rumble_pending %}
@@ -314,32 +342,100 @@
 {% else %}
 <div class="card">
   <h3 style="margin-top:0">Matches to decide</h3>
+  {% set allow_ties = current_stage.format_config.get('allow_ties') %}
+  {# rest_a/rest_b (each match's "matches since last fight" gap) go unused below - no longer
+     shown (a badge here was judged more clutter than useful), kept only in the unpacking because
+     next_matches is a fixed 5-tuple. #}
   {% for a, b, round_label, rest_a, rest_b in view.progress.next_matches %}
-  <form method="post" action="{{ action_url }}" style="display:flex; align-items:center; gap:.75rem; padding:.5rem 0; border-bottom:1px solid var(--border);">
-    <input type="hidden" name="sim_state" value='{{ sim_state_json }}'>
-    <input type="hidden" name="sim_action" value="pick_winner">
-    <input type="hidden" name="entrant_a" value="{{ a }}">
-    <input type="hidden" name="entrant_b" value="{{ b }}">
-    <input type="hidden" name="round_label" value="{{ round_label }}">
-    <span class="muted" style="width:9rem; font-size:.8rem;">{{ round_label }}</span>
-    <button type="submit" name="winner" value="{{ a }}" class="btn-success" style="flex:1;">{{ a }} <span style="font-weight:400; color:#fff;">({{ rest_label(rest_a) }})</span></button>
-    <span class="muted">vs</span>
-    <button type="submit" name="winner" value="{{ b }}" class="btn-success" style="flex:1;">{{ b }} <span style="font-weight:400; color:#fff;">({{ rest_label(rest_b) }})</span></button>
-  </form>
+  {# The same "match tile" identity as the referee's own Up Next/Recent Matches rows (see
+     .up-next-name-stack/.up-next-vs/.match-tile-vs-stack/.up-next-thumb in style.css, and
+     matchup_row in referee_queue.html) - photo/name/vs/name/photo, a small button under each
+     name. The photo is synthetic_entrant_photo_url (see its own docstring in simulation.py) -
+     simulation entrants are synthetic placeholders, not linked to a real Robot, so this is a
+     fixed decorative photo keyed off the entrant's own fixed name, not a real photo_url. The
+     Winner buttons themselves are what triggers pick_winner, rather than sitting in an
+     initially-hidden .result-edit-slot toggled open after the fact like the referee's own
+     edit-past-result flow does. #}
+  <div class="match-tile-item">
+    <div class="match-tile-row">
+      {# display:contents so this form's own box doesn't interrupt the row's sizing of its
+         columns - it still needs to be a real <form> (submission target/fields), just not a
+         layout participant of its own. Both Winner buttons submit this form natively (they're
+         its own descendants); the Tie button in the middle column is the odd one out - it's
+         visually nested in here too, but needs to submit the genuinely SEPARATE tie form below
+         instead (HTML forms can't nest, and pick_tie/pick_winner are different sim_actions a
+         shared hidden field can't express for two buttons at once) - its own `form="..."`
+         attribute is what redirects its submission there regardless of DOM nesting. #}
+      <form method="post" action="{{ action_url }}" style="display:contents;">
+        <input type="hidden" name="sim_state" value='{{ sim_state_json }}'>
+        <input type="hidden" name="sim_action" value="pick_winner">
+        <input type="hidden" name="entrant_a" value="{{ a }}">
+        <input type="hidden" name="entrant_b" value="{{ b }}">
+        <input type="hidden" name="round_label" value="{{ round_label }}">
+        {% set photo_a = synthetic_entrant_photo_url(a) %}
+        {% if photo_a %}<img class="up-next-thumb" src="{{ photo_a }}" alt="">{% endif %}
+        <div class="up-next-name-stack up-next-name-stack-left">
+          <span class="up-next-name">{{ a }}</span>
+          <button type="submit" name="winner" value="{{ a }}" class="btn-success result-edit-btn">Winner</button>
+        </div>
+        <div class="match-tile-vs-stack">
+          <span class="muted up-next-vs">vs</span>
+          {% if allow_ties %}
+          <button type="submit" form="tie-form-{{ loop.index }}" class="btn-outline result-edit-btn" title="Not resolved by KO, tap out, forfeit, or disqualification - stands as a draw (format_config.allow_ties is on for this stage).">Tie</button>
+          {% endif %}
+        </div>
+        <div class="up-next-name-stack up-next-name-stack-right">
+          <span class="up-next-name">{{ b }}</span>
+          <button type="submit" name="winner" value="{{ b }}" class="btn-success result-edit-btn">Winner</button>
+        </div>
+        {% set photo_b = synthetic_entrant_photo_url(b) %}
+        {% if photo_b %}<img class="up-next-thumb" src="{{ photo_b }}" alt="">{% endif %}
+      </form>
+      {% if allow_ties %}
+      {# No visible content of its own (just hidden fields) - display:contents purely so it can
+         never accidentally become a spaced-out flex item of .match-tile-row if it ever did
+         render something. Targeted by the Tie button above via matching id, not by containing
+         it - see that button's own comment. #}
+      <form id="tie-form-{{ loop.index }}" method="post" action="{{ action_url }}" style="display:contents;">
+        <input type="hidden" name="sim_state" value='{{ sim_state_json }}'>
+        <input type="hidden" name="sim_action" value="pick_tie">
+        <input type="hidden" name="entrant_a" value="{{ a }}">
+        <input type="hidden" name="entrant_b" value="{{ b }}">
+        <input type="hidden" name="round_label" value="{{ round_label }}">
+      </form>
+      {% endif %}
+    </div>
+    <div class="match-tile-desc">{{ round_label }}</div>
+  </div>
   {% endfor %}
   {% for a, b, c, round_label in view.progress.three_way_matches or [] %}
-  <form method="post" action="{{ action_url }}" style="display:flex; align-items:center; gap:.75rem; padding:.5rem 0; border-bottom:1px solid var(--border);">
-    <input type="hidden" name="sim_state" value='{{ sim_state_json }}'>
-    <input type="hidden" name="sim_action" value="pick_three_way_winner">
-    <input type="hidden" name="entrant_a" value="{{ a }}">
-    <input type="hidden" name="entrant_b" value="{{ b }}">
-    <input type="hidden" name="entrant_c" value="{{ c }}">
-    <input type="hidden" name="round_label" value="{{ round_label }}">
-    <span class="muted" style="width:9rem; font-size:.8rem;">{{ round_label }}</span>
-    <button type="submit" name="winner" value="{{ a }}" class="btn-success" style="flex:1;">{{ a }}</button>
-    <button type="submit" name="winner" value="{{ b }}" class="btn-success" style="flex:1;">{{ b }}</button>
-    <button type="submit" name="winner" value="{{ c }}" class="btn-success" style="flex:1;">{{ c }}</button>
-  </form>
+  {# Mirrors the referee's own 3+-way/rumble layout (.up-next-body-multi et al in style.css,
+     matchup_row's rumble branch in referee_queue.html) - each participant's own photo/name
+     column, "vs" between them - just with a Winner button under each name instead of a result
+     badge, same reasoning (and same synthetic_entrant_photo_url photo source) as the 2-way tile
+     above. #}
+  <div class="match-tile-item">
+    <form method="post" action="{{ action_url }}" class="up-next-body-multi">
+      <input type="hidden" name="sim_state" value='{{ sim_state_json }}'>
+      <input type="hidden" name="sim_action" value="pick_three_way_winner">
+      <input type="hidden" name="entrant_a" value="{{ a }}">
+      <input type="hidden" name="entrant_b" value="{{ b }}">
+      <input type="hidden" name="entrant_c" value="{{ c }}">
+      <input type="hidden" name="round_label" value="{{ round_label }}">
+      {% for entrant in (a, b, c) %}
+      <div class="up-next-multi-item">
+        <div class="up-next-multi-participant">
+          {% set photo = synthetic_entrant_photo_url(entrant) %}
+          {% if photo %}<img class="matchup-thumb" src="{{ photo }}" alt="">{% endif %}
+          <span class="up-next-name">{{ entrant }}</span>
+          <button type="submit" name="winner" value="{{ entrant }}" class="btn-success result-edit-btn">Winner</button>
+        </div>
+        {% if not loop.last %}<span class="muted up-next-vs">vs</span>{% endif %}
+      </div>
+      {% endfor %}
+    </form>
+    <div class="match-tile-desc">{{ round_label }}</div>
+  </div>
   {% endfor %}
   {% if not view.progress.next_matches and not view.progress.three_way_matches %}<p class="muted">No matches pending.</p>{% endif %}
   <form method="post" action="{{ action_url }}" style="margin-top:1rem;">
@@ -357,7 +453,7 @@
   {% else %}
   <p class="muted">All {{ stages|length }} stage(s) finished. Final standings from {{ stages[-1].name }}:</p>
   {% if view.final_standings %}
-  {{ stage_results(view.final_standings, stages[-1].format) }}
+  {{ stage_results(view.final_standings, stages[-1].format, format_config=stages[-1].format_config) }}
   {% endif %}
   {% endif %}
 </div>
@@ -432,6 +528,12 @@
 .bracket-slot:last-child { border-bottom:none; border-radius:0 0 5px 5px; }
 .bracket-slot:first-child:last-child { border-radius:5px; }
 .bracket-winner { font-weight:700; color:var(--accent2); }
+/* Smaller than .matchup-thumb (28px, used in the standings tables and the referee's own 3+-way
+   tile) - bracket columns are a fixed 11rem (see bracket_tree's grid-template-columns) and
+   .bracket-slot is white-space:nowrap, so there's much less width budget per entrant here than
+   anywhere else a photo shows up on this page; 18px keeps a two-word name like "Rubble Rouser"
+   from overflowing its slot on top of the photo. */
+.bracket-slot-thumb { width:18px; height:18px; border-radius:4px; object-fit:cover; vertical-align:middle; margin-right:.3rem; }
 
 /* Connector lines showing bracket flow - bracket_tree assigns .bracket-outgoing/.bracket-incoming
    explicitly per match (see that macro) rather than deriving them from DOM position, since grid

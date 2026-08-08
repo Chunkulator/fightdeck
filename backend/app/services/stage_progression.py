@@ -584,6 +584,7 @@ def _progress_swiss(
     bye_history: set[str] = set()
     wins: dict[str, int] = {e: 0 for e in entrant_ids}
     losses: dict[str, int] = {e: 0 for e in entrant_ids}
+    draws: dict[str, int] = {e: 0 for e in entrant_ids}
     points: dict[str, int] = {e: 0 for e in entrant_ids}
 
     decided_so_far = _already_played(results_so_far)
@@ -603,21 +604,38 @@ def _progress_swiss(
             if result is None:
                 undecided.append((a, b, round_label))
                 continue
-            loser = b if result.winner == a else a
-            wins[result.winner] += 1
-            points[result.winner] += 2
-            losses[loser] += 1
+            if result.winner is None:
+                # a tie (format_config["allow_ties"] - see MatchResult's own docstring) - both
+                # entrants draw rather than one winning and one losing
+                draws[a] += 1
+                draws[b] += 1
+                points[a] += 1
+                points[b] += 1
+            else:
+                loser = b if result.winner == a else a
+                wins[result.winner] += 1
+                points[result.winner] += 2
+                losses[loser] += 1
             decided_so_far.append((a, b))  # counts toward rest even though it's this same round
         if undecided:
             ordered = matchmaking.optimize_match_order(undecided, decided_so_far)
             annotated = matchmaking.annotate_rest(ordered, decided_so_far)
-            return StageProgress(next_matches=annotated, standings=_swiss_standings(entrant_ids, wins, losses, points), is_complete=False)
+            return StageProgress(
+                next_matches=annotated, standings=_swiss_standings(entrant_ids, wins, losses, draws, points), is_complete=False,
+            )
 
-    return StageProgress(next_matches=[], standings=_swiss_standings(entrant_ids, wins, losses, points), is_complete=True)
+    return StageProgress(
+        next_matches=[], standings=_swiss_standings(entrant_ids, wins, losses, draws, points), is_complete=True,
+    )
 
 
-def _swiss_standings(entrant_ids: list[str], wins: dict[str, int], losses: dict[str, int], points: dict[str, int]) -> list[StandingsRow]:
-    rows = [StandingsRow(entrant_id=e, wins=wins[e], losses=losses[e], points=points[e]) for e in entrant_ids]
+def _swiss_standings(
+    entrant_ids: list[str], wins: dict[str, int], losses: dict[str, int], draws: dict[str, int], points: dict[str, int],
+) -> list[StandingsRow]:
+    rows = [
+        StandingsRow(entrant_id=e, wins=wins[e], losses=losses[e], draws=draws[e], points=points[e])
+        for e in entrant_ids
+    ]
     return _rank_by_points(rows)  # same points/wins/entrant_id ranking + tied_with fill as round robin
 
 

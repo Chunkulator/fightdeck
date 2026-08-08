@@ -1,10 +1,13 @@
-{# Reusable rules editor - deliberately has no idea what it's editing (a match, and later a
-   stage or weight class) or where the values came from; the caller supplies `config` (already
-   defaulted, see _ruleset_config_with_defaults in events.py), `is_rumble`, `form_action` and
-   `cancel_url`. Each phase's `obstacles` dict is carried through as an opaque hidden field
-   (phase_obstacles, JSON-encoded) rather than exposed as its own UI - nothing in the app reads
-   per-phase obstacle flags yet, so there's nothing meaningful to edit there today. #}
-<form method="post" action="{{ form_action }}">
+{# Reusable rules editor - deliberately has no idea what it's editing (a match, or a league-level
+   Ruleset - see app.routers.league) or where the values came from; the caller supplies `config`
+   (already defaulted, see _ruleset_config_with_defaults in events.py), `is_rumble`,
+   `form_action`, `cancel_url`, and optionally `show_crowd_vote_toggle`. Each phase's `obstacles`
+   dict is carried through as an opaque hidden field (phase_obstacles, JSON-encoded) rather than
+   exposed as its own UI - nothing in the app reads per-phase obstacle flags yet, so there's
+   nothing meaningful to edit there today. id="ruleset-save-form" lets a field the caller renders
+   OUTSIDE this include (the Ruleset editor's own Name field - see league_ruleset_form.html) still
+   submit as part of this form via its own `form="ruleset-save-form"` attribute. #}
+<form method="post" action="{{ form_action }}" id="ruleset-save-form">
   <div class="card" style="margin-bottom:1rem;">
     <h3 style="margin-top:0;">Phases</h3>
     <p class="muted" style="font-size:.85rem; margin-top:-.5rem;">Total match length is the sum of every phase's duration. At least one phase is required.</p>
@@ -28,16 +31,19 @@
   <div class="card" style="margin-bottom:1rem;">
     <h3 style="margin-top:0;">Timers</h3>
     <label style="display:block; margin-bottom:.75rem;">
-      <span class="muted" style="display:block; font-size:.85rem; margin-bottom:.25rem;">KO countdown (seconds)</span>
-      <input type="number" name="ko_countdown_seconds" value="{{ config.ko_countdown_seconds }}" min="1" style="width:6rem;">
+      <span class="muted" style="display:block; font-size:.85rem; margin-bottom:.25rem;">KO countdown (seconds - 0 disables it)</span>
+      <input type="number" name="ko_countdown_seconds" value="{{ config.ko_countdown_seconds }}" min="0" style="width:6rem;">
     </label>
     <label style="display:block; margin-bottom:.75rem;">
       <span class="muted" style="display:block; font-size:.85rem; margin-bottom:.25rem;">Release/pin timer (seconds - 0 disables it)</span>
       <input type="number" name="release_timer_seconds" value="{{ config.release_timer_seconds }}" min="0" style="width:6rem;">
     </label>
+    {# .85rem to match the other field labels on this same card (KO countdown/Release timer
+       above) - a bare, unstyled label here would otherwise fall back to the browser's plain
+       default (1rem), visibly larger than everything around it. #}
     <label style="display:flex; align-items:center; gap:.6rem; cursor:pointer;">
       <input type="checkbox" name="tap_out_enabled" value="true" style="width:1.15rem; height:1.15rem; accent-color:var(--blue);" {{ 'checked' if config.tap_out_enabled }}>
-      Tap Out enabled
+      <span class="muted" style="font-size:.85rem;">Tap Out enabled</span>
     </label>
   </div>
   {% endif %}
@@ -49,6 +55,21 @@
       <input type="number" name="pre_match_countdown_seconds" value="{{ config.pre_match_countdown_seconds }}" min="0" style="width:6rem;">
     </label>
   </div>
+
+  {% if show_crowd_vote_toggle %}
+  {# Not offered on the referee's own per-match override (see match_config_form's docstring) -
+     this is a ruleset-level setting, not something to flip mid-event per fight, so it only shows
+     up here on the league-level Ruleset editor. referees_decision_mode has no toggle at all
+     anywhere - v1 ships informal mode only, see docs/ARCHITECTURE.md §9 - nothing to choose
+     between yet. #}
+  <div class="card" style="margin-bottom:1rem;">
+    <h3 style="margin-top:0;">Crowd vote</h3>
+    <label style="display:flex; align-items:center; gap:.6rem; cursor:pointer;">
+      <input type="checkbox" name="crowd_vote_authoritative" value="true" style="width:1.15rem; height:1.15rem; accent-color:var(--blue);" {{ 'checked' if config.crowd_vote_authoritative }}>
+      <span class="muted" style="font-size:.85rem;">Crowd vote decides the referees' decision (off: purely a displayed engagement stat)</span>
+    </label>
+  </div>
+  {% endif %}
 
   <div style="display:flex; gap:.5rem;">
     <button type="submit" class="btn-success">Save</button>

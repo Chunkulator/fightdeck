@@ -28,6 +28,9 @@ from app.models import (
     TeamMember,
     User,
     WeightClass,
+    WeightClassSubclass,
+    WeightClassTemplate,
+    WeightClassTemplateSubclass,
 )
 from app.services.matchmaking import generate_round_robin
 
@@ -105,10 +108,10 @@ async def main():
         db.add(event)
         await db.flush()
 
-        arena_a = Arena(id=await generate_unique_short_id(db, Arena), event_id=event.id, name="Arena A", status="active")
+        arena_a = Arena(id=await generate_unique_short_id(db, Arena), league_id=league.id, name="Arena A", status="active")
         db.add(arena_a)
         await db.flush()
-        arena_b = Arena(id=await generate_unique_short_id(db, Arena), event_id=event.id, name="Arena B", status="active")
+        arena_b = Arena(id=await generate_unique_short_id(db, Arena), league_id=league.id, name="Arena B", status="active")
         db.add(arena_b)
         await db.flush()
 
@@ -122,18 +125,45 @@ async def main():
         db.add(session1)
         await db.flush()
 
+        # League-level reusable definition (see WeightClassTemplate's own docstring) - set up
+        # once, then cloned into the event's own WeightClass below (and into any future event
+        # that reuses "Antweight" - editing this template afterward never touches an event
+        # already running a class cloned from it).
+        antweight_template = WeightClassTemplate(
+            id=await generate_unique_short_id(db, WeightClassTemplate),
+            league_id=league.id,
+            name="Antweight",
+            base_max_weight_g=150,
+            rules_bullets=["150g max (+ subclass bonus)", "No liquid propellant", "3 minute matches"],
+        )
+        db.add(antweight_template)
+        await db.flush()
+        for position, (sub_name, bonus) in enumerate([("Wheeled", 0.0), ("Shuffler", 50.0), ("Walker", 100.0)]):
+            db.add(WeightClassTemplateSubclass(
+                id=await generate_unique_short_id(db, WeightClassTemplateSubclass),
+                template_id=antweight_template.id, name=sub_name, bonus_percent=bonus, position=position,
+            ))
+        antweight_template.compatible_arenas = [arena_a, arena_b]
+        await db.flush()
+
         antweight = WeightClass(
             id=await generate_unique_short_id(db, WeightClass),
             event_id=event.id,
-            name="Antweight",
-            base_max_weight_g=150,
-            shuffler_multiplier=1.5,
-            walker_multiplier=2.0,
+            template_id=antweight_template.id,
+            name=antweight_template.name,
+            base_max_weight_g=antweight_template.base_max_weight_g,
+            rules_bullets=antweight_template.rules_bullets,
             max_entrants=8,
             admission_mode="auto_confirm",
             waitlist_auto_promote=True,
         )
         db.add(antweight)
+        await db.flush()
+        for position, (sub_name, bonus) in enumerate([("Wheeled", 0.0), ("Shuffler", 50.0), ("Walker", 100.0)]):
+            db.add(WeightClassSubclass(
+                id=await generate_unique_short_id(db, WeightClassSubclass),
+                weight_class_id=antweight.id, name=sub_name, bonus_percent=bonus, position=position,
+            ))
         await db.flush()
 
         ruleset = Ruleset(

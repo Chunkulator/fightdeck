@@ -10,7 +10,7 @@ import secrets
 import string
 from datetime import datetime
 
-from sqlalchemy import ARRAY, ForeignKey, JSON, String, UniqueConstraint
+from sqlalchemy import ARRAY, Column, ForeignKey, JSON, String, Table, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.database import Base
@@ -88,6 +88,19 @@ class League(Base):
     events: Mapped[list["Event"]] = relationship(back_populates="league")
     teams: Mapped[list["Team"]] = relationship(back_populates="league")
     rulesets: Mapped[list["Ruleset"]] = relationship(back_populates="league")
+    # Arena has no per-event state of its own (Match.arena_id points straight at it), so unlike
+    # WeightClass below it's a genuine league-wide resource with no event-scoped copy - the same
+    # physical arena is reused, unmodified, across every event a league runs. See docs/
+    # ARCHITECTURE.md #20 (Arena/WeightClass league-level setup).
+    arenas: Mapped[list["Arena"]] = relationship(back_populates="league")
+    # Reusable DEFINITIONS an EO sets up once (name, weight limit, subclass bonuses, safety
+    # checklist, compatible arenas, rules bullets) - same "league owns the template, Stage/Event
+    # just references or clones from it" pattern Ruleset above already established. Setting up an
+    # event's actual competition still creates its own WeightClass row (the one Entries/Stages/
+    # results attach to - see that class's own docstring) pre-filled from whichever template it
+    # was created from, so editing a template later never retroactively changes an event already
+    # using a class cloned from it.
+    weight_class_templates: Mapped[list["WeightClassTemplate"]] = relationship(back_populates="league")
 
 
 class LeagueStaff(Base):
@@ -165,19 +178,34 @@ class Event(Base):
 
     league: Mapped["League"] = relationship(back_populates="events")
     weight_classes: Mapped[list["WeightClass"]] = relationship(back_populates="event")
-    arenas: Mapped[list["Arena"]] = relationship(back_populates="event")
+    # No `arenas` relationship here - Arena belongs to the League now, not any one Event (see
+    # League.arenas' own comment). Query `Arena.league_id == event.league_id` wherever "this
+    # event's usable arenas" is needed instead.
     sessions: Mapped[list["EventSession"]] = relationship(back_populates="event")
 
 
 class WeightClass(Base):
+    """One event's actual run of a weight class - the row Entries/Stages/Matches/results attach
+    to. Usually created by cloning a league-level WeightClassTemplate (see that class's own
+    docstring and `template_id` below) so the same "Antweight" definition can run independently
+    at many different events without them sharing any competition state - editing the template
+    later never retroactively changes an event already using a class cloned from it."""
+
     __tablename__ = "weight_classes"
 
     id: Mapped[str] = mapped_column(String(6), primary_key=True, default=short_id)
     event_id: Mapped[str] = mapped_column(ForeignKey("events.id"))
+    template_id: Mapped[str | None] = mapped_column(ForeignKey("weight_class_templates.id"), nullable=True)
+    # Nullable: provenance only ("which template was this cloned from", surfaced so an EO can
+    # tell at a glance) - nothing here reads it live, this row's own fields are the actual source
+    # of truth for the event already using it, and a row predating this feature (or one an EO
+    # chooses to set up from scratch, bypassing the template picker) simply has none.
     name: Mapped[str] = mapped_column(String)
     base_max_weight_g: Mapped[int] = mapped_column()
-    shuffler_multiplier: Mapped[float] = mapped_column(default=1.5)
-    walker_multiplier: Mapped[float] = mapped_column(default=2.0)
+    rules_bullets: Mapped[list[str]] = mapped_column(JSON, default=list)
+    # Short bullet-point rules summary for display between matches (in-venue display, OBS
+    # overlay) - cloned from the template at setup time, editable per-event afterward same as
+    # everything else here.
     max_entrants: Mapped[int | None] = mapped_column(nullable=True)
     admission_mode: Mapped[str] = mapped_column(default="auto_confirm")  # auto_confirm|waitlist_all
     waitlist_auto_promote: Mapped[bool] = mapped_column(default=True)
@@ -186,15 +214,113 @@ class WeightClass(Base):
     crowd_favorite_locked_at: Mapped[datetime | None] = mapped_column(nullable=True)
 
     event: Mapped["Event"] = relationship(back_populates="weight_classes")
+    template: Mapped["WeightClassTemplate | None"] = relationship()
     stages: Mapped[list["Stage"]] = relationship(back_populates="weight_class")
     entries: Mapped[list["Entry"]] = relationship(back_populates="weight_class")
+    # Replaces the old fixed shuffler_multiplier/walker_multiplier float fields - an arbitrary,
+    # EO-named list instead of exactly two hardcoded locomotion types (see WeightClassSubclass's
+    # own docstring). Cloned from the template's own subclasses at setup time.
+    subclasses: Mapped[list["WeightClassSubclass"]] = relationship(
+        back_populates="weight_class", order_by="WeightClassSubclass.position", cascade="all, delete-orphan"
+    )
+
+
+weight_class_template_arenas = Table(
+    "weight_class_template_arenas",
+    Base.metadata,
+    Column("template_id", ForeignKey("weight_class_templates.id"), primary_key=True),
+    Column("arena_id", ForeignKey("arenas.id"), primary_key=True),
+)
+# Which of the league's arenas a weight class template is set up to run in - e.g. a class with a
+# large/heavy-hitting subclass might only be compatible with a reinforced arena, not every pen
+# the league owns. Both sides are league-scoped already (no per-event copy needed for either -
+# see WeightClass' own docstring for why WeightClass itself is the one thing here that DOES need
+# one), so this lives at the template level and is inherited as-is by every event that clones the
+# template - purely informational for now (nothing yet enforces it when assigning a match to an
+# arena), same spirit as Robot.weight_class_label being descriptive, not load-bearing.
+
+
+class WeightClassTemplate(Base):
+    """A league-level, reusable weight-class DEFINITION an EO sets up once and reuses event after
+    event - name, weight limit, subclass bonuses, safety checklist, compatible arenas, rules
+    bullets. See League.weight_class_templates' own comment for the "template vs per-event clone"
+    split this and WeightClass together implement."""
+
+    __tablename__ = "weight_class_templates"
+
+    id: Mapped[str] = mapped_column(String(6), primary_key=True, default=short_id)
+    league_id: Mapped[str] = mapped_column(ForeignKey("leagues.id"))
+    name: Mapped[str] = mapped_column(String)
+    base_max_weight_g: Mapped[int] = mapped_column()
+    rules_bullets: Mapped[list[str]] = mapped_column(JSON, default=list)
+
+    league: Mapped["League"] = relationship(back_populates="weight_class_templates")
+    subclasses: Mapped[list["WeightClassTemplateSubclass"]] = relationship(
+        back_populates="template", order_by="WeightClassTemplateSubclass.position", cascade="all, delete-orphan"
+    )
+    inspection_items: Mapped[list["WeightClassTemplateInspectionItem"]] = relationship(
+        back_populates="template", order_by="WeightClassTemplateInspectionItem.position", cascade="all, delete-orphan"
+    )
+    compatible_arenas: Mapped[list["Arena"]] = relationship(secondary=weight_class_template_arenas)
+
+
+class WeightClassTemplateSubclass(Base):
+    """One row per named locomotion subclass a weight class template offers, e.g. the 3 built-in
+    defaults (Wheeled 0%, Shuffler +50%, Walker +100%) - EO-editable, EO-extensible: an arbitrary
+    set, not a fixed 3-value enum, unlike Robot.locomotion_type (still a fixed wheeled/shuffler/
+    walker string today - see _weight_threshold_g's own docstring in app.routers.events for how
+    that gap is bridged for now)."""
+
+    __tablename__ = "weight_class_template_subclasses"
+
+    id: Mapped[str] = mapped_column(String(6), primary_key=True, default=short_id)
+    template_id: Mapped[str] = mapped_column(ForeignKey("weight_class_templates.id"))
+    name: Mapped[str] = mapped_column(String)
+    bonus_percent: Mapped[float] = mapped_column(default=0.0)
+    position: Mapped[int] = mapped_column(default=0)
+
+    template: Mapped["WeightClassTemplate"] = relationship(back_populates="subclasses")
+
+
+class WeightClassSubclass(Base):
+    """Same shape as WeightClassTemplateSubclass, one level down - the per-event WeightClass'
+    OWN copy, cloned from its template at setup time (see WeightClass' own docstring for why)."""
+
+    __tablename__ = "weight_class_subclasses"
+
+    id: Mapped[str] = mapped_column(String(6), primary_key=True, default=short_id)
+    weight_class_id: Mapped[str] = mapped_column(ForeignKey("weight_classes.id"))
+    name: Mapped[str] = mapped_column(String)
+    bonus_percent: Mapped[float] = mapped_column(default=0.0)
+    position: Mapped[int] = mapped_column(default=0)
+
+    weight_class: Mapped["WeightClass"] = relationship(back_populates="subclasses")
+
+
+class WeightClassTemplateInspectionItem(Base):
+    """The template-level counterpart to InspectionItemDefinition below (same shape) - the
+    reusable checklist an EO sets up once per weight class template; InspectionItemDefinition
+    rows for an actual event are cloned from these at setup time, same pattern as
+    WeightClassSubclass/WeightClassTemplateSubclass above."""
+
+    __tablename__ = "weight_class_template_inspection_items"
+
+    id: Mapped[str] = mapped_column(String(6), primary_key=True, default=short_id)
+    template_id: Mapped[str] = mapped_column(ForeignKey("weight_class_templates.id"))
+    key: Mapped[str] = mapped_column(String)
+    label: Mapped[str] = mapped_column(String)
+    requires_measurement: Mapped[bool] = mapped_column(default=False)
+    max_value: Mapped[float | None] = mapped_column(nullable=True)
+    position: Mapped[int] = mapped_column(default=0)
+
+    template: Mapped["WeightClassTemplate"] = relationship(back_populates="inspection_items")
 
 
 class Arena(Base):
     __tablename__ = "arenas"
 
     id: Mapped[str] = mapped_column(String(6), primary_key=True, default=short_id)
-    event_id: Mapped[str] = mapped_column(ForeignKey("events.id"))
+    league_id: Mapped[str] = mapped_column(ForeignKey("leagues.id"))
     name: Mapped[str] = mapped_column(String)
     status: Mapped[str] = mapped_column(default="active")  # active|retired
     obstacle_control_mode: Mapped[str] = mapped_column(default="manual")
@@ -203,7 +329,7 @@ class Arena(Base):
     # hardware (USB RC servo controllers via WebUSB/WebSerial - not implemented yet, see
     # docs/ARCHITECTURE.md #17) reacting to phase boundaries on its own.
 
-    event: Mapped["Event"] = relationship(back_populates="arenas")
+    league: Mapped["League"] = relationship(back_populates="arenas")
     partitions: Mapped[list["ArenaPartition"]] = relationship(back_populates="arena", order_by="ArenaPartition.position")
 
 
@@ -395,6 +521,10 @@ class InspectionItemDefinition(Base):
     label: Mapped[str] = mapped_column(String)
     requires_measurement: Mapped[bool] = mapped_column(default=False)
     max_value: Mapped[float | None] = mapped_column(nullable=True)  # e.g. max RPM
+    position: Mapped[int] = mapped_column(default=0)
+    # Preserves the order an EO entered these in on the template (WeightClassTemplateInspectionItem
+    # - rows here are cloned from there at setup time) - the scrutineering table would otherwise
+    # fall back to whatever order the DB happens to return, which isn't guaranteed to match.
 
 
 class RobotEventInspectionStatus(Base):

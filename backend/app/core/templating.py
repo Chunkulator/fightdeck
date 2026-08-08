@@ -2,6 +2,8 @@ from pathlib import Path
 
 from fastapi.templating import Jinja2Templates
 
+from app.services.simulation import synthetic_entrant_photo_url
+
 STATIC_DIR = Path(__file__).parent.parent / "static"
 
 templates = Jinja2Templates(directory=Path(__file__).parent.parent / "templates")
@@ -22,3 +24,8 @@ def static_url(path: str) -> str:
 
 
 templates.env.globals["static_url"] = static_url
+
+# Registered here (see synthetic_entrant_photo_url's own docstring) so weight_class_simulate.html
+# can call it directly without every render call site in stage_design.py needing to thread it
+# through the template context - same reasoning as static_url above.
+templates.env.globals["synthetic_entrant_photo_url"] = synthetic_entrant_photo_url

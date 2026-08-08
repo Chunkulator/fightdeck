@@ -1,0 +1,30 @@
+{% extends "base.html" %}
+{% block title %}{{ league.name }} · Classes{% endblock %}
+{% block content %}
+<p><a href="/league/{{ league.id }}" class="muted">&larr; {{ league.name }}</a></p>
+<h1>Classes</h1>
+<p class="muted" style="font-size:.85rem;">
+  Reusable weight-class definitions - name, weight limit, subclass bonuses, safety checklist,
+  compatible arenas, rules bullets. Set one up once here, then use it to start an event's actual
+  competition (Design competition, on the event's own EO dashboard) - editing a class here never
+  changes an event already running one started from it.
+</p>
+
+<table>
+  <thead><tr><th>Name</th><th>Base limit</th><th>Subclasses</th><th>Arenas</th><th></th></tr></thead>
+  <tbody>
+    {% for t in class_templates %}
+    <tr>
+      <td>{{ t.name }}</td>
+      <td>{{ t.base_max_weight_g }} g</td>
+      <td class="muted">{{ t.subclasses|map(attribute='name')|join(', ') or "—" }}</td>
+      <td class="muted">{{ t.compatible_arenas|map(attribute='name')|join(', ') or "any" }}</td>
+      <td><a class="btn-outline" style="text-decoration:none; font-size:.85rem; padding:.3rem .6rem;" href="/league/{{ league.id }}/classes/{{ t.id }}/edit">Edit</a></td>
+    </tr>
+    {% endfor %}
+    {% if not class_templates %}<tr><td colspan="5" class="muted">No classes yet.</td></tr>{% endif %}
+  </tbody>
+</table>
+
+<p style="margin-top:1.5rem"><a class="btn btn-success" style="text-decoration:none; display:inline-block; padding:.6rem 1.2rem; border-radius:8px;" href="/league/{{ league.id }}/classes/new">Add a class</a></p>
+{% endblock %}
